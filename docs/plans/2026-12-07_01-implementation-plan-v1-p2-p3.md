@@ -145,12 +145,12 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/server/repositories/SqliteRepository.ts` (new), `src/server/migrations/` (new), `src/server/store.ts`, `tests/sqliteRepository.test.ts` (new).
 - **Tasks:**
-  - [ ] Select and integrate a reliable SQLite driver (e.g., Node built-in `node:sqlite` if supported on target Node >= 22.5, or `better-sqlite3` with packaging verification in `scripts/install-plugin.mjs`).
-  - [ ] Design normalized SQLite schema (`boards`, `columns`, `cards`, `card_links`, `messages`, `pending_instructions`, `decisions`, `agent_runs`, `activity_events`) with foreign keys and indexes.
-  - [ ] Implement `SqliteRepository` adhering to `StoreRepository` with transactional writes and FTS5 full-text search.
-  - [ ] Implement automatic one-time `boards.json (v2) → kanban.db` migration with `.bak` archive of `boards.json`.
+  - [x] Select and integrate a reliable SQLite driver (e.g., Node built-in `node:sqlite` if supported on target Node >= 22.5, or `better-sqlite3` with packaging verification in `scripts/install-plugin.mjs`).
+  - [x] Design normalized SQLite schema (`boards`, `columns`, `cards`, `card_links`, `messages`, `pending_instructions`, `decisions`, `agent_runs`, `activity_events`) with foreign keys and indexes.
+  - [x] Implement `SqliteRepository` adhering to `StoreRepository` with transactional writes and FTS5 full-text search.
+  - [x] Implement automatic one-time `boards.json (v2) → kanban.db` migration with `.bak` archive of `boards.json`.
 - **Validation:**
-  - [ ] Concurrency, transaction rollback, and `JSON → SQLite` migration tests pass.
+  - [x] Concurrency, transaction rollback, and `JSON → SQLite` migration tests pass.
 
 ### Step P2.2 — Advanced Project Knowledge & Semantic/Tag Search
 

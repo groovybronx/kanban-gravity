@@ -1,0 +1,953 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createSeedStore } from "../../shared/defaults.js";
+import {
+  KanbanStoreSchema,
+  type ActionRun,
+  type ActivityEvent,
+  type AgentRun,
+  type Board,
+  type Card,
+  type Column,
+  type Decision,
+  type KanbanStoreData,
+  type Message,
+  type PendingInstruction,
+} from "../../shared/types.js";
+import { loadJsonForSqliteMigration } from "../migrations/jsonToSqlite.js";
+import { KanbanStoreError } from "../store.js";
+import type { StoreRepository } from "./StoreRepository.js";
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS store_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS boards (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  workspace_path TEXT,
+  key_prefix TEXT NOT NULL DEFAULT 'KBG',
+  next_card_number INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS columns (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  color TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  wip_limit INTEGER,
+  action_json TEXT,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS cards (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'task',
+  column_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  priority TEXT NOT NULL DEFAULT 'medium',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  category TEXT,
+  linked_files_json TEXT NOT NULL DEFAULT '[]',
+  checklist_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  idea_status TEXT NOT NULL DEFAULT 'inbox',
+  exploration_notes TEXT NOT NULL DEFAULT '',
+  note_status TEXT NOT NULL DEFAULT 'active',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  favorite INTEGER NOT NULL DEFAULT 0,
+  task_status TEXT NOT NULL DEFAULT 'todo',
+  blocked INTEGER NOT NULL DEFAULT 0,
+  blocker_reason TEXT,
+  due_date TEXT,
+  assignee TEXT,
+  acceptance_criteria TEXT NOT NULL DEFAULT '',
+  archived_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_cards_board_col ON cards(board_id, column_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_cards_board_type ON cards(board_id, type);
+
+CREATE TABLE IF NOT EXISTS card_links (
+  board_id TEXT NOT NULL,
+  source_card_id TEXT NOT NULL,
+  target_card_id TEXT NOT NULL,
+  PRIMARY KEY (board_id, source_card_id, target_card_id),
+  FOREIGN KEY (board_id, source_card_id) REFERENCES cards(board_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (board_id, target_card_id) REFERENCES cards(board_id, id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  card_id TEXT,
+  conversation_id TEXT NOT NULL,
+  author_type TEXT NOT NULL,
+  content TEXT NOT NULL,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_board_conv ON messages(board_id, conversation_id, seq);
+
+CREATE TABLE IF NOT EXISTS pending_instructions (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  task_id TEXT,
+  conversation_id TEXT,
+  content TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  created_at TEXT NOT NULL,
+  delivered_at TEXT,
+  acknowledged_at TEXT,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_instructions_board_status ON pending_instructions(board_id, status, seq);
+
+CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  rationale TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'proposed',
+  proposed_by TEXT NOT NULL,
+  approved_by TEXT,
+  superseded_by_id TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  agent_session_id TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',
+  started_at TEXT NOT NULL,
+  completed_at TEXT,
+  summary TEXT NOT NULL DEFAULT '',
+  result TEXT,
+  error TEXT,
+  blocker_reason TEXT,
+  touched_files_json TEXT NOT NULL DEFAULT '[]',
+  conversation_id TEXT,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_runs_board_task ON agent_runs(board_id, task_id, seq);
+
+CREATE TABLE IF NOT EXISTS action_history (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  card_id TEXT NOT NULL,
+  column_id TEXT NOT NULL,
+  column_title TEXT NOT NULL,
+  action_kind TEXT NOT NULL,
+  action_label TEXT NOT NULL,
+  status TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  output TEXT NOT NULL DEFAULT '',
+  exit_code INTEGER,
+  conversation_id TEXT,
+  executed_at TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS activity_events (
+  id TEXT NOT NULL,
+  board_id TEXT NOT NULL,
+  card_id TEXT,
+  event_type TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (board_id, id),
+  FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS fts_entries USING fts5(
+  entity_type UNINDEXED,
+  entity_id UNINDEXED,
+  board_id UNINDEXED,
+  title,
+  body,
+  tags
+);
+`;
+
+export interface FtsSearchHit {
+  entityType: "card" | "decision" | "message";
+  entityId: string;
+  boardId: string;
+  title: string;
+  snippet: string;
+}
+
+type SqlRow = Record<string, string | number | null | Uint8Array>;
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asNullableString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === "number" ? value : fallback;
+}
+
+function asNullableNumber(value: unknown): number | null {
+  return typeof value === "number" ? value : null;
+}
+
+function parseJsonField<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return fallback;
+  }
+  return JSON.parse(raw) as T;
+}
+
+function buildSafeFtsQuery(query: string): string | null {
+  const tokens = query
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/"/g, '""').trim())
+    .filter(Boolean);
+  if (tokens.length === 0) {
+    return null;
+  }
+  return tokens.map((t) => `"${t}"*`).join(" AND ");
+}
+
+/**
+ * SQLite-backed implementation of `StoreRepository` using Node's built-in
+ * `node:sqlite` (`DatabaseSync`) with WAL mode, transactional updates,
+ * FTS5 full-text indexing, and controlled one-time migration from `boards.json`.
+ */
+export class SqliteRepository implements StoreRepository {
+  private readonly dataDir: string;
+  private readonly dbPath: string;
+  private db: DatabaseSync | null = null;
+  private initialized = false;
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(dataDir: string) {
+    this.dataDir = path.resolve(dataDir);
+    this.dbPath = path.join(this.dataDir, "kanban.db");
+  }
+
+  public getDbPath(): string {
+    return this.dbPath;
+  }
+
+  public async read(): Promise<KanbanStoreData> {
+    return this.enqueue(async () => {
+      const db = await this.ensureReady();
+      return this.readStoreFromDb(db);
+    });
+  }
+
+  public async update<T>(
+    mutator: (data: KanbanStoreData) => T | Promise<T>,
+  ): Promise<T> {
+    return this.enqueue(async () => {
+      const db = await this.ensureReady();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const data = this.readStoreFromDb(db);
+        const result = await mutator(data);
+        this.writeStoreToDb(db, data);
+        db.exec("COMMIT");
+        return result;
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback error if transaction was not active.
+        }
+        throw err;
+      }
+    });
+  }
+
+  public resolveBoard(data: KanbanStoreData, boardId?: string): Board {
+    const targetId = boardId ?? data.activeBoardId;
+    const found = data.boards.find((board) => board.id === targetId);
+    if (!found) {
+      throw new KanbanStoreError(
+        "BOARD_NOT_FOUND",
+        `Board "${targetId}" does not exist.`,
+      );
+    }
+    return found;
+  }
+
+  public async searchFts(
+    boardId: string | undefined,
+    query: string,
+    limit = 50,
+  ): Promise<FtsSearchHit[]> {
+    return this.enqueue(async () => {
+      const db = await this.ensureReady();
+      const ftsQuery = buildSafeFtsQuery(query);
+      if (!ftsQuery) {
+        return [];
+      }
+      const data = this.readStoreFromDb(db);
+      const board = this.resolveBoard(data, boardId);
+      const rows = db
+        .prepare(
+          `SELECT entity_type, entity_id, board_id, title, snippet(fts_entries, 4, '[', ']', '...', 16) AS snippet
+           FROM fts_entries
+           WHERE fts_entries MATCH ? AND board_id = ?
+           ORDER BY bm25(fts_entries)
+           LIMIT ?`,
+        )
+        .all(ftsQuery, board.id, limit) as SqlRow[];
+
+      return rows.map((row) => ({
+        entityType: asString(row["entity_type"]) as
+          "card" | "decision" | "message",
+        entityId: asString(row["entity_id"]),
+        boardId: asString(row["board_id"]),
+        title: asString(row["title"]),
+        snippet: asString(row["snippet"]),
+      }));
+    });
+  }
+
+  public close(): void {
+    if (this.db) {
+      try {
+        this.db.close();
+      } catch {
+        // Ignore close errors.
+      }
+      this.db = null;
+      this.initialized = false;
+    }
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(operation, operation);
+    this.queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private async ensureReady(): Promise<DatabaseSync> {
+    if (this.db && this.initialized) {
+      return this.db;
+    }
+
+    await fs.mkdir(this.dataDir, { recursive: true });
+    let dbExisted = false;
+    try {
+      await fs.access(this.dbPath);
+      dbExisted = true;
+    } catch {
+      dbExisted = false;
+    }
+
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(this.dbPath);
+      db.exec("PRAGMA journal_mode = WAL;");
+      db.exec("PRAGMA foreign_keys = ON;");
+      db.exec("PRAGMA busy_timeout = 5000;");
+
+      if (dbExisted) {
+        const integrity = db.prepare("PRAGMA integrity_check").get() as
+          SqlRow | undefined;
+        if (integrity && asString(integrity["integrity_check"]) !== "ok") {
+          throw new KanbanStoreError(
+            "CORRUPT_STORE",
+            `SQLite database "${this.dbPath}" failed integrity_check.`,
+          );
+        }
+      }
+
+      db.exec(SCHEMA_SQL);
+
+      const metaRow = db
+        .prepare("SELECT value FROM store_meta WHERE key = 'active_board_id'")
+        .get() as SqlRow | undefined;
+
+      if (!metaRow) {
+        const jsonSeed = await loadJsonForSqliteMigration(this.dataDir);
+        const initialData = jsonSeed ?? createSeedStore();
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          this.writeStoreToDb(db, initialData);
+          db.exec("COMMIT");
+        } catch (err) {
+          try {
+            db.exec("ROLLBACK");
+          } catch {
+            // Ignore rollback error.
+          }
+          throw err;
+        }
+      }
+
+      this.db = db;
+      this.initialized = true;
+      return db;
+    } catch (err) {
+      try {
+        db?.close();
+      } catch {
+        // Ignore close error.
+      }
+      if (!dbExisted) {
+        await fs.unlink(this.dbPath).catch(() => {});
+        await fs.unlink(`${this.dbPath}-wal`).catch(() => {});
+        await fs.unlink(`${this.dbPath}-shm`).catch(() => {});
+      }
+      if (err instanceof KanbanStoreError) {
+        throw err;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      throw new KanbanStoreError(
+        "CORRUPT_STORE",
+        `Failed to initialize SQLite database "${this.dbPath}": ${message}`,
+      );
+    }
+  }
+
+  private readStoreFromDb(db: DatabaseSync): KanbanStoreData {
+    const activeMeta = db
+      .prepare("SELECT value FROM store_meta WHERE key = 'active_board_id'")
+      .get() as SqlRow | undefined;
+    const activeBoardId = asString(activeMeta?.["value"]);
+
+    const boardRows = db
+      .prepare("SELECT * FROM boards ORDER BY created_at ASC")
+      .all() as SqlRow[];
+
+    const boards: Board[] = boardRows.map((bRow) => {
+      const boardId = asString(bRow["id"]);
+
+      const colRows = db
+        .prepare(
+          "SELECT * FROM columns WHERE board_id = ? ORDER BY sort_order ASC",
+        )
+        .all(boardId) as SqlRow[];
+      const columns: Column[] = colRows.map((row) => ({
+        id: asString(row["id"]),
+        title: asString(row["title"]),
+        color: asString(row["color"]) as Column["color"],
+        order: asNumber(row["sort_order"]),
+        wipLimit: asNullableNumber(row["wip_limit"]),
+        action: parseJsonField<Column["action"]>(row["action_json"], null),
+      }));
+
+      const linkRows = db
+        .prepare(
+          "SELECT source_card_id, target_card_id FROM card_links WHERE board_id = ?",
+        )
+        .all(boardId) as SqlRow[];
+      const linksBySource = new Map<string, string[]>();
+      for (const lRow of linkRows) {
+        const src = asString(lRow["source_card_id"]);
+        const tgt = asString(lRow["target_card_id"]);
+        const list = linksBySource.get(src) ?? [];
+        list.push(tgt);
+        linksBySource.set(src, list);
+      }
+
+      const cardRows = db
+        .prepare(
+          "SELECT * FROM cards WHERE board_id = ? ORDER BY sort_order ASC",
+        )
+        .all(boardId) as SqlRow[];
+      const cards: Card[] = cardRows.map((row) => {
+        const cardId = asString(row["id"]);
+        return {
+          id: cardId,
+          type: asString(row["type"], "task") as Card["type"],
+          columnId: asString(row["column_id"]),
+          order: asNumber(row["sort_order"]),
+          title: asString(row["title"]),
+          description: asString(row["description"]),
+          priority: asString(row["priority"], "medium") as Card["priority"],
+          tags: parseJsonField<string[]>(row["tags_json"], []),
+          category: asNullableString(row["category"]),
+          linkedFiles: parseJsonField<string[]>(row["linked_files_json"], []),
+          linkedCardIds: linksBySource.get(cardId) ?? [],
+          checklist: parseJsonField<Card["checklist"]>(
+            row["checklist_json"],
+            [],
+          ),
+          notes: asString(row["notes"]),
+          ideaStatus: asString(
+            row["idea_status"],
+            "inbox",
+          ) as Card["ideaStatus"],
+          explorationNotes: asString(row["exploration_notes"]),
+          noteStatus: asString(
+            row["note_status"],
+            "active",
+          ) as Card["noteStatus"],
+          pinned: asNumber(row["pinned"]) === 1,
+          favorite: asNumber(row["favorite"]) === 1,
+          taskStatus: asString(
+            row["task_status"],
+            "todo",
+          ) as Card["taskStatus"],
+          blocked: asNumber(row["blocked"]) === 1,
+          blockerReason: asNullableString(row["blocker_reason"]),
+          dueDate: asNullableString(row["due_date"]),
+          assignee: asNullableString(row["assignee"]),
+          acceptanceCriteria: asString(row["acceptance_criteria"]),
+          archivedAt: asNullableString(row["archived_at"]),
+          createdAt: asString(row["created_at"]),
+          updatedAt: asString(row["updated_at"]),
+        };
+      });
+
+      const msgRows = db
+        .prepare("SELECT * FROM messages WHERE board_id = ? ORDER BY seq ASC")
+        .all(boardId) as SqlRow[];
+      const messages: Message[] = msgRows.map((row) => ({
+        id: asString(row["id"]),
+        projectId: boardId,
+        cardId: asNullableString(row["card_id"]),
+        conversationId: asString(row["conversation_id"]),
+        authorType: asString(row["author_type"]) as Message["authorType"],
+        content: asString(row["content"]),
+        ...(row["metadata_json"]
+          ? {
+              metadata: parseJsonField<Message["metadata"]>(
+                row["metadata_json"],
+                undefined,
+              ),
+            }
+          : {}),
+        createdAt: asString(row["created_at"]),
+      }));
+
+      const insRows = db
+        .prepare(
+          "SELECT * FROM pending_instructions WHERE board_id = ? ORDER BY seq ASC",
+        )
+        .all(boardId) as SqlRow[];
+      const pendingInstructions: PendingInstruction[] = insRows.map((row) => ({
+        id: asString(row["id"]),
+        projectId: boardId,
+        taskId: asNullableString(row["task_id"]),
+        conversationId: asNullableString(row["conversation_id"]),
+        content: asString(row["content"]),
+        status: asString(row["status"]) as PendingInstruction["status"],
+        createdAt: asString(row["created_at"]),
+        deliveredAt: asNullableString(row["delivered_at"]),
+        acknowledgedAt: asNullableString(row["acknowledged_at"]),
+        retryCount: asNumber(row["retry_count"]),
+        error: asNullableString(row["error"]),
+      }));
+
+      const decRows = db
+        .prepare("SELECT * FROM decisions WHERE board_id = ? ORDER BY seq ASC")
+        .all(boardId) as SqlRow[];
+      const decisions: Decision[] = decRows.map((row) => ({
+        id: asString(row["id"]),
+        projectId: boardId,
+        title: asString(row["title"]),
+        description: asString(row["description"]),
+        rationale: asString(row["rationale"]),
+        status: asString(row["status"]) as Decision["status"],
+        proposedBy: asString(row["proposed_by"]),
+        approvedBy: asNullableString(row["approved_by"]),
+        supersededById: asNullableString(row["superseded_by_id"]),
+        tags: parseJsonField<string[]>(row["tags_json"], []),
+        createdAt: asString(row["created_at"]),
+        updatedAt: asString(row["updated_at"]),
+      }));
+
+      const runRows = db
+        .prepare("SELECT * FROM agent_runs WHERE board_id = ? ORDER BY seq ASC")
+        .all(boardId) as SqlRow[];
+      const agentRuns: AgentRun[] = runRows.map((row) => ({
+        id: asString(row["id"]),
+        projectId: boardId,
+        taskId: asString(row["task_id"]),
+        agentSessionId: asNullableString(row["agent_session_id"]),
+        status: asString(row["status"]) as AgentRun["status"],
+        startedAt: asString(row["started_at"]),
+        completedAt: asNullableString(row["completed_at"]),
+        summary: asString(row["summary"]),
+        result: asNullableString(row["result"]),
+        error: asNullableString(row["error"]),
+        blockerReason: asNullableString(row["blocker_reason"]),
+        touchedFiles: parseJsonField<string[]>(row["touched_files_json"], []),
+        conversationId: asNullableString(row["conversation_id"]),
+      }));
+
+      const actRows = db
+        .prepare(
+          "SELECT * FROM action_history WHERE board_id = ? ORDER BY seq ASC",
+        )
+        .all(boardId) as SqlRow[];
+      const actionHistory: ActionRun[] = actRows.map((row) => ({
+        id: asString(row["id"]),
+        cardId: asString(row["card_id"]),
+        columnId: asString(row["column_id"]),
+        columnTitle: asString(row["column_title"]),
+        actionKind: asString(row["action_kind"]) as ActionRun["actionKind"],
+        actionLabel: asString(row["action_label"]),
+        status: asString(row["status"]) as ActionRun["status"],
+        summary: asString(row["summary"]),
+        output: asString(row["output"]),
+        exitCode: asNullableNumber(row["exit_code"]),
+        conversationId: asNullableString(row["conversation_id"]),
+        executedAt: asString(row["executed_at"]),
+      }));
+
+      const evtRows = db
+        .prepare(
+          "SELECT * FROM activity_events WHERE board_id = ? ORDER BY seq ASC",
+        )
+        .all(boardId) as SqlRow[];
+      const activityEvents: ActivityEvent[] = evtRows.map((row) => ({
+        id: asString(row["id"]),
+        projectId: boardId,
+        cardId: asNullableString(row["card_id"]),
+        eventType: asString(row["event_type"]) as ActivityEvent["eventType"],
+        actor: asString(row["actor"]),
+        payload: parseJsonField<ActivityEvent["payload"]>(
+          row["payload_json"],
+          {},
+        ),
+        createdAt: asString(row["created_at"]),
+      }));
+
+      return {
+        id: boardId,
+        name: asString(bRow["name"]),
+        description: asString(bRow["description"]),
+        status: asString(bRow["status"], "active") as Board["status"],
+        workspacePath: asNullableString(bRow["workspace_path"]),
+        keyPrefix: asString(bRow["key_prefix"], "KBG"),
+        nextCardNumber: asNumber(bRow["next_card_number"], 1),
+        columns,
+        cards,
+        actionHistory,
+        messages,
+        pendingInstructions,
+        decisions,
+        agentRuns,
+        activityEvents,
+        createdAt: asString(bRow["created_at"]),
+        updatedAt: asString(bRow["updated_at"]),
+      };
+    });
+
+    return KanbanStoreSchema.parse({
+      version: 2,
+      activeBoardId,
+      boards,
+    });
+  }
+
+  private writeStoreToDb(db: DatabaseSync, data: KanbanStoreData): void {
+    const validated = KanbanStoreSchema.parse(data);
+
+    db.exec(`
+      DELETE FROM fts_entries;
+      DELETE FROM activity_events;
+      DELETE FROM action_history;
+      DELETE FROM agent_runs;
+      DELETE FROM decisions;
+      DELETE FROM pending_instructions;
+      DELETE FROM messages;
+      DELETE FROM card_links;
+      DELETE FROM cards;
+      DELETE FROM columns;
+      DELETE FROM boards;
+      DELETE FROM store_meta;
+    `);
+
+    const insertMeta = db.prepare(
+      "INSERT INTO store_meta (key, value) VALUES (?, ?)",
+    );
+    insertMeta.run("schema_version", "2");
+    insertMeta.run("active_board_id", validated.activeBoardId);
+
+    const insertBoard = db.prepare(
+      `INSERT INTO boards (id, name, description, status, workspace_path, key_prefix, next_card_number, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertCol = db.prepare(
+      `INSERT INTO columns (id, board_id, title, color, sort_order, wip_limit, action_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertCard = db.prepare(
+      `INSERT INTO cards (
+        id, board_id, type, column_id, sort_order, title, description, priority,
+        tags_json, category, linked_files_json, checklist_json, notes,
+        idea_status, exploration_notes, note_status, pinned, favorite,
+        task_status, blocked, blocker_reason, due_date, assignee,
+        acceptance_criteria, archived_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertLink = db.prepare(
+      "INSERT OR IGNORE INTO card_links (board_id, source_card_id, target_card_id) VALUES (?, ?, ?)",
+    );
+    const insertMsg = db.prepare(
+      `INSERT INTO messages (id, board_id, card_id, conversation_id, author_type, content, metadata_json, created_at, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertIns = db.prepare(
+      `INSERT INTO pending_instructions (id, board_id, task_id, conversation_id, content, status, created_at, delivered_at, acknowledged_at, retry_count, error, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertDec = db.prepare(
+      `INSERT INTO decisions (id, board_id, title, description, rationale, status, proposed_by, approved_by, superseded_by_id, tags_json, created_at, updated_at, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertRun = db.prepare(
+      `INSERT INTO agent_runs (id, board_id, task_id, agent_session_id, status, started_at, completed_at, summary, result, error, blocker_reason, touched_files_json, conversation_id, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertAction = db.prepare(
+      `INSERT INTO action_history (id, board_id, card_id, column_id, column_title, action_kind, action_label, status, summary, output, exit_code, conversation_id, executed_at, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertEvent = db.prepare(
+      `INSERT INTO activity_events (id, board_id, card_id, event_type, actor, payload_json, created_at, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertFts = db.prepare(
+      `INSERT INTO fts_entries (entity_type, entity_id, board_id, title, body, tags)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+
+    for (const board of validated.boards) {
+      insertBoard.run(
+        board.id,
+        board.name,
+        board.description,
+        board.status,
+        board.workspacePath,
+        board.keyPrefix,
+        board.nextCardNumber,
+        board.createdAt,
+        board.updatedAt,
+      );
+
+      for (const col of board.columns) {
+        insertCol.run(
+          col.id,
+          board.id,
+          col.title,
+          col.color,
+          col.order,
+          col.wipLimit,
+          col.action ? JSON.stringify(col.action) : null,
+        );
+      }
+
+      const cardIdSet = new Set(board.cards.map((c) => c.id));
+      for (const card of board.cards) {
+        insertCard.run(
+          card.id,
+          board.id,
+          card.type,
+          card.columnId,
+          card.order,
+          card.title,
+          card.description,
+          card.priority,
+          JSON.stringify(card.tags),
+          card.category,
+          JSON.stringify(card.linkedFiles),
+          JSON.stringify(card.checklist),
+          card.notes,
+          card.ideaStatus,
+          card.explorationNotes,
+          card.noteStatus,
+          card.pinned ? 1 : 0,
+          card.favorite ? 1 : 0,
+          card.taskStatus,
+          card.blocked ? 1 : 0,
+          card.blockerReason,
+          card.dueDate,
+          card.assignee,
+          card.acceptanceCriteria,
+          card.archivedAt,
+          card.createdAt,
+          card.updatedAt,
+        );
+        insertFts.run(
+          "card",
+          card.id,
+          board.id,
+          card.title,
+          `${card.description}\n${card.notes}\n${card.explorationNotes}`,
+          card.tags.join(" "),
+        );
+      }
+
+      for (const card of board.cards) {
+        for (const targetId of card.linkedCardIds) {
+          if (cardIdSet.has(targetId)) {
+            insertLink.run(board.id, card.id, targetId);
+          }
+        }
+      }
+
+      board.messages.forEach((msg, seq) => {
+        insertMsg.run(
+          msg.id,
+          board.id,
+          msg.cardId,
+          msg.conversationId,
+          msg.authorType,
+          msg.content,
+          msg.metadata ? JSON.stringify(msg.metadata) : null,
+          msg.createdAt,
+          seq,
+        );
+        insertFts.run(
+          "message",
+          msg.id,
+          board.id,
+          msg.conversationId,
+          msg.content,
+          "",
+        );
+      });
+
+      board.pendingInstructions.forEach((ins, seq) => {
+        insertIns.run(
+          ins.id,
+          board.id,
+          ins.taskId,
+          ins.conversationId,
+          ins.content,
+          ins.status,
+          ins.createdAt,
+          ins.deliveredAt,
+          ins.acknowledgedAt,
+          ins.retryCount,
+          ins.error,
+          seq,
+        );
+      });
+
+      board.decisions.forEach((dec, seq) => {
+        insertDec.run(
+          dec.id,
+          board.id,
+          dec.title,
+          dec.description,
+          dec.rationale,
+          dec.status,
+          dec.proposedBy,
+          dec.approvedBy,
+          dec.supersededById,
+          JSON.stringify(dec.tags),
+          dec.createdAt,
+          dec.updatedAt,
+          seq,
+        );
+        insertFts.run(
+          "decision",
+          dec.id,
+          board.id,
+          dec.title,
+          `${dec.description}\n${dec.rationale}`,
+          dec.tags.join(" "),
+        );
+      });
+
+      board.agentRuns.forEach((run, seq) => {
+        insertRun.run(
+          run.id,
+          board.id,
+          run.taskId,
+          run.agentSessionId,
+          run.status,
+          run.startedAt,
+          run.completedAt,
+          run.summary,
+          run.result,
+          run.error,
+          run.blockerReason,
+          JSON.stringify(run.touchedFiles),
+          run.conversationId,
+          seq,
+        );
+      });
+
+      board.actionHistory.forEach((act, seq) => {
+        insertAction.run(
+          act.id,
+          board.id,
+          act.cardId,
+          act.columnId,
+          act.columnTitle,
+          act.actionKind,
+          act.actionLabel,
+          act.status,
+          act.summary,
+          act.output,
+          act.exitCode,
+          act.conversationId,
+          act.executedAt,
+          seq,
+        );
+      });
+
+      board.activityEvents.forEach((evt, seq) => {
+        insertEvent.run(
+          evt.id,
+          board.id,
+          evt.cardId,
+          evt.eventType,
+          evt.actor,
+          JSON.stringify(evt.payload),
+          evt.createdAt,
+          seq,
+        );
+      });
+    }
+  }
+}

@@ -131,7 +131,7 @@ function normalizeCardOrders(cards: Card[], columnId: string): void {
   });
 }
 
-function migrateV1ToV2(v1: KanbanStoreV1Data): KanbanStoreData {
+export function migrateV1ToV2(v1: KanbanStoreV1Data): KanbanStoreData {
   return {
     version: 2,
     activeBoardId: v1.activeBoardId,
@@ -159,13 +159,15 @@ export class KanbanStore implements StoreRepository {
   private readonly filePath: string;
   private readonly v1BackupPath: string;
   private readonly lockFilePath: string;
+  private readonly backend?: StoreRepository;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, backend?: StoreRepository) {
     this.dataDir = path.resolve(dataDir);
     this.filePath = path.join(this.dataDir, "boards.json");
     this.v1BackupPath = path.join(this.dataDir, "boards.v1.bak.json");
     this.lockFilePath = path.join(this.dataDir, "boards.json.lock");
+    this.backend = backend;
   }
 
   public getFilePath(): string {
@@ -173,12 +175,18 @@ export class KanbanStore implements StoreRepository {
   }
 
   public async read(): Promise<KanbanStoreData> {
+    if (this.backend) {
+      return this.backend.read();
+    }
     return this.enqueue(() => this.readOrSeed());
   }
 
   public async update<T>(
     mutator: (data: KanbanStoreData) => T | Promise<T>,
   ): Promise<T> {
+    if (this.backend) {
+      return this.backend.update(mutator);
+    }
     return this.enqueue(async () => {
       const data = await this.readOrSeed();
       const result = await mutator(data);
@@ -377,38 +385,31 @@ export class KanbanStore implements StoreRepository {
   }
 
   public async getViewPayload(boardId?: string): Promise<KanbanViewPayload> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
-      const board = this.resolveBoard(data, boardId);
-      return this.buildViewPayload(data, board);
-    });
+    const data = await this.read();
+    const board = this.resolveBoard(data, boardId);
+    return this.buildViewPayload(data, board);
   }
 
   public async listBoards(): Promise<{
     activeBoardId: string;
     boards: BoardSummary[];
   }> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
-      return {
-        activeBoardId: data.activeBoardId,
-        boards: data.boards.map(toBoardSummary),
-      };
-    });
+    const data = await this.read();
+    return {
+      activeBoardId: data.activeBoardId,
+      boards: data.boards.map(toBoardSummary),
+    };
   }
 
   public async getBoard(boardId?: string): Promise<Board> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
-      return this.resolveBoard(data, boardId);
-    });
+    const data = await this.read();
+    return this.resolveBoard(data, boardId);
   }
 
   public async createBoard(
     input: CreateBoardInput,
   ): Promise<KanbanViewPayload> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const now = new Date().toISOString();
       const trimmedName = input.name.trim();
       if (!trimmedName) {
@@ -439,7 +440,6 @@ export class KanbanStore implements StoreRepository {
 
       data.boards.push(newBoard);
       data.activeBoardId = newBoard.id;
-      await this.writeAtomically(data);
       return this.buildViewPayload(data, newBoard);
     });
   }
@@ -447,8 +447,7 @@ export class KanbanStore implements StoreRepository {
   public async updateBoard(
     input: UpdateBoardInput,
   ): Promise<KanbanViewPayload> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const board = this.resolveBoard(data, input.boardId);
       if (input.name !== undefined) {
         const trimmed = input.name.trim();
@@ -480,14 +479,12 @@ export class KanbanStore implements StoreRepository {
         board.keyPrefix = trimmedPrefix.slice(0, 8);
       }
       board.updatedAt = new Date().toISOString();
-      await this.writeAtomically(data);
       return this.buildViewPayload(data, board);
     });
   }
 
   public async deleteBoard(boardId: string): Promise<KanbanViewPayload> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       if (data.boards.length <= 1) {
         throw new KanbanStoreError(
           "LAST_BOARD",
@@ -512,7 +509,6 @@ export class KanbanStore implements StoreRepository {
       if (data.activeBoardId === boardId) {
         data.activeBoardId = nextBoard.id;
       }
-      await this.writeAtomically(data);
       const active = this.resolveBoard(data, data.activeBoardId);
       return this.buildViewPayload(data, active);
     });
@@ -522,8 +518,7 @@ export class KanbanStore implements StoreRepository {
     boardId: string | undefined,
     columns: Column[],
   ): Promise<KanbanViewPayload> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const board = this.resolveBoard(data, boardId);
 
       if (columns.length === 0) {
@@ -557,7 +552,6 @@ export class KanbanStore implements StoreRepository {
 
       board.columns = validatedColumns;
       board.updatedAt = new Date().toISOString();
-      await this.writeAtomically(data);
       return this.buildViewPayload(data, board);
     });
   }
@@ -565,8 +559,7 @@ export class KanbanStore implements StoreRepository {
   public async createCard(
     input: CreateCardInput,
   ): Promise<{ card: Card; view: KanbanViewPayload }> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const board = this.resolveBoard(data, input.boardId);
       const sortedColumns = normalizeColumnOrders(board.columns);
       const targetColumn = input.columnId
@@ -615,7 +608,6 @@ export class KanbanStore implements StoreRepository {
 
       board.cards.push(card);
       board.updatedAt = now;
-      await this.writeAtomically(data);
       return { card, view: this.buildViewPayload(data, board) };
     });
   }
@@ -623,8 +615,7 @@ export class KanbanStore implements StoreRepository {
   public async updateCard(
     input: UpdateCardInput,
   ): Promise<{ card: Card; view: KanbanViewPayload }> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const board = this.resolveBoard(data, input.boardId);
       const card = board.cards.find((c) => c.id === input.cardId);
       if (!card) {
@@ -680,7 +671,6 @@ export class KanbanStore implements StoreRepository {
       const now = new Date().toISOString();
       card.updatedAt = now;
       board.updatedAt = now;
-      await this.writeAtomically(data);
       return { card, view: this.buildViewPayload(data, board) };
     });
   }
@@ -688,8 +678,7 @@ export class KanbanStore implements StoreRepository {
   public async moveCard(
     input: MoveCardInput,
   ): Promise<{ card: Card; view: KanbanViewPayload }> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const board = this.resolveBoard(data, input.boardId);
       const card = board.cards.find((c) => c.id === input.cardId);
       if (!card) {
@@ -761,7 +750,6 @@ export class KanbanStore implements StoreRepository {
 
       card.updatedAt = now;
       board.updatedAt = now;
-      await this.writeAtomically(data);
       return { card, view: this.buildViewPayload(data, board) };
     });
   }
@@ -770,8 +758,7 @@ export class KanbanStore implements StoreRepository {
     boardId: string | undefined,
     cardId: string,
   ): Promise<KanbanViewPayload> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const board = this.resolveBoard(data, boardId);
       const index = board.cards.findIndex((c) => c.id === cardId);
       if (index === -1) {
@@ -793,7 +780,6 @@ export class KanbanStore implements StoreRepository {
         normalizeCardOrders(board.cards, removed.columnId);
       }
       board.updatedAt = new Date().toISOString();
-      await this.writeAtomically(data);
       return this.buildViewPayload(data, board);
     });
   }
@@ -801,8 +787,7 @@ export class KanbanStore implements StoreRepository {
   public async recordActionRun(
     input: RecordActionRunInput,
   ): Promise<{ run: ActionRun; view: KanbanViewPayload }> {
-    return this.enqueue(async () => {
-      const data = await this.readOrSeed();
+    return this.update((data) => {
       const board = this.resolveBoard(data, input.boardId);
       if (!board.cards.some((c) => c.id === input.cardId)) {
         throw new KanbanStoreError(
@@ -838,7 +823,6 @@ export class KanbanStore implements StoreRepository {
         board.actionHistory = board.actionHistory.slice(0, MAX_ACTION_HISTORY);
       }
       board.updatedAt = now;
-      await this.writeAtomically(data);
       return { run, view: this.buildViewPayload(data, board) };
     });
   }
