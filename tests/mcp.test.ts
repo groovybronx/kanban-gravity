@@ -134,4 +134,328 @@ describe("Kanban Gravity MCP Server", () => {
       "tested:KBG-01|raw:{{card.id}}",
     );
   });
+
+  it("registers all V1 tools and enforces app-only visibility on restricted tools", async () => {
+    const listed = await client.listTools();
+    const byName = new Map(listed.tools.map((t) => [t.name, t]));
+
+    const expectedNewTools = [
+      "project_get_overview",
+      "project_get_context",
+      "card_get",
+      "card_search",
+      "card_archive",
+      "card_link",
+      "card_convert",
+      "conversation_add_message",
+      "conversation_get",
+      "instruction_queue",
+      "instruction_get_pending",
+      "instruction_acknowledge",
+      "knowledge_search",
+      "knowledge_propose_decision",
+      "knowledge_approve_decision",
+      "knowledge_reject_decision",
+      "agent_start_run",
+      "agent_update_run",
+      "agent_complete_run",
+      "agent_report_blocker",
+    ];
+
+    for (const name of expectedNewTools) {
+      expect(byName.has(name), `Expected tool ${name} to be registered`).toBe(
+        true,
+      );
+    }
+
+    for (const appOnlyTool of [
+      "knowledge_approve_decision",
+      "knowledge_reject_decision",
+      "kanban_record_action_run",
+      "kanban_run_shell_action",
+    ]) {
+      const meta = byName.get(appOnlyTool)?._meta as
+        { ui?: { visibility?: string[] } } | undefined;
+      expect(meta?.ui?.visibility).toEqual(["app"]);
+    }
+
+    const proposeMeta = byName.get("knowledge_propose_decision")?._meta as
+      { ui?: { visibility?: string[] } } | undefined;
+    expect(proposeMeta?.ui?.visibility).not.toEqual(["app"]);
+  });
+
+  it("supports project overview, context builder, card search, link, convert, and archive", async () => {
+    const createdIdea = await client.callTool({
+      name: "kanban_create_card",
+      arguments: {
+        type: "idea",
+        title: "Offline sync idea",
+        description: "Explore local-first sync",
+        tags: ["sync", "v1"],
+      },
+    });
+    expect(createdIdea.isError).not.toBe(true);
+    const ideaView = KanbanViewPayloadSchema.parse(
+      createdIdea.structuredContent,
+    );
+    const newIdea = ideaView.board.cards.find(
+      (c) => c.title === "Offline sync idea",
+    );
+    expect(newIdea).toBeDefined();
+
+    const converted = await client.callTool({
+      name: "card_convert",
+      arguments: {
+        ideaId: newIdea!.id,
+        tasks: [
+          {
+            title: "Design sync protocol",
+            priority: "high",
+            tags: ["sync"],
+          },
+        ],
+      },
+    });
+    expect(converted.isError).not.toBe(true);
+    const convertedData = converted.structuredContent as {
+      idea: { id: string; ideaStatus: string; linkedCardIds: string[] };
+      tasks: Array<{ id: string; type: string; linkedCardIds: string[] }>;
+    };
+    expect(convertedData.idea.ideaStatus).toBe("converted");
+    expect(convertedData.tasks).toHaveLength(1);
+    const convertedTaskId = convertedData.tasks[0]!.id;
+    expect(convertedData.idea.linkedCardIds).toContain(convertedTaskId);
+
+    const linked = await client.callTool({
+      name: "card_link",
+      arguments: { sourceCardId: "KBG-01", targetCardId: convertedTaskId },
+    });
+    expect(linked.isError).not.toBe(true);
+
+    const fetched = await client.callTool({
+      name: "card_get",
+      arguments: { cardId: convertedTaskId },
+    });
+    expect(fetched.isError).not.toBe(true);
+    expect(
+      (fetched.structuredContent as { card: { id: string } }).card.id,
+    ).toBe(convertedTaskId);
+
+    const searched = await client.callTool({
+      name: "card_search",
+      arguments: { query: "sync", tags: ["sync"] },
+    });
+    expect(searched.isError).not.toBe(true);
+    expect((searched.structuredContent as { count: number }).count).toBe(2);
+
+    const archived = await client.callTool({
+      name: "card_archive",
+      arguments: { cardId: newIdea!.id, actor: "user" },
+    });
+    expect(archived.isError).not.toBe(true);
+    expect(
+      (archived.structuredContent as { card: { archivedAt: string | null } })
+        .card.archivedAt,
+    ).not.toBeNull();
+
+    const overview = await client.callTool({
+      name: "project_get_overview",
+      arguments: {},
+    });
+    expect(overview.isError).not.toBe(true);
+    expect(
+      (overview.structuredContent as { counts: { archivedCards: number } })
+        .counts.archivedCards,
+    ).toBe(1);
+
+    const ctx = await client.callTool({
+      name: "project_get_context",
+      arguments: { taskId: convertedTaskId },
+    });
+    expect(ctx.isError).not.toBe(true);
+    expect(
+      (ctx.structuredContent as { activeTask: { id: string } | null })
+        .activeTask?.id,
+    ).toBe(convertedTaskId);
+  });
+
+  it("supports conversations, pending instructions, knowledge decisions, and agent runs", async () => {
+    const msgRes = await client.callTool({
+      name: "conversation_add_message",
+      arguments: {
+        cardId: "KBG-01",
+        authorType: "user",
+        content: "Please prioritize this task.",
+      },
+    });
+    expect(msgRes.isError).not.toBe(true);
+
+    const convRes = await client.callTool({
+      name: "conversation_get",
+      arguments: { cardId: "KBG-01" },
+    });
+    expect(convRes.isError).not.toBe(true);
+    expect((convRes.structuredContent as { count: number }).count).toBe(1);
+
+    const queueRes = await client.callTool({
+      name: "instruction_queue",
+      arguments: {
+        taskId: "KBG-01",
+        content: "Run vitest before marking complete",
+      },
+    });
+    expect(queueRes.isError).not.toBe(true);
+    const insId = (
+      queueRes.structuredContent as { instruction: { id: string } }
+    ).instruction.id;
+
+    const pendingRes = await client.callTool({
+      name: "instruction_get_pending",
+      arguments: {},
+    });
+    expect(pendingRes.isError).not.toBe(true);
+    expect((pendingRes.structuredContent as { count: number }).count).toBe(1);
+
+    const ackRes = await client.callTool({
+      name: "instruction_acknowledge",
+      arguments: { instructionId: insId },
+    });
+    expect(ackRes.isError).not.toBe(true);
+    expect(
+      (ackRes.structuredContent as { instruction: { status: string } })
+        .instruction.status,
+    ).toBe("acknowledged");
+
+    const proposeRes = await client.callTool({
+      name: "knowledge_propose_decision",
+      arguments: {
+        title: "Use Zod for MCP boundaries",
+        rationale: "Type-safe runtime validation",
+        proposedBy: "agent",
+        tags: ["architecture"],
+      },
+    });
+    expect(proposeRes.isError).not.toBe(true);
+    const decId = (
+      proposeRes.structuredContent as {
+        decision: { id: string; status: string };
+      }
+    ).decision.id;
+    expect(
+      (proposeRes.structuredContent as { decision: { status: string } })
+        .decision.status,
+    ).toBe("proposed");
+
+    const approveRes = await client.callTool({
+      name: "knowledge_approve_decision",
+      arguments: { decisionId: decId, approvedBy: "david" },
+    });
+    expect(approveRes.isError).not.toBe(true);
+    expect(
+      (approveRes.structuredContent as { decision: { status: string } })
+        .decision.status,
+    ).toBe("approved");
+
+    const searchKnowledge = await client.callTool({
+      name: "knowledge_search",
+      arguments: { query: "Zod", status: "approved" },
+    });
+    expect(searchKnowledge.isError).not.toBe(true);
+    expect(
+      (searchKnowledge.structuredContent as { decisions: unknown[] }).decisions,
+    ).toHaveLength(1);
+
+    const proposeSecond = await client.callTool({
+      name: "knowledge_propose_decision",
+      arguments: { title: "Rejected option", proposedBy: "agent" },
+    });
+    const dec2Id = (
+      proposeSecond.structuredContent as { decision: { id: string } }
+    ).decision.id;
+    const rejectRes = await client.callTool({
+      name: "knowledge_reject_decision",
+      arguments: { decisionId: dec2Id },
+    });
+    expect(rejectRes.isError).not.toBe(true);
+    expect(
+      (rejectRes.structuredContent as { decision: { status: string } }).decision
+        .status,
+    ).toBe("rejected");
+
+    const startRun = await client.callTool({
+      name: "agent_start_run",
+      arguments: { taskId: "KBG-01", summary: "Implementing feature" },
+    });
+    expect(startRun.isError).not.toBe(true);
+    const runId = (startRun.structuredContent as { run: { id: string } }).run
+      .id;
+
+    const updateRun = await client.callTool({
+      name: "agent_update_run",
+      arguments: {
+        runId,
+        summary: "Added MCP tools",
+        touchedFiles: ["src/server/mcp.ts"],
+      },
+    });
+    expect(updateRun.isError).not.toBe(true);
+
+    const completeRun = await client.callTool({
+      name: "agent_complete_run",
+      arguments: {
+        runId,
+        summary: "Ready for review",
+        result: "All tools added",
+      },
+    });
+    expect(completeRun.isError).not.toBe(true);
+    expect(
+      (completeRun.structuredContent as { run: { status: string } }).run.status,
+    ).toBe("awaiting_review");
+
+    const blockerRes = await client.callTool({
+      name: "agent_report_blocker",
+      arguments: {
+        taskId: "KBG-01",
+        blockerReason: "Need API key",
+      },
+    });
+    expect(blockerRes.isError).not.toBe(true);
+    expect(
+      (blockerRes.structuredContent as { card: { blocked: boolean } }).card
+        .blocked,
+    ).toBe(true);
+  });
+
+  it("returns isError: true for invalid IDs and domain errors", async () => {
+    const badCard = await client.callTool({
+      name: "card_get",
+      arguments: { cardId: "NONEXISTENT" },
+    });
+    expect(badCard.isError).toBe(true);
+
+    const selfLink = await client.callTool({
+      name: "card_link",
+      arguments: { sourceCardId: "KBG-01", targetCardId: "KBG-01" },
+    });
+    expect(selfLink.isError).toBe(true);
+
+    const badAck = await client.callTool({
+      name: "instruction_acknowledge",
+      arguments: { instructionId: "missing-ins" },
+    });
+    expect(badAck.isError).toBe(true);
+
+    const badDecision = await client.callTool({
+      name: "knowledge_approve_decision",
+      arguments: { decisionId: "missing-dec" },
+    });
+    expect(badDecision.isError).toBe(true);
+
+    const badRun = await client.callTool({
+      name: "agent_start_run",
+      arguments: { taskId: "missing-task" },
+    });
+    expect(badRun.isError).toBe(true);
+  });
 });

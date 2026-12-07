@@ -92,16 +92,16 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/server/mcp.ts`, `plugin/skills/kanban-workflow/SKILL.md`, `tests/mcp.test.ts`.
 - **Tasks:**
-  - [ ] Preserve all 13 existing MCP tools (`open_kanban`, `kanban_*`) with backward-compatible contracts.
-  - [ ] Add `project_get_overview`, `project_get_context` (using `ContextBuilder`).
-  - [ ] Add `card_get`, `card_search`, `card_archive`, `card_link`, `card_convert`.
-  - [ ] Add `conversation_add_message`, `conversation_get`, `instruction_queue`, `instruction_get_pending`, `instruction_acknowledge`.
-  - [ ] Add `knowledge_search`, `knowledge_propose_decision`, `knowledge_approve_decision` (`app`-only), `knowledge_reject_decision` (`app`-only).
-  - [ ] Add `agent_start_run`, `agent_update_run`, `agent_complete_run`, `agent_report_blocker`.
-  - [ ] Update `plugin/skills/kanban-workflow/SKILL.md` with V1 agent instructions.
-  - [ ] Add integration tests in `tests/mcp.test.ts` for all new tools, visibility rules, and `isError: true` paths.
+  - [x] Preserve all 13 existing MCP tools (`open_kanban`, `kanban_*`) with backward-compatible contracts.
+  - [x] Add `project_get_overview`, `project_get_context` (using `ContextBuilder`).
+  - [x] Add `card_get`, `card_search`, `card_archive`, `card_link`, `card_convert`.
+  - [x] Add `conversation_add_message`, `conversation_get`, `instruction_queue`, `instruction_get_pending`, `instruction_acknowledge`.
+  - [x] Add `knowledge_search`, `knowledge_propose_decision`, `knowledge_approve_decision` (`app`-only), `knowledge_reject_decision` (`app`-only).
+  - [x] Add `agent_start_run`, `agent_update_run`, `agent_complete_run`, `agent_report_blocker`.
+  - [x] Update `plugin/skills/kanban-workflow/SKILL.md` with V1 agent instructions.
+  - [x] Add integration tests in `tests/mcp.test.ts` for all new tools, visibility rules, and `isError: true` paths.
 - **Validation:**
-  - [ ] `pnpm typecheck`, `pnpm test`, and `pnpm build` pass.
+  - [x] `pnpm typecheck`, `pnpm test`, and `pnpm build` pass.
 
 ### Step 4 (P1) — V1 UI: Navigation, Overview, Ideas & Notes, Enhanced Board
 
