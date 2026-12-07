@@ -131,11 +131,11 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `docs/USER_GUIDE.md` (new V1 guide), `README.md`, `plugin/plugin.json`, `scripts/install-plugin.mjs`.
 - **Tasks:**
-  - [ ] Write a new V1 `docs/USER_GUIDE.md` and update `README.md` to reflect V1 views, card types, decision workflow, and MCP tools.
-  - [ ] Run full verification suite (`pnpm typecheck && pnpm test && pnpm build`) and verify plugin packaging (`pnpm run install:plugin`).
-  - [ ] Verify all 7 Acceptance Criteria end-to-end in Antigravity (Side Pane & Full Page).
+  - [x] Write a new V1 `docs/USER_GUIDE.md` and update `README.md` to reflect V1 views, card types, decision workflow, and MCP tools.
+  - [x] Run full verification suite (`pnpm typecheck && pnpm test && pnpm build`) and verify plugin packaging (`pnpm run install:plugin`).
+  - [x] Verify all 7 Acceptance Criteria end-to-end in Antigravity (Side Pane & Full Page).
 - **Validation:**
-  - [ ] All 7 V1 Acceptance Criteria verified and signed off.
+  - [x] All 7 V1 Acceptance Criteria verified and signed off.
 
 ---
 
