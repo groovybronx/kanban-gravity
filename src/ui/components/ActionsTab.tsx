@@ -64,6 +64,9 @@ export function ActionsTab({
   });
   const [newColTitle, setNewColTitle] = useState("");
   const [newColColor, setNewColColor] = useState<StageColor>("blue");
+  const [confirmDeleteColId, setConfirmDeleteColId] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     if (initialEditingColumnId) {
@@ -76,6 +79,7 @@ export function ActionsTab({
   }, [initialEditingColumnId]);
 
   const startEditing = (col: Column) => {
+    setConfirmDeleteColId(null);
     if (editingId === col.id) {
       setEditingId(null);
       setDraft(null);
@@ -463,19 +467,42 @@ export function ActionsTab({
                   )}
 
                   <div className="kg-section-head" style={{ paddingTop: 4 }}>
-                    <button
-                      type="button"
-                      className="kg-btn kg-btn-danger kg-btn-sm"
-                      disabled={cardCount > 0 || sortedColumns.length <= 1}
-                      title={
-                        cardCount > 0
-                          ? "Move or delete all cards in this column before removing it"
-                          : "Remove column"
-                      }
-                      onClick={() => void handleDeleteColumn(col.id)}
-                    >
-                      Remove column
-                    </button>
+                    {confirmDeleteColId === col.id ? (
+                      <div className="kg-card-badges">
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-danger kg-btn-sm"
+                          disabled={cardCount > 0 || sortedColumns.length <= 1}
+                          onClick={() => {
+                            setConfirmDeleteColId(null);
+                            void handleDeleteColumn(col.id);
+                          }}
+                        >
+                          Confirm remove
+                        </button>
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-sm"
+                          onClick={() => setConfirmDeleteColId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="kg-btn kg-btn-danger kg-btn-sm"
+                        disabled={cardCount > 0 || sortedColumns.length <= 1}
+                        title={
+                          cardCount > 0
+                            ? "Move or delete all cards in this column before removing it"
+                            : "Remove column"
+                        }
+                        onClick={() => setConfirmDeleteColId(col.id)}
+                      >
+                        Remove column
+                      </button>
+                    )}
 
                     <button type="submit" className="kg-btn kg-btn-primary">
                       Save stage

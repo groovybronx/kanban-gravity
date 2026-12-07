@@ -11,6 +11,8 @@ export interface CardModalProps {
   board: Board;
   card: Card;
   isBusy: boolean;
+  errorMessage?: string | null;
+  onClearError?: () => void;
   onClose: () => void;
   onUpdateCard: (input: {
     cardId: string;
@@ -32,6 +34,8 @@ export function CardModal({
   board,
   card,
   isBusy,
+  errorMessage,
+  onClearError,
   onClose,
   onUpdateCard,
   onMoveCard,
@@ -46,6 +50,7 @@ export function CardModal({
   const [notes, setNotes] = useState(card.notes);
   const [newCheckText, setNewCheckText] = useState("");
   const [newFileText, setNewFileText] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
   const column =
@@ -157,6 +162,20 @@ export function CardModal({
         </div>
 
         <div className="kg-modal-body">
+          {errorMessage && (
+            <div className="kg-error-banner">
+              <span>{errorMessage}</span>
+              {onClearError && (
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-sm"
+                  onClick={onClearError}
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
           <form
             id="kg-card-edit-form"
             onSubmit={(e) => void handleSaveDetails(e)}
@@ -386,16 +405,35 @@ export function CardModal({
         </div>
 
         <div className="kg-modal-footer">
-          <button
-            type="button"
-            className="kg-btn kg-btn-danger kg-btn-sm"
-            onClick={async () => {
-              const res = await onDeleteCard(card.id);
-              if (res) onClose();
-            }}
-          >
-            Delete card
-          </button>
+          {confirmDelete ? (
+            <div className="kg-card-badges">
+              <button
+                type="button"
+                className="kg-btn kg-btn-danger kg-btn-sm"
+                onClick={async () => {
+                  const res = await onDeleteCard(card.id);
+                  if (res) onClose();
+                }}
+              >
+                Confirm delete
+              </button>
+              <button
+                type="button"
+                className="kg-btn kg-btn-sm"
+                onClick={() => setConfirmDelete(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="kg-btn kg-btn-danger kg-btn-sm"
+              onClick={() => setConfirmDelete(true)}
+            >
+              Delete card
+            </button>
+          )}
 
           {column?.action && (
             <button

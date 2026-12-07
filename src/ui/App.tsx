@@ -312,6 +312,8 @@ export function App() {
               board={board}
               card={selectedCard}
               isBusy={kanban.busyCardId === selectedCard.id}
+              errorMessage={kanban.errorMessage}
+              onClearError={kanban.clearError}
               onClose={() => setSelectedCardId(null)}
               onUpdateCard={kanban.updateCard}
               onMoveCard={(cardId, colId) => kanban.moveCard(cardId, colId)}
@@ -334,6 +336,8 @@ export function App() {
             <NewCardModal
               board={board}
               defaultColumnId={newCardDefaultColumn}
+              errorMessage={kanban.errorMessage}
+              onClearError={kanban.clearError}
               onClose={() => setShowNewCardModal(false)}
               onCreateCard={kanban.createCard}
             />
@@ -343,6 +347,8 @@ export function App() {
             <BoardSettingsModal
               board={board}
               totalBoards={kanban.view?.boards.length ?? 1}
+              errorMessage={kanban.errorMessage}
+              onClearError={kanban.clearError}
               onClose={() => setShowBoardModal(false)}
               onUpdateBoard={kanban.updateBoard}
               onCreateBoard={kanban.createBoard}

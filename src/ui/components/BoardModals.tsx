@@ -4,6 +4,8 @@ import type { Board, CardPriority } from "../../shared/types.js";
 export interface NewCardModalProps {
   board: Board;
   defaultColumnId?: string;
+  errorMessage?: string | null;
+  onClearError?: () => void;
   onClose: () => void;
   onCreateCard: (input: {
     columnId: string;
@@ -14,9 +16,35 @@ export interface NewCardModalProps {
   }) => Promise<unknown>;
 }
 
+function ModalErrorBanner({
+  errorMessage,
+  onClearError,
+}: {
+  errorMessage?: string | null;
+  onClearError?: () => void;
+}) {
+  if (!errorMessage) return null;
+  return (
+    <div className="kg-error-banner">
+      <span>{errorMessage}</span>
+      {onClearError && (
+        <button
+          type="button"
+          className="kg-btn kg-btn-sm"
+          onClick={onClearError}
+        >
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function NewCardModal({
   board,
   defaultColumnId,
+  errorMessage,
+  onClearError,
   onClose,
   onCreateCard,
 }: NewCardModalProps) {
@@ -70,6 +98,10 @@ export function NewCardModal({
 
         <form onSubmit={(e) => void handleSubmit(e)}>
           <div className="kg-modal-body">
+            <ModalErrorBanner
+              errorMessage={errorMessage}
+              onClearError={onClearError}
+            />
             <label className="kg-field">
               <span className="kg-label">Title</span>
               <input
@@ -154,6 +186,8 @@ export function NewCardModal({
 export interface BoardSettingsModalProps {
   board: Board;
   totalBoards: number;
+  errorMessage?: string | null;
+  onClearError?: () => void;
   onClose: () => void;
   onUpdateBoard: (input: {
     boardId: string;
@@ -174,12 +208,15 @@ export interface BoardSettingsModalProps {
 export function BoardSettingsModal({
   board,
   totalBoards,
+  errorMessage,
+  onClearError,
   onClose,
   onUpdateBoard,
   onCreateBoard,
   onDeleteBoard,
 }: BoardSettingsModalProps) {
   const [mode, setMode] = useState<"edit" | "create">("edit");
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Edit state
   const [name, setName] = useState(board.name);
@@ -229,14 +266,20 @@ export function BoardSettingsModal({
             <button
               type="button"
               className={`kg-btn kg-btn-sm ${mode === "edit" ? "kg-btn-primary" : ""}`}
-              onClick={() => setMode("edit")}
+              onClick={() => {
+                setMode("edit");
+                setConfirmDelete(false);
+              }}
             >
               Current board
             </button>
             <button
               type="button"
               className={`kg-btn kg-btn-sm ${mode === "create" ? "kg-btn-primary" : ""}`}
-              onClick={() => setMode("create")}
+              onClick={() => {
+                setMode("create");
+                setConfirmDelete(false);
+              }}
             >
               + New board
             </button>
@@ -254,6 +297,10 @@ export function BoardSettingsModal({
         {mode === "edit" ? (
           <form onSubmit={(e) => void handleSaveBoard(e)}>
             <div className="kg-modal-body">
+              <ModalErrorBanner
+                errorMessage={errorMessage}
+                onClearError={onClearError}
+              />
               <div className="kg-grid-2">
                 <label className="kg-field">
                   <span className="kg-label">Board name</span>
@@ -301,22 +348,42 @@ export function BoardSettingsModal({
             </div>
 
             <div className="kg-modal-footer">
-              <button
-                type="button"
-                className="kg-btn kg-btn-danger kg-btn-sm"
-                disabled={totalBoards <= 1}
-                title={
-                  totalBoards <= 1
-                    ? "Cannot delete the last remaining board"
-                    : "Delete board"
-                }
-                onClick={async () => {
-                  const res = await onDeleteBoard(board.id);
-                  if (res) onClose();
-                }}
-              >
-                Delete board
-              </button>
+              {confirmDelete ? (
+                <div className="kg-card-badges">
+                  <button
+                    type="button"
+                    className="kg-btn kg-btn-danger kg-btn-sm"
+                    disabled={totalBoards <= 1}
+                    onClick={async () => {
+                      const res = await onDeleteBoard(board.id);
+                      if (res) onClose();
+                    }}
+                  >
+                    Confirm delete
+                  </button>
+                  <button
+                    type="button"
+                    className="kg-btn kg-btn-sm"
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-danger kg-btn-sm"
+                  disabled={totalBoards <= 1}
+                  title={
+                    totalBoards <= 1
+                      ? "Cannot delete the last remaining board"
+                      : "Delete board"
+                  }
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Delete board
+                </button>
+              )}
               <button type="submit" className="kg-btn kg-btn-primary">
                 Save board
               </button>
@@ -325,6 +392,10 @@ export function BoardSettingsModal({
         ) : (
           <form onSubmit={(e) => void handleCreateBoard(e)}>
             <div className="kg-modal-body">
+              <ModalErrorBanner
+                errorMessage={errorMessage}
+                onClearError={onClearError}
+              />
               <div className="kg-grid-2">
                 <label className="kg-field">
                   <span className="kg-label">New board name</span>

@@ -6,7 +6,6 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { renderActionTemplate } from "../shared/template.js";
 import {
   CardPrioritySchema,
   ChecklistItemSchema,
@@ -532,30 +531,33 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           );
         }
 
-        const renderedCommand = renderActionTemplate(column.action.command, {
-          board,
-          column,
-          card,
-        });
+        const command = column.action.command.trim();
 
         const execResult = await executeShellAction({
-          command: renderedCommand,
+          command,
           cwd: board.workspacePath,
           timeoutMs: column.action.timeoutMs,
           env: {
             KANBAN_BOARD_ID: board.id,
+            KANBAN_BOARD_NAME: board.name,
             KANBAN_CARD_ID: card.id,
             KANBAN_CARD_TITLE: card.title,
+            KANBAN_CARD_DESCRIPTION: card.description,
+            KANBAN_CARD_NOTES: card.notes,
+            KANBAN_CARD_PRIORITY: card.priority,
+            KANBAN_CARD_TAGS: card.tags.join(","),
+            KANBAN_CARD_FILES: card.linkedFiles.join(","),
             KANBAN_STAGE_ID: column.id,
             KANBAN_STAGE_TITLE: column.title,
+            KANBAN_WORKSPACE_PATH: board.workspacePath,
           },
         });
 
         const succeeded = !execResult.timedOut && execResult.exitCode === 0;
         const durationSec = (execResult.durationMs / 1000).toFixed(2);
         const summary = execResult.timedOut
-          ? `Timed out after ${column.action.timeoutMs} ms · ${renderedCommand}`
-          : `exit ${execResult.exitCode ?? "null"} · ${renderedCommand} (${durationSec}s)`;
+          ? `Timed out after ${column.action.timeoutMs} ms · ${command}`
+          : `exit ${execResult.exitCode ?? "null"} · ${command} (${durationSec}s)`;
 
         const { run, view } = await store.recordActionRun({
           boardId: board.id,

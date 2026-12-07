@@ -102,7 +102,7 @@ describe("Kanban Gravity MCP Server", () => {
             action: {
               kind: "shell_command" as const,
               label: "Echo Card",
-              command: "printf 'tested:{{card.id}}'",
+              command: "printf 'tested:%s|raw:{{card.id}}' \"$KANBAN_CARD_ID\"",
               timeoutMs: 5_000,
             },
           }
@@ -130,6 +130,8 @@ describe("Kanban Gravity MCP Server", () => {
     const afterRun = KanbanViewPayloadSchema.parse(runResult.structuredContent);
     expect(afterRun.board.actionHistory).toHaveLength(1);
     expect(afterRun.board.actionHistory[0]?.status).toBe("success");
-    expect(afterRun.board.actionHistory[0]?.output).toBe("tested:KBG-01");
+    expect(afterRun.board.actionHistory[0]?.output).toBe(
+      "tested:KBG-01|raw:{{card.id}}",
+    );
   });
 });

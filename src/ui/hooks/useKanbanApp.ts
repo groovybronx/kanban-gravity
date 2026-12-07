@@ -45,6 +45,36 @@ const ToggleAuxPaneResponseSchema = z
   })
   .passthrough();
 
+const SendMessageResponseSchema = z
+  .object({
+    isError: z.boolean().optional(),
+    _meta: AntigravityMessageMetaSchema.optional(),
+  })
+  .passthrough();
+
+/**
+ * Antigravity host extensions on top of standard `@modelcontextprotocol/ext-apps`
+ * request types (custom `_meta` on `ui/message` and `toggle-aux-pane` method).
+ */
+interface AntigravityHostClient {
+  request<T extends z.ZodTypeAny>(
+    req:
+      | {
+          method: "ui/message";
+          params: {
+            role: "user";
+            content: Array<{ type: "text"; text: string }>;
+            _meta: { "com.google.antigravity/message": { target: "new" } };
+          };
+        }
+      | {
+          method: "com.google.antigravity/toggle-aux-pane";
+          params: { tabType: "fileView"; uri: string };
+        },
+    schema: T,
+  ): Promise<z.infer<T>>;
+}
+
 function extractToolErrorMessage(result: CallToolResult): string {
   const textParts = result.content
     .filter(
@@ -447,16 +477,26 @@ export function useKanbanApp() {
         let conversationId: string | null = null;
 
         if (effectiveTarget === "context_only") {
-          await app.updateModelContext({
+          const ctxResult = await app.updateModelContext({
             content: [{ type: "text", text: renderedPrompt }],
           });
+          if ("isError" in ctxResult && ctxResult.isError === true) {
+            throw new Error("Host rejected model context update.");
+          }
           summary = "Attached as pending model context pill";
         } else if (effectiveTarget === "new") {
-          const response = await app.sendMessage({
-            role: "user",
-            content: [{ type: "text", text: renderedPrompt }],
-            _meta: { "com.google.antigravity/message": { target: "new" } },
-          });
+          const hostClient = app as unknown as AntigravityHostClient;
+          const response = await hostClient.request(
+            {
+              method: "ui/message",
+              params: {
+                role: "user",
+                content: [{ type: "text", text: renderedPrompt }],
+                _meta: { "com.google.antigravity/message": { target: "new" } },
+              },
+            },
+            SendMessageResponseSchema,
+          );
           if (response.isError) {
             throw new Error("Host rejected background conversation message.");
           }
@@ -515,7 +555,8 @@ export function useKanbanApp() {
       if (!app || !view) return;
       const uri = buildFileUri(filePath, view.board.workspacePath);
       try {
-        const result = await app.request(
+        const hostClient = app as unknown as AntigravityHostClient;
+        const result = await hostClient.request(
           {
             method: "com.google.antigravity/toggle-aux-pane",
             params: { tabType: "fileView", uri },

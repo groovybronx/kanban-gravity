@@ -74,7 +74,15 @@ export function BoardTab({
               key={col.id}
               className={`kg-lane ${dropColumnId === col.id ? "drop-active" : ""}`}
               onDragOver={(e) => handleDragOver(e, col.id)}
-              onDragLeave={() => setDropColumnId(null)}
+              onDragLeave={(e) => {
+                const related = e.relatedTarget;
+                if (
+                  !(related instanceof Node) ||
+                  !e.currentTarget.contains(related)
+                ) {
+                  setDropColumnId(null);
+                }
+              }}
               onDrop={(e) => handleDrop(e, col.id)}
             >
               <div className="kg-lane-head">

@@ -61,4 +61,50 @@ describe("executeShellAction", () => {
       }),
     ).rejects.toThrow(ActionRunnerError);
   });
+
+  it("rejects empty shell commands", async () => {
+    await expect(
+      executeShellAction({
+        command: "   ",
+        cwd: tempDir,
+        timeoutMs: 2_000,
+      }),
+    ).rejects.toThrow(ActionRunnerError);
+  });
+
+  it("filters arbitrary process.env secrets while passing KANBAN_* env vars", async () => {
+    const previousSecret = process.env.KANBAN_TEST_SECRET;
+    process.env.KANBAN_TEST_SECRET = "super-secret-token";
+    try {
+      const result = await executeShellAction({
+        command:
+          'printf "secret=%s|card=%s" "${KANBAN_TEST_SECRET:-}" "${KANBAN_CARD_ID:-}"',
+        cwd: tempDir,
+        timeoutMs: 5_000,
+        env: {
+          KANBAN_CARD_ID: "KAN-42",
+        },
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.output).toBe("secret=|card=KAN-42");
+    } finally {
+      if (previousSecret === undefined) {
+        delete process.env.KANBAN_TEST_SECRET;
+      } else {
+        process.env.KANBAN_TEST_SECRET = previousSecret;
+      }
+    }
+  });
+
+  it("force-kills SIGTERM-ignoring process groups on timeout", async () => {
+    const result = await executeShellAction({
+      command: "trap '' TERM; sleep 5",
+      cwd: tempDir,
+      timeoutMs: 150,
+      killGraceMs: 150,
+    });
+    expect(result.timedOut).toBe(true);
+    expect(result.durationMs).toBeLessThan(2_500);
+    expect(result.output).toContain("timed out");
+  });
 });
