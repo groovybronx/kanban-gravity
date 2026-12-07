@@ -1,0 +1,634 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+  createDefaultColumns,
+  createSeedStore,
+  deriveKeyPrefix,
+} from "../shared/defaults.js";
+import { formatCardId } from "../shared/template.js";
+import {
+  ActionRunSchema,
+  BoardSchema,
+  ColumnSchema,
+  KanbanStoreSchema,
+  type ActionRun,
+  type Board,
+  type BoardSummary,
+  type Card,
+  type CardPriority,
+  type ChecklistItem,
+  type Column,
+  type KanbanStoreData,
+  type KanbanViewPayload,
+} from "../shared/types.js";
+
+export class KanbanStoreError extends Error {
+  public readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "KanbanStoreError";
+    this.code = code;
+  }
+}
+
+export interface CreateBoardInput {
+  name: string;
+  description?: string;
+  workspacePath?: string | null;
+  keyPrefix?: string;
+}
+
+export interface UpdateBoardInput {
+  boardId: string;
+  name?: string;
+  description?: string;
+  workspacePath?: string | null;
+  keyPrefix?: string;
+}
+
+export interface CreateCardInput {
+  boardId?: string;
+  columnId?: string;
+  title: string;
+  description?: string;
+  priority?: CardPriority;
+  tags?: string[];
+  linkedFiles?: string[];
+  checklist?: ChecklistItem[];
+  notes?: string;
+}
+
+export interface UpdateCardInput {
+  boardId?: string;
+  cardId: string;
+  title?: string;
+  description?: string;
+  priority?: CardPriority;
+  tags?: string[];
+  linkedFiles?: string[];
+  checklist?: ChecklistItem[];
+  notes?: string;
+}
+
+export interface MoveCardInput {
+  boardId?: string;
+  cardId: string;
+  targetColumnId: string;
+  targetOrder?: number;
+}
+
+export interface RecordActionRunInput {
+  boardId?: string;
+  cardId: string;
+  columnId: string;
+  columnTitle: string;
+  actionKind: "agent_prompt" | "shell_command";
+  actionLabel: string;
+  status: "dispatched" | "success" | "failed";
+  summary: string;
+  output?: string;
+  exitCode?: number | null;
+  conversationId?: string | null;
+}
+
+const MAX_ACTION_HISTORY = 200;
+
+function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
+  return err instanceof Error && "code" in err;
+}
+
+function toBoardSummary(board: Board): BoardSummary {
+  return {
+    id: board.id,
+    name: board.name,
+    description: board.description,
+    workspacePath: board.workspacePath,
+    columnCount: board.columns.length,
+    cardCount: board.cards.length,
+    updatedAt: board.updatedAt,
+  };
+}
+
+function normalizeColumnOrders(columns: Column[]): Column[] {
+  return [...columns]
+    .sort((a, b) => a.order - b.order)
+    .map((column, idx) => ({ ...column, order: idx }));
+}
+
+function normalizeCardOrders(cards: Card[], columnId: string): void {
+  const columnCards = cards
+    .filter((card) => card.columnId === columnId)
+    .sort((a, b) => a.order - b.order);
+  columnCards.forEach((card, index) => {
+    card.order = index;
+  });
+}
+
+export class KanbanStore {
+  private readonly dataDir: string;
+  private readonly filePath: string;
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(dataDir: string) {
+    this.dataDir = path.resolve(dataDir);
+    this.filePath = path.join(this.dataDir, "boards.json");
+  }
+
+  public getFilePath(): string {
+    return this.filePath;
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(operation, operation);
+    this.queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private async readOrSeed(): Promise<KanbanStoreData> {
+    try {
+      const raw = await fs.readFile(this.filePath, "utf8");
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(raw);
+      } catch (parseErr) {
+        const message =
+          parseErr instanceof Error ? parseErr.message : String(parseErr);
+        throw new KanbanStoreError(
+          "CORRUPT_STORE",
+          `Kanban data file "${this.filePath}" contains invalid JSON (${message}). Fix or back up this file before retrying.`,
+        );
+      }
+
+      const validated = KanbanStoreSchema.safeParse(parsedJson);
+      if (!validated.success) {
+        throw new KanbanStoreError(
+          "INVALID_SCHEMA",
+          `Kanban data file "${this.filePath}" failed schema validation: ${validated.error.issues
+            .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+            .join("; ")}`,
+        );
+      }
+      return validated.data;
+    } catch (err) {
+      if (isErrnoException(err) && err.code === "ENOENT") {
+        const seeded = createSeedStore();
+        await this.writeAtomically(seeded);
+        return seeded;
+      }
+      throw err;
+    }
+  }
+
+  private async writeAtomically(data: KanbanStoreData): Promise<void> {
+    const validated = KanbanStoreSchema.parse(data);
+    await fs.mkdir(this.dataDir, { recursive: true });
+    const tempFile = path.join(
+      this.dataDir,
+      `boards.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`,
+    );
+    const serialized = `${JSON.stringify(validated, null, 2)}\n`;
+    await fs.writeFile(tempFile, serialized, "utf8");
+    await fs.rename(tempFile, this.filePath);
+  }
+
+  private resolveBoard(data: KanbanStoreData, boardId?: string): Board {
+    const targetId = boardId ?? data.activeBoardId;
+    const found = data.boards.find((board) => board.id === targetId);
+    if (!found) {
+      throw new KanbanStoreError(
+        "BOARD_NOT_FOUND",
+        `Board "${targetId}" does not exist.`,
+      );
+    }
+    return found;
+  }
+
+  private buildViewPayload(
+    data: KanbanStoreData,
+    board: Board,
+  ): KanbanViewPayload {
+    return {
+      activeBoardId: board.id,
+      boards: data.boards.map(toBoardSummary),
+      board: {
+        ...board,
+        columns: normalizeColumnOrders(board.columns),
+      },
+    };
+  }
+
+  public async getViewPayload(boardId?: string): Promise<KanbanViewPayload> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, boardId);
+      if (boardId && data.activeBoardId !== board.id) {
+        data.activeBoardId = board.id;
+        await this.writeAtomically(data);
+      }
+      return this.buildViewPayload(data, board);
+    });
+  }
+
+  public async listBoards(): Promise<{
+    activeBoardId: string;
+    boards: BoardSummary[];
+  }> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      return {
+        activeBoardId: data.activeBoardId,
+        boards: data.boards.map(toBoardSummary),
+      };
+    });
+  }
+
+  public async getBoard(boardId?: string): Promise<Board> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      return this.resolveBoard(data, boardId);
+    });
+  }
+
+  public async createBoard(
+    input: CreateBoardInput,
+  ): Promise<KanbanViewPayload> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const now = new Date().toISOString();
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        throw new KanbanStoreError(
+          "INVALID_INPUT",
+          "Board name cannot be empty.",
+        );
+      }
+
+      const prefix = (
+        input.keyPrefix?.trim() || deriveKeyPrefix(trimmedName)
+      ).toUpperCase();
+      const newBoard: Board = BoardSchema.parse({
+        id: `board-${crypto.randomBytes(4).toString("hex")}`,
+        name: trimmedName,
+        description: input.description?.trim() ?? "",
+        workspacePath: input.workspacePath?.trim()
+          ? input.workspacePath.trim()
+          : null,
+        keyPrefix: prefix,
+        nextCardNumber: 1,
+        columns: createDefaultColumns(),
+        cards: [],
+        actionHistory: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      data.boards.push(newBoard);
+      data.activeBoardId = newBoard.id;
+      await this.writeAtomically(data);
+      return this.buildViewPayload(data, newBoard);
+    });
+  }
+
+  public async updateBoard(
+    input: UpdateBoardInput,
+  ): Promise<KanbanViewPayload> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, input.boardId);
+      if (input.name !== undefined) {
+        const trimmed = input.name.trim();
+        if (!trimmed) {
+          throw new KanbanStoreError(
+            "INVALID_INPUT",
+            "Board name cannot be empty.",
+          );
+        }
+        board.name = trimmed;
+      }
+      if (input.description !== undefined) {
+        board.description = input.description.trim();
+      }
+      if (input.workspacePath !== undefined) {
+        board.workspacePath =
+          input.workspacePath && input.workspacePath.trim().length > 0
+            ? input.workspacePath.trim()
+            : null;
+      }
+      if (input.keyPrefix !== undefined) {
+        const trimmedPrefix = input.keyPrefix.trim().toUpperCase();
+        if (!trimmedPrefix) {
+          throw new KanbanStoreError(
+            "INVALID_INPUT",
+            "Key prefix cannot be empty.",
+          );
+        }
+        board.keyPrefix = trimmedPrefix.slice(0, 8);
+      }
+      board.updatedAt = new Date().toISOString();
+      await this.writeAtomically(data);
+      return this.buildViewPayload(data, board);
+    });
+  }
+
+  public async deleteBoard(boardId: string): Promise<KanbanViewPayload> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      if (data.boards.length <= 1) {
+        throw new KanbanStoreError(
+          "LAST_BOARD",
+          "Cannot delete the last remaining board. Create another board first.",
+        );
+      }
+      const index = data.boards.findIndex((b) => b.id === boardId);
+      if (index === -1) {
+        throw new KanbanStoreError(
+          "BOARD_NOT_FOUND",
+          `Board "${boardId}" does not exist.`,
+        );
+      }
+      data.boards.splice(index, 1);
+      const nextBoard = data.boards[0];
+      if (!nextBoard) {
+        throw new KanbanStoreError(
+          "INTERNAL",
+          "No fallback board available after deletion.",
+        );
+      }
+      if (data.activeBoardId === boardId) {
+        data.activeBoardId = nextBoard.id;
+      }
+      await this.writeAtomically(data);
+      const active = this.resolveBoard(data, data.activeBoardId);
+      return this.buildViewPayload(data, active);
+    });
+  }
+
+  public async saveColumns(
+    boardId: string | undefined,
+    columns: Column[],
+  ): Promise<KanbanViewPayload> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, boardId);
+
+      if (columns.length === 0) {
+        throw new KanbanStoreError(
+          "INVALID_INPUT",
+          "A board must have at least one column.",
+        );
+      }
+
+      const validatedColumns = columns.map((col, idx) =>
+        ColumnSchema.parse({ ...col, order: idx }),
+      );
+      const uniqueIds = new Set(validatedColumns.map((col) => col.id));
+      if (uniqueIds.size !== validatedColumns.length) {
+        throw new KanbanStoreError(
+          "DUPLICATE_COLUMN_ID",
+          "Column IDs must be unique.",
+        );
+      }
+
+      const orphanedCards = board.cards.filter(
+        (card) => !uniqueIds.has(card.columnId),
+      );
+      if (orphanedCards.length > 0) {
+        const orphanIds = orphanedCards.map((c) => c.id).join(", ");
+        throw new KanbanStoreError(
+          "COLUMN_NOT_EMPTY",
+          `Cannot remove a column that still contains cards (${orphanIds}). Move or delete those cards first.`,
+        );
+      }
+
+      board.columns = validatedColumns;
+      board.updatedAt = new Date().toISOString();
+      await this.writeAtomically(data);
+      return this.buildViewPayload(data, board);
+    });
+  }
+
+  public async createCard(
+    input: CreateCardInput,
+  ): Promise<{ card: Card; view: KanbanViewPayload }> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, input.boardId);
+      const sortedColumns = normalizeColumnOrders(board.columns);
+      const targetColumn = input.columnId
+        ? sortedColumns.find((col) => col.id === input.columnId)
+        : sortedColumns[0];
+
+      if (!targetColumn) {
+        throw new KanbanStoreError(
+          "COLUMN_NOT_FOUND",
+          `Column "${input.columnId ?? "default"}" not found in board "${board.name}".`,
+        );
+      }
+
+      const trimmedTitle = input.title.trim();
+      if (!trimmedTitle) {
+        throw new KanbanStoreError(
+          "INVALID_INPUT",
+          "Card title cannot be empty.",
+        );
+      }
+
+      const now = new Date().toISOString();
+      const existingInColumn = board.cards.filter(
+        (c) => c.columnId === targetColumn.id,
+      );
+      const cardId = formatCardId(board.keyPrefix, board.nextCardNumber);
+      board.nextCardNumber += 1;
+
+      const card: Card = {
+        id: cardId,
+        columnId: targetColumn.id,
+        order: existingInColumn.length,
+        title: trimmedTitle,
+        description: input.description?.trim() ?? "",
+        priority: input.priority ?? "medium",
+        tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
+        linkedFiles: (input.linkedFiles ?? [])
+          .map((f) => f.trim())
+          .filter(Boolean),
+        checklist: input.checklist ?? [],
+        notes: input.notes?.trim() ?? "",
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      board.cards.push(card);
+      board.updatedAt = now;
+      await this.writeAtomically(data);
+      return { card, view: this.buildViewPayload(data, board) };
+    });
+  }
+
+  public async updateCard(
+    input: UpdateCardInput,
+  ): Promise<{ card: Card; view: KanbanViewPayload }> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, input.boardId);
+      const card = board.cards.find((c) => c.id === input.cardId);
+      if (!card) {
+        throw new KanbanStoreError(
+          "CARD_NOT_FOUND",
+          `Card "${input.cardId}" not found in board "${board.name}".`,
+        );
+      }
+
+      if (input.title !== undefined) {
+        const trimmed = input.title.trim();
+        if (!trimmed) {
+          throw new KanbanStoreError(
+            "INVALID_INPUT",
+            "Card title cannot be empty.",
+          );
+        }
+        card.title = trimmed;
+      }
+      if (input.description !== undefined) {
+        card.description = input.description;
+      }
+      if (input.priority !== undefined) {
+        card.priority = input.priority;
+      }
+      if (input.tags !== undefined) {
+        card.tags = input.tags.map((t) => t.trim()).filter(Boolean);
+      }
+      if (input.linkedFiles !== undefined) {
+        card.linkedFiles = input.linkedFiles
+          .map((f) => f.trim())
+          .filter(Boolean);
+      }
+      if (input.checklist !== undefined) {
+        card.checklist = input.checklist;
+      }
+      if (input.notes !== undefined) {
+        card.notes = input.notes;
+      }
+
+      const now = new Date().toISOString();
+      card.updatedAt = now;
+      board.updatedAt = now;
+      await this.writeAtomically(data);
+      return { card, view: this.buildViewPayload(data, board) };
+    });
+  }
+
+  public async moveCard(
+    input: MoveCardInput,
+  ): Promise<{ card: Card; view: KanbanViewPayload }> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, input.boardId);
+      const card = board.cards.find((c) => c.id === input.cardId);
+      if (!card) {
+        throw new KanbanStoreError(
+          "CARD_NOT_FOUND",
+          `Card "${input.cardId}" not found in board "${board.name}".`,
+        );
+      }
+
+      const targetColumn = board.columns.find(
+        (col) => col.id === input.targetColumnId,
+      );
+      if (!targetColumn) {
+        throw new KanbanStoreError(
+          "COLUMN_NOT_FOUND",
+          `Column "${input.targetColumnId}" not found in board "${board.name}".`,
+        );
+      }
+
+      const previousColumnId = card.columnId;
+      const destinationCards = board.cards
+        .filter((c) => c.columnId === targetColumn.id && c.id !== card.id)
+        .sort((a, b) => a.order - b.order);
+
+      const clampedIndex =
+        input.targetOrder !== undefined
+          ? Math.max(0, Math.min(input.targetOrder, destinationCards.length))
+          : destinationCards.length;
+
+      card.columnId = targetColumn.id;
+      destinationCards.splice(clampedIndex, 0, card);
+      destinationCards.forEach((item, idx) => {
+        item.order = idx;
+      });
+
+      if (previousColumnId !== targetColumn.id) {
+        normalizeCardOrders(board.cards, previousColumnId);
+      }
+
+      const now = new Date().toISOString();
+      card.updatedAt = now;
+      board.updatedAt = now;
+      await this.writeAtomically(data);
+      return { card, view: this.buildViewPayload(data, board) };
+    });
+  }
+
+  public async deleteCard(
+    boardId: string | undefined,
+    cardId: string,
+  ): Promise<KanbanViewPayload> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, boardId);
+      const index = board.cards.findIndex((c) => c.id === cardId);
+      if (index === -1) {
+        throw new KanbanStoreError(
+          "CARD_NOT_FOUND",
+          `Card "${cardId}" not found in board "${board.name}".`,
+        );
+      }
+      const removed = board.cards[index];
+      board.cards.splice(index, 1);
+      if (removed) {
+        normalizeCardOrders(board.cards, removed.columnId);
+      }
+      board.updatedAt = new Date().toISOString();
+      await this.writeAtomically(data);
+      return this.buildViewPayload(data, board);
+    });
+  }
+
+  public async recordActionRun(
+    input: RecordActionRunInput,
+  ): Promise<{ run: ActionRun; view: KanbanViewPayload }> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const board = this.resolveBoard(data, input.boardId);
+      const now = new Date().toISOString();
+
+      const run = ActionRunSchema.parse({
+        id: `run-${crypto.randomBytes(4).toString("hex")}`,
+        cardId: input.cardId,
+        columnId: input.columnId,
+        columnTitle: input.columnTitle,
+        actionKind: input.actionKind,
+        actionLabel: input.actionLabel,
+        status: input.status,
+        summary: input.summary,
+        output: input.output ?? "",
+        exitCode: input.exitCode ?? null,
+        conversationId: input.conversationId ?? null,
+        executedAt: now,
+      });
+
+      board.actionHistory.unshift(run);
+      if (board.actionHistory.length > MAX_ACTION_HISTORY) {
+        board.actionHistory = board.actionHistory.slice(0, MAX_ACTION_HISTORY);
+      }
+      board.updatedAt = now;
+      await this.writeAtomically(data);
+      return { run, view: this.buildViewPayload(data, board) };
+    });
+  }
+}

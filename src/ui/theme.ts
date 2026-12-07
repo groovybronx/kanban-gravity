@@ -1,0 +1,120 @@
+import type { CardPriority, StageColor } from "../shared/types.js";
+
+export interface StagePalette {
+  hex: string;
+  glow: string;
+  chipClass: string;
+  barStart: string;
+  barEnd: string;
+  btnBg: string;
+  btnBorder: string;
+  btnText: string;
+}
+
+export const STAGE_COLOR_KEYS: readonly StageColor[] = [
+  "slate",
+  "blue",
+  "teal",
+  "amber",
+  "violet",
+  "cyan",
+  "emerald",
+] as const;
+
+export const STAGE_COLORS: Record<StageColor, StagePalette> = {
+  slate: {
+    hex: "#94a3b8",
+    glow: "rgba(148, 163, 184, 0.35)",
+    chipClass: "chip-slate",
+    barStart: "#64748b",
+    barEnd: "#94a3b8",
+    btnBg: "rgba(148, 163, 184, 0.14)",
+    btnBorder: "rgba(148, 163, 184, 0.38)",
+    btnText: "#cbd5e1",
+  },
+  blue: {
+    hex: "#3b82f6",
+    glow: "rgba(59, 130, 246, 0.45)",
+    chipClass: "chip-blue",
+    barStart: "#2563eb",
+    barEnd: "#38bdf8",
+    btnBg: "rgba(59, 130, 246, 0.18)",
+    btnBorder: "rgba(96, 165, 250, 0.46)",
+    btnText: "#93c5fd",
+  },
+  teal: {
+    hex: "#14b8a6",
+    glow: "rgba(20, 184, 166, 0.45)",
+    chipClass: "chip-teal",
+    barStart: "#0d9488",
+    barEnd: "#5eead4",
+    btnBg: "rgba(20, 184, 166, 0.18)",
+    btnBorder: "rgba(45, 212, 191, 0.46)",
+    btnText: "#5eead4",
+  },
+  amber: {
+    hex: "#f59e0b",
+    glow: "rgba(245, 158, 11, 0.45)",
+    chipClass: "chip-amber",
+    barStart: "#d97706",
+    barEnd: "#fcd34d",
+    btnBg: "rgba(245, 158, 11, 0.16)",
+    btnBorder: "rgba(251, 191, 36, 0.46)",
+    btnText: "#fcd34d",
+  },
+  violet: {
+    hex: "#8b5cf6",
+    glow: "rgba(139, 92, 246, 0.45)",
+    chipClass: "chip-violet",
+    barStart: "#7c3aed",
+    barEnd: "#c4b5fd",
+    btnBg: "rgba(139, 92, 246, 0.18)",
+    btnBorder: "rgba(167, 139, 250, 0.46)",
+    btnText: "#c4b5fd",
+  },
+  cyan: {
+    hex: "#06b6d4",
+    glow: "rgba(6, 182, 212, 0.45)",
+    chipClass: "chip-cyan",
+    barStart: "#0891b2",
+    barEnd: "#67e8f9",
+    btnBg: "rgba(6, 182, 212, 0.18)",
+    btnBorder: "rgba(34, 211, 238, 0.46)",
+    btnText: "#67e8f9",
+  },
+  emerald: {
+    hex: "#10b981",
+    glow: "rgba(16, 185, 129, 0.45)",
+    chipClass: "chip-emerald",
+    barStart: "#059669",
+    barEnd: "#6ee7b7",
+    btnBg: "rgba(16, 185, 129, 0.18)",
+    btnBorder: "rgba(52, 211, 153, 0.46)",
+    btnText: "#6ee7b7",
+  },
+};
+
+export const PRIORITY_TOKENS: Record<
+  CardPriority,
+  { label: string; chipClass: string }
+> = {
+  critical: { label: "Critical", chipClass: "chip-rose" },
+  high: { label: "High", chipClass: "chip-amber" },
+  medium: { label: "Medium", chipClass: "chip-blue" },
+  low: { label: "Low", chipClass: "chip-slate" },
+};
+
+export function formatRelativeTime(isoDate: string): string {
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  if (Number.isNaN(diffMs) || diffMs < 0) {
+    return "just now";
+  }
+  const sec = Math.floor(diffMs / 1000);
+  if (sec < 45) return "just now";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}

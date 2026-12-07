@@ -1,0 +1,392 @@
+import { useEffect, useState } from "react";
+import type { AgentTarget } from "../shared/types.js";
+import { ActionsTab } from "./components/ActionsTab.js";
+import { BoardSettingsModal, NewCardModal } from "./components/BoardModals.js";
+import { BoardTab } from "./components/BoardTab.js";
+import { CardModal } from "./components/CardModal.js";
+import { HistoryTab } from "./components/HistoryTab.js";
+import { PipelineTab } from "./components/PipelineTab.js";
+import { useKanbanApp } from "./hooks/useKanbanApp.js";
+import { STAGE_COLORS } from "./theme.js";
+
+type ActiveTab = "pipeline" | "board" | "actions" | "history";
+
+export function App() {
+  const kanban = useKanbanApp();
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+    typeof window !== "undefined" && window.innerWidth >= 780
+      ? "board"
+      : "pipeline",
+  );
+  const [stageFilter, setStageFilter] = useState<string>("all");
+  const [agentTargetOverride, setAgentTargetOverride] = useState<
+    AgentTarget | "column_default"
+  >("column_default");
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [newCardDefaultColumn, setNewCardDefaultColumn] = useState<
+    string | undefined
+  >(undefined);
+  const [showNewCardModal, setShowNewCardModal] = useState(false);
+  const [showBoardModal, setShowBoardModal] = useState(false);
+  const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
+
+  const board = kanban.view?.board ?? null;
+  const selectedCard =
+    board && selectedCardId
+      ? (board.cards.find((c) => c.id === selectedCardId) ?? null)
+      : null;
+
+  useEffect(() => {
+    if (
+      board &&
+      stageFilter !== "all" &&
+      !board.columns.some((c) => c.id === stageFilter)
+    ) {
+      setStageFilter("all");
+    }
+  }, [board, stageFilter]);
+
+  const handleMoveDirection = async (cardId: string, direction: -1 | 1) => {
+    if (!board) return;
+    const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+    const card = board.cards.find((c) => c.id === cardId);
+    if (!card) return;
+    const currentIdx = sortedColumns.findIndex((c) => c.id === card.columnId);
+    const targetCol = sortedColumns[currentIdx + direction];
+    if (!targetCol) return;
+    await kanban.moveCard(cardId, targetCol.id);
+  };
+
+  const handleConfigureStageAction = (columnId: string) => {
+    setEditingColumnId(columnId);
+    setActiveTab("actions");
+  };
+
+  const handleOpenNewCard = (columnId?: string) => {
+    setNewCardDefaultColumn(columnId);
+    setShowNewCardModal(true);
+  };
+
+  return (
+    <div className="kg-shell">
+      {!board ? (
+        <div className="kg-main">
+          {kanban.errorMessage && (
+            <div className="kg-error-banner">
+              <span>{kanban.errorMessage}</span>
+              <button
+                type="button"
+                className="kg-btn kg-btn-sm"
+                onClick={kanban.clearError}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          <div className="kg-glass kg-center-state">
+            <span>
+              {kanban.isConnected
+                ? "Loading Kanban Gravity board..."
+                : "Connecting to Antigravity MCP host..."}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <>
+          <header className="kg-header">
+            <div className="kg-header-top">
+              <div className="kg-title-wrap">
+                <div className="kg-title-row">
+                  <h1 className="kg-title">{board.name}</h1>
+                  <span className="chip chip-teal chip-mono">
+                    {board.keyPrefix}
+                  </span>
+                  {kanban.isMutating && (
+                    <span className="chip chip-blue">Syncing...</span>
+                  )}
+                </div>
+                <p className="kg-subtitle">
+                  {board.workspacePath
+                    ? `Workspace · ${board.workspacePath}`
+                    : "No workspace linked · click ⚙ to set workspacePath"}
+                </p>
+              </div>
+
+              <div className="kg-header-actions">
+                <button
+                  type="button"
+                  className="kg-btn"
+                  title="Add a new idea card"
+                  onClick={() => handleOpenNewCard()}
+                >
+                  <span>+</span>
+                  <span>Idea</span>
+                </button>
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-icon"
+                  title="Board settings & create board"
+                  onClick={() => setShowBoardModal(true)}
+                >
+                  ⚙
+                </button>
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-icon"
+                  title="Refresh board"
+                  onClick={() => void kanban.refreshBoard()}
+                >
+                  ↻
+                </button>
+              </div>
+            </div>
+
+            <div className="kg-controls-row">
+              <div className="kg-select-wrap grow">
+                <select
+                  aria-label="Select board"
+                  className="kg-select"
+                  value={board.id}
+                  onChange={(e) => {
+                    setStageFilter("all");
+                    void kanban.selectBoard(e.target.value);
+                  }}
+                >
+                  {(kanban.view?.boards ?? []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.columnCount} stages · {item.cardCount}{" "}
+                      cards)
+                    </option>
+                  ))}
+                </select>
+                <span className="kg-select-chevron">▾</span>
+              </div>
+
+              <div className="kg-select-wrap">
+                <select
+                  aria-label="Agent action target"
+                  className="kg-select"
+                  value={agentTargetOverride}
+                  onChange={(e) =>
+                    setAgentTargetOverride(
+                      e.target.value as AgentTarget | "column_default",
+                    )
+                  }
+                  title={
+                    kanban.capabilities.canMessage
+                      ? "Override where Agent Prompt actions are dispatched"
+                      : "Global view: agent prompts copy to clipboard (open side pane in a conversation to send directly)"
+                  }
+                >
+                  <option value="column_default">Stage default</option>
+                  <option value="current">
+                    {kanban.capabilities.canMessage
+                      ? "Current chat"
+                      : "Copy prompt"}
+                  </option>
+                  <option value="new">New chat</option>
+                  <option value="context_only">Context pill</option>
+                </select>
+                <span className="kg-select-chevron">▾</span>
+              </div>
+            </div>
+
+            <nav className="kg-tabs" aria-label="Kanban sections">
+              <button
+                type="button"
+                className={`kg-tab ${activeTab === "pipeline" ? "active" : ""}`}
+                onClick={() => setActiveTab("pipeline")}
+              >
+                Pipeline{" "}
+                <span className="kg-tab-count">{board.cards.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`kg-tab ${activeTab === "board" ? "active" : ""}`}
+                onClick={() => setActiveTab("board")}
+              >
+                Board{" "}
+                <span className="kg-tab-count">{board.columns.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`kg-tab ${activeTab === "actions" ? "active" : ""}`}
+                onClick={() => setActiveTab("actions")}
+              >
+                Actions{" "}
+                <span className="kg-tab-count">
+                  {board.columns.filter((c) => c.action !== null).length}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`kg-tab ${activeTab === "history" ? "active" : ""}`}
+                onClick={() => setActiveTab("history")}
+              >
+                History{" "}
+                <span className="kg-tab-count">
+                  {board.actionHistory.length}
+                </span>
+              </button>
+            </nav>
+          </header>
+
+          <main className="kg-main">
+            {kanban.errorMessage && (
+              <div className="kg-error-banner">
+                <span>{kanban.errorMessage}</span>
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-sm"
+                  onClick={kanban.clearError}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {activeTab === "pipeline" && (
+              <PipelineTab
+                board={board}
+                stageFilter={stageFilter}
+                busyCardId={kanban.busyCardId}
+                onChangeStageFilter={setStageFilter}
+                onSelectCard={setSelectedCardId}
+                onMoveDirection={(cardId, dir) =>
+                  void handleMoveDirection(cardId, dir)
+                }
+                onRunAction={(card) =>
+                  void kanban.runColumnAction(
+                    card,
+                    agentTargetOverride === "column_default"
+                      ? undefined
+                      : agentTargetOverride,
+                  )
+                }
+                onConfigureStageAction={handleConfigureStageAction}
+                onOpenNewCard={handleOpenNewCard}
+              />
+            )}
+
+            {activeTab === "board" && (
+              <BoardTab
+                board={board}
+                busyCardId={kanban.busyCardId}
+                onSelectCard={setSelectedCardId}
+                onMoveDirection={(cardId, dir) =>
+                  void handleMoveDirection(cardId, dir)
+                }
+                onMoveToColumn={(cardId, colId) =>
+                  void kanban.moveCard(cardId, colId)
+                }
+                onRunAction={(card) =>
+                  void kanban.runColumnAction(
+                    card,
+                    agentTargetOverride === "column_default"
+                      ? undefined
+                      : agentTargetOverride,
+                  )
+                }
+                onConfigureStageAction={handleConfigureStageAction}
+                onOpenNewCard={handleOpenNewCard}
+              />
+            )}
+
+            {activeTab === "actions" && (
+              <ActionsTab
+                board={board}
+                initialEditingColumnId={editingColumnId}
+                onSaveColumns={kanban.saveColumns}
+              />
+            )}
+
+            {activeTab === "history" && (
+              <HistoryTab board={board} onSelectCard={setSelectedCardId} />
+            )}
+          </main>
+
+          {selectedCard && (
+            <CardModal
+              key={selectedCard.id}
+              board={board}
+              card={selectedCard}
+              isBusy={kanban.busyCardId === selectedCard.id}
+              onClose={() => setSelectedCardId(null)}
+              onUpdateCard={kanban.updateCard}
+              onMoveCard={(cardId, colId) => kanban.moveCard(cardId, colId)}
+              onDeleteCard={kanban.deleteCard}
+              onRunAction={(card) =>
+                void kanban.runColumnAction(
+                  card,
+                  agentTargetOverride === "column_default"
+                    ? undefined
+                    : agentTargetOverride,
+                )
+              }
+              onOpenLinkedFile={(filePath) =>
+                void kanban.openLinkedFile(filePath)
+              }
+            />
+          )}
+
+          {showNewCardModal && (
+            <NewCardModal
+              board={board}
+              defaultColumnId={newCardDefaultColumn}
+              onClose={() => setShowNewCardModal(false)}
+              onCreateCard={kanban.createCard}
+            />
+          )}
+
+          {showBoardModal && (
+            <BoardSettingsModal
+              board={board}
+              totalBoards={kanban.view?.boards.length ?? 1}
+              onClose={() => setShowBoardModal(false)}
+              onUpdateBoard={kanban.updateBoard}
+              onCreateBoard={kanban.createBoard}
+              onDeleteBoard={kanban.deleteBoard}
+            />
+          )}
+        </>
+      )}
+
+      {kanban.toasts.length > 0 && (
+        <div className="kg-toast-stack" role="status" aria-live="polite">
+          {kanban.toasts.map((toast) => {
+            const tone = STAGE_COLORS[toast.tone];
+            return (
+              <div
+                key={toast.id}
+                className="kg-toast"
+                style={{ borderColor: tone.btnBorder }}
+              >
+                <div className="kg-toast-head">
+                  <div className="kg-card-badges">
+                    <span
+                      className="kg-dot"
+                      style={{
+                        background: tone.hex,
+                        boxShadow: `0 0 8px ${tone.hex}`,
+                      }}
+                    />
+                    <span>{toast.title}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="kg-btn kg-btn-sm kg-btn-icon"
+                    onClick={() => kanban.dismissToast(toast.id)}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <p className="kg-toast-detail">{toast.detail}</p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

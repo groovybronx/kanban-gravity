@@ -1,0 +1,12 @@
+{
+  "name": "kanban-gravity",
+  "displayName": "Kanban Gravity",
+  "version": "0.1.0",
+  "description": "Side-pane and full-page Kanban pipeline board (Backlog → Plan → Develop → Test → UAT → Deploy → Complete) with stage-linked Agent prompts and Shell MCP actions.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Kanban Gravity board in the side pane",
+    "Add a new idea to the Backlog column on my Kanban board",
+    "Review the current Plan and Develop cards on my Kanban board and suggest next steps"
+  ]
+}
