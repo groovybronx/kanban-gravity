@@ -180,7 +180,7 @@ export function ConversationsTab({
     e.preventDefault();
     const content = composerText.trim();
     if (!content) return;
-    await onSendMessage({
+    const res = await onSendMessage({
       cardId: selectedCard ? selectedCard.id : null,
       conversationId: selectedCard
         ? `card:${selectedCard.id}`
@@ -188,7 +188,9 @@ export function ConversationsTab({
       content,
       dispatchToAgent,
     });
-    setComposerText("");
+    if (res) {
+      setComposerText("");
+    }
   };
 
   const handleQueueSubmit = async (
@@ -198,14 +200,16 @@ export function ConversationsTab({
     e.preventDefault();
     const content = queueText.trim();
     if (!content) return;
-    await onQueueInstruction({
+    const res = await onQueueInstruction({
       taskId: queueTaskId || null,
       conversationId: queueTaskId ? `card:${queueTaskId}` : "project:general",
       content,
       attemptDelivery,
     });
-    setQueueText("");
-    setShowQueueComposer(false);
+    if (res) {
+      setQueueText("");
+      setShowQueueComposer(false);
+    }
   };
 
   return (

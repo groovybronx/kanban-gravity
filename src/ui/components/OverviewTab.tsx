@@ -138,23 +138,27 @@ export function OverviewTab({
             <p className="kg-muted">No agent run in progress.</p>
           ) : (
             <ul className="kg-list">
-              {activeRuns.map((run) => (
-                <li key={run.id}>
-                  <button
-                    type="button"
-                    className="kg-list-item"
-                    onClick={() => onSelectCard(run.taskId)}
-                  >
-                    <span className="chip chip-blue chip-mono">
-                      {run.taskId}
-                    </span>
-                    <span>{RUN_STATUS_LABELS[run.status]}</span>
-                    <span className="kg-muted">
-                      {run.summary || formatRelativeTime(run.startedAt)}
-                    </span>
-                  </button>
-                </li>
-              ))}
+              {activeRuns.map((run) => {
+                const taskExists = board.cards.some((c) => c.id === run.taskId);
+                return (
+                  <li key={run.id}>
+                    <button
+                      type="button"
+                      className="kg-list-item"
+                      disabled={!taskExists}
+                      onClick={() => taskExists && onSelectCard(run.taskId)}
+                    >
+                      <span className="chip chip-blue chip-mono">
+                        {run.taskId}
+                      </span>
+                      <span>{RUN_STATUS_LABELS[run.status]}</span>
+                      <span className="kg-muted">
+                        {run.summary || formatRelativeTime(run.startedAt)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -180,21 +184,25 @@ export function OverviewTab({
                   </button>
                 </li>
               ))}
-              {blockedRuns.map((run) => (
-                <li key={run.id}>
-                  <button
-                    type="button"
-                    className="kg-list-item"
-                    onClick={() => onSelectCard(run.taskId)}
-                  >
-                    <span className="chip chip-amber chip-mono">
-                      {run.taskId}
-                    </span>
-                    <span>Agent run blocked</span>
-                    <span className="kg-muted">{run.blockerReason}</span>
-                  </button>
-                </li>
-              ))}
+              {blockedRuns.map((run) => {
+                const taskExists = board.cards.some((c) => c.id === run.taskId);
+                return (
+                  <li key={run.id}>
+                    <button
+                      type="button"
+                      className="kg-list-item"
+                      disabled={!taskExists}
+                      onClick={() => taskExists && onSelectCard(run.taskId)}
+                    >
+                      <span className="chip chip-amber chip-mono">
+                        {run.taskId}
+                      </span>
+                      <span>Agent run blocked</span>
+                      <span className="kg-muted">{run.blockerReason}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

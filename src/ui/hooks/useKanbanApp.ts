@@ -1,7 +1,7 @@
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { renderActionTemplate } from "../../shared/template.js";
 import {
@@ -19,6 +19,7 @@ import {
   type NoteStatus,
   type PendingInstruction,
   type StageColor,
+  type TaskStatus,
 } from "../../shared/types.js";
 
 export interface CreateCardInput {
@@ -43,8 +44,10 @@ export interface UpdateCardInput {
   noteStatus?: NoteStatus;
   pinned?: boolean;
   favorite?: boolean;
+  taskStatus?: TaskStatus;
   blocked?: boolean;
   blockerReason?: string | null;
+  restore?: boolean;
 }
 
 export interface ConvertIdeaInput {
@@ -232,6 +235,8 @@ export function useKanbanApp() {
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const activeBoardIdRef = useRef<string | undefined>(undefined);
+  activeBoardIdRef.current = view?.activeBoardId;
   const [capabilities, setCapabilities] = useState<HostCapabilityFlags>({
     canMessage: false,
     canUpdateContext: false,
@@ -283,7 +288,7 @@ export function useKanbanApp() {
     isConnected,
     error: connectionError,
   } = useApp({
-    appInfo: { name: "Kanban Gravity", version: "0.1.0" },
+    appInfo: { name: "Kanban Gravity", version: "1.0.0" },
     capabilities: {},
     onAppCreated: (appInstance) => {
       appInstance.ontoolinput = () => {
@@ -291,7 +296,35 @@ export function useKanbanApp() {
       };
       appInstance.ontoolresult = (result) => {
         setIsMutating(false);
-        applyToolResult(result);
+        if (result.isError) {
+          setErrorMessage(extractToolErrorMessage(result));
+          return;
+        }
+        if (!result.structuredContent) {
+          return;
+        }
+        const parsed = KanbanViewPayloadSchema.safeParse(
+          result.structuredContent,
+        );
+        if (parsed.success) {
+          setErrorMessage(null);
+          setView(parsed.data);
+          return;
+        }
+        // V1 domain tools (card_*, agent_*, knowledge_*, instruction_*, conversation_*)
+        // return entity-scoped structuredContent instead of a full KanbanViewPayload.
+        // Refresh the board silently so external agent tool calls sync the UI.
+        void appInstance
+          .callServerTool({
+            name: "kanban_get_board",
+            arguments: activeBoardIdRef.current
+              ? { boardId: activeBoardIdRef.current }
+              : {},
+          })
+          .then((refreshResult) => {
+            applyToolResult(refreshResult);
+          })
+          .catch(() => {});
       };
       appInstance.ontoolcancelled = (params) => {
         setIsMutating(false);
@@ -655,7 +688,13 @@ export function useKanbanApp() {
               actor: "user",
             },
           });
-          if (!insResult.isError) {
+          if (insResult.isError) {
+            pushToast(
+              "Queue error",
+              extractToolErrorMessage(insResult),
+              "amber",
+            );
+          } else {
             const parsed = InstructionToolResultSchema.safeParse(
               insResult.structuredContent,
             );
@@ -802,6 +841,11 @@ export function useKanbanApp() {
         return await callTool("kanban_get_board", {
           boardId: view.activeBoardId,
         });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setErrorMessage(message);
+        pushToast("Retry error", message, "amber");
+        return null;
       } finally {
         setIsMutating(false);
       }
@@ -1085,7 +1129,7 @@ export function useKanbanApp() {
           summary = "Sent to active conversation";
         }
 
-        await callTool("kanban_record_action_run", {
+        const recordRes = await callTool("kanban_record_action_run", {
           boardId: view.activeBoardId,
           cardId: card.id,
           columnId: column.id,
@@ -1098,11 +1142,13 @@ export function useKanbanApp() {
           conversationId,
         });
 
-        pushToast(
-          `Agent · ${column.action.label} (${card.id})`,
-          summary,
-          column.color,
-        );
+        if (recordRes) {
+          pushToast(
+            `Agent · ${column.action.label} (${card.id})`,
+            summary,
+            column.color,
+          );
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setErrorMessage(message);

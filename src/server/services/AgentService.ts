@@ -62,6 +62,18 @@ export class AgentService {
           `Task "${input.taskId}" not found in board "${board.name}".`,
         );
       }
+      if (task.type !== "task") {
+        throw new KanbanStoreError(
+          "INVALID_CARD_TYPE",
+          `Agent runs can only be started on task cards (got "${task.type}").`,
+        );
+      }
+      if (task.archivedAt !== null) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Cannot start an agent run on archived task "${task.id}".`,
+        );
+      }
 
       const now = new Date().toISOString();
       const run: AgentRun = {
@@ -81,6 +93,16 @@ export class AgentService {
       };
 
       board.agentRuns.unshift(run);
+      if (board.agentRuns.length > 500) {
+        const idxToDrop = [...board.agentRuns]
+          .reverse()
+          .findIndex((r) => r.status === "approved" || r.status === "failed");
+        if (idxToDrop !== -1) {
+          board.agentRuns.splice(board.agentRuns.length - 1 - idxToDrop, 1);
+        } else {
+          board.agentRuns.pop();
+        }
+      }
       board.updatedAt = now;
 
       this.activity.appendEvent(
@@ -108,8 +130,20 @@ export class AgentService {
           `AgentRun "${input.runId}" not found.`,
         );
       }
+      if (run.status === "approved" || run.status === "failed") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `AgentRun "${run.id}" is already terminal ("${run.status}") and cannot be updated.`,
+        );
+      }
 
       if (input.status !== undefined) {
+        if (input.status === "approved") {
+          throw new KanbanStoreError(
+            "FORBIDDEN_TRANSITION",
+            "Agent runs can only be approved via human review (agent_approve_run).",
+          );
+        }
         run.status = input.status;
       }
       if (input.summary !== undefined) {
@@ -137,6 +171,16 @@ export class AgentService {
         throw new KanbanStoreError(
           "AGENT_RUN_NOT_FOUND",
           `AgentRun "${input.runId}" not found.`,
+        );
+      }
+      if (
+        run.status === "awaiting_review" ||
+        run.status === "approved" ||
+        run.status === "failed"
+      ) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `AgentRun "${run.id}" cannot be completed from status "${run.status}".`,
         );
       }
 
@@ -225,15 +269,35 @@ export class AgentService {
           `Task "${input.taskId}" not found in board "${board.name}".`,
         );
       }
+      if (card.type !== "task") {
+        throw new KanbanStoreError(
+          "INVALID_CARD_TYPE",
+          `Blockers can only be reported on task cards (got "${card.type}").`,
+        );
+      }
+      if (card.archivedAt !== null) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Cannot report a blocker on archived task "${card.id}".`,
+        );
+      }
 
       const now = new Date().toISOString();
       let run = input.runId
-        ? board.agentRuns.find((r) => r.id === input.runId)
+        ? board.agentRuns.find(
+            (r) => r.id === input.runId && r.taskId === card.id,
+          )
         : board.agentRuns.find(
             (r) =>
               r.taskId === card.id &&
               (r.status === "running" || r.status === "queued"),
           );
+      if (input.runId && !run) {
+        throw new KanbanStoreError(
+          "AGENT_RUN_NOT_FOUND",
+          `AgentRun "${input.runId}" not found for task "${card.id}".`,
+        );
+      }
 
       if (!run) {
         run = {
@@ -252,6 +316,16 @@ export class AgentService {
           conversationId: null,
         };
         board.agentRuns.unshift(run);
+        if (board.agentRuns.length > 500) {
+          const idxToDrop = [...board.agentRuns]
+            .reverse()
+            .findIndex((r) => r.status === "approved" || r.status === "failed");
+          if (idxToDrop !== -1) {
+            board.agentRuns.splice(board.agentRuns.length - 1 - idxToDrop, 1);
+          } else {
+            board.agentRuns.pop();
+          }
+        }
       } else {
         run.status = "blocked";
         run.blockerReason = reason;

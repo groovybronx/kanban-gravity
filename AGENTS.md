@@ -7,7 +7,8 @@
 For the full product specification and technical roadmap, always consult:
 
 - [docs/PRD.md](./docs/PRD.md) — Complete functional & technical Product Requirements Document.
-- [docs/IMPLEMENTATION_PLAN.md](./docs/IMPLEMENTATION_PLAN.md) — Step-by-step V1, P2, and P3 implementation plan.
+- [docs/plans/2026-12-07_01-implementation-plan-v1-p2-p3.md](./docs/plans/2026-12-07_01-implementation-plan-v1-p2-p3.md) — Step-by-step V1, P2, and P3 implementation plan.
+- [docs/plans/2026-12-07_02-v1-stabilization-plan.md](./docs/plans/2026-12-07_02-v1-stabilization-plan.md) — V1 stabilization plan.
 
 ---
 

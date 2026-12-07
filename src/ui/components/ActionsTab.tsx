@@ -223,7 +223,10 @@ export function ActionsTab({
         {sortedColumns.map((col, idx) => {
           const token = STAGE_COLORS[col.color];
           const cardCount = board.cards.filter(
-            (c) => c.columnId === col.id,
+            (c) =>
+              c.columnId === col.id &&
+              c.type === "task" &&
+              c.archivedAt === null,
           ).length;
           const isEditing = editingId === col.id && draft !== null;
 

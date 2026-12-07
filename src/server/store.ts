@@ -158,12 +158,14 @@ export class KanbanStore implements StoreRepository {
   private readonly dataDir: string;
   private readonly filePath: string;
   private readonly v1BackupPath: string;
+  private readonly lockFilePath: string;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string) {
     this.dataDir = path.resolve(dataDir);
     this.filePath = path.join(this.dataDir, "boards.json");
     this.v1BackupPath = path.join(this.dataDir, "boards.v1.bak.json");
+    this.lockFilePath = path.join(this.dataDir, "boards.json.lock");
   }
 
   public getFilePath(): string {
@@ -186,12 +188,57 @@ export class KanbanStore implements StoreRepository {
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(operation, operation);
+    const runWithFileLock = async (): Promise<T> => {
+      const release = await this.acquireFileLock();
+      try {
+        return await operation();
+      } finally {
+        await release();
+      }
+    };
+    const result = this.queue.then(runWithFileLock, runWithFileLock);
     this.queue = result.then(
       () => undefined,
       () => undefined,
     );
     return result;
+  }
+
+  private async acquireFileLock(): Promise<() => Promise<void>> {
+    await fs.mkdir(this.dataDir, { recursive: true });
+    const deadline = Date.now() + 10_000;
+    const staleMs = 15_000;
+    while (true) {
+      try {
+        const handle = await fs.open(this.lockFilePath, "wx");
+        await handle.writeFile(`${process.pid}:${Date.now()}\n`, "utf8");
+        await handle.close();
+        return async () => {
+          await fs.unlink(this.lockFilePath).catch(() => {});
+        };
+      } catch (err) {
+        if (!isErrnoException(err) || err.code !== "EEXIST") {
+          throw err;
+        }
+        try {
+          const stats = await fs.stat(this.lockFilePath);
+          if (Date.now() - stats.mtimeMs > staleMs) {
+            await fs.unlink(this.lockFilePath).catch(() => {});
+            continue;
+          }
+        } catch {
+          // Lock file was removed concurrently; retry immediately.
+          continue;
+        }
+        if (Date.now() >= deadline) {
+          throw new KanbanStoreError(
+            "LOCK_TIMEOUT",
+            `Timed out waiting for store lock "${this.lockFilePath}".`,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+    }
   }
 
   private async readOrSeed(): Promise<KanbanStoreData> {
@@ -252,15 +299,17 @@ export class KanbanStore implements StoreRepository {
   }
 
   private async writeBackupIfMissing(rawV1Json: string): Promise<void> {
+    await fs.mkdir(this.dataDir, { recursive: true });
     try {
-      await fs.access(this.v1BackupPath);
+      await fs.writeFile(this.v1BackupPath, rawV1Json, {
+        encoding: "utf8",
+        flag: "wx",
+      });
     } catch (err) {
-      if (isErrnoException(err) && err.code === "ENOENT") {
-        await fs.mkdir(this.dataDir, { recursive: true });
-        await fs.writeFile(this.v1BackupPath, rawV1Json, "utf8");
-      } else {
-        throw err;
+      if (isErrnoException(err) && err.code === "EEXIST") {
+        return;
       }
+      throw err;
     }
   }
 
@@ -273,8 +322,29 @@ export class KanbanStore implements StoreRepository {
     );
     const serialized = `${JSON.stringify(validated, null, 2)}\n`;
     try {
-      await fs.writeFile(tempFile, serialized, "utf8");
-      await fs.rename(tempFile, this.filePath);
+      const handle = await fs.open(tempFile, "w");
+      try {
+        await handle.writeFile(serialized, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          await fs.rename(tempFile, this.filePath);
+          break;
+        } catch (err) {
+          if (
+            attempt < 2 &&
+            isErrnoException(err) &&
+            (err.code === "EPERM" || err.code === "EBUSY")
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            continue;
+          }
+          throw err;
+        }
+      }
     } finally {
       await fs.unlink(tempFile).catch(() => {});
     }
@@ -310,10 +380,6 @@ export class KanbanStore implements StoreRepository {
     return this.enqueue(async () => {
       const data = await this.readOrSeed();
       const board = this.resolveBoard(data, boardId);
-      if (boardId && data.activeBoardId !== board.id) {
-        data.activeBoardId = board.id;
-        await this.writeAtomically(data);
-      }
       return this.buildViewPayload(data, board);
     });
   }
@@ -352,9 +418,9 @@ export class KanbanStore implements StoreRepository {
         );
       }
 
-      const prefix = (
-        input.keyPrefix?.trim() || deriveKeyPrefix(trimmedName)
-      ).toUpperCase();
+      const prefix = (input.keyPrefix?.trim() || deriveKeyPrefix(trimmedName))
+        .slice(0, 8)
+        .toUpperCase();
       const newBoard: Board = BoardSchema.parse({
         id: `board-${crypto.randomBytes(4).toString("hex")}`,
         name: trimmedName,
@@ -567,6 +633,18 @@ export class KanbanStore implements StoreRepository {
           `Card "${input.cardId}" not found in board "${board.name}".`,
         );
       }
+      if (card.type !== "task") {
+        throw new KanbanStoreError(
+          "INVALID_CARD_TYPE",
+          `Only task cards can be moved across Kanban columns (got "${card.type}").`,
+        );
+      }
+      if (card.archivedAt !== null) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Archived task "${card.id}" cannot be moved.`,
+        );
+      }
 
       if (input.title !== undefined) {
         const trimmed = input.title.trim();
@@ -620,6 +698,18 @@ export class KanbanStore implements StoreRepository {
           `Card "${input.cardId}" not found in board "${board.name}".`,
         );
       }
+      if (card.type !== "task") {
+        throw new KanbanStoreError(
+          "INVALID_CARD_TYPE",
+          `Only task cards can be moved across Kanban columns (got "${card.type}").`,
+        );
+      }
+      if (card.archivedAt !== null) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Archived task "${card.id}" cannot be moved.`,
+        );
+      }
 
       const targetColumn = board.columns.find(
         (col) => col.id === input.targetColumnId,
@@ -647,11 +737,28 @@ export class KanbanStore implements StoreRepository {
         item.order = idx;
       });
 
+      const now = new Date().toISOString();
       if (previousColumnId !== targetColumn.id) {
         normalizeCardOrders(board.cards, previousColumnId);
+        card.taskStatus = inferTaskStatusFromColumnId(targetColumn.id);
+        board.activityEvents.unshift({
+          id: `evt-${crypto.randomBytes(6).toString("hex")}`,
+          projectId: board.id,
+          cardId: card.id,
+          eventType: "TaskMoved",
+          actor: "user",
+          payload: {
+            fromColumnId: previousColumnId,
+            toColumnId: targetColumn.id,
+            taskStatus: card.taskStatus,
+          },
+          createdAt: now,
+        });
+        if (board.activityEvents.length > 1000) {
+          board.activityEvents.length = 1000;
+        }
       }
 
-      const now = new Date().toISOString();
       card.updatedAt = now;
       board.updatedAt = now;
       await this.writeAtomically(data);
@@ -675,6 +782,13 @@ export class KanbanStore implements StoreRepository {
       }
       const removed = board.cards[index];
       board.cards.splice(index, 1);
+      for (const remaining of board.cards) {
+        if (remaining.linkedCardIds.includes(cardId)) {
+          remaining.linkedCardIds = remaining.linkedCardIds.filter(
+            (id) => id !== cardId,
+          );
+        }
+      }
       if (removed) {
         normalizeCardOrders(board.cards, removed.columnId);
       }
@@ -690,6 +804,18 @@ export class KanbanStore implements StoreRepository {
     return this.enqueue(async () => {
       const data = await this.readOrSeed();
       const board = this.resolveBoard(data, input.boardId);
+      if (!board.cards.some((c) => c.id === input.cardId)) {
+        throw new KanbanStoreError(
+          "CARD_NOT_FOUND",
+          `Card "${input.cardId}" not found in board "${board.name}".`,
+        );
+      }
+      if (!board.columns.some((col) => col.id === input.columnId)) {
+        throw new KanbanStoreError(
+          "COLUMN_NOT_FOUND",
+          `Column "${input.columnId}" not found in board "${board.name}".`,
+        );
+      }
       const now = new Date().toISOString();
 
       const run = ActionRunSchema.parse({

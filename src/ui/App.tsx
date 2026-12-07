@@ -116,6 +116,15 @@ export function App() {
                 ? "Loading Kanban Gravity board..."
                 : "Connecting to Antigravity MCP host..."}
             </span>
+            {kanban.isConnected && kanban.errorMessage && (
+              <button
+                type="button"
+                className="kg-btn kg-btn-primary kg-btn-sm"
+                onClick={() => void kanban.refreshBoard()}
+              >
+                Retry
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -144,7 +153,12 @@ export function App() {
                   type="button"
                   className="kg-btn kg-btn-primary"
                   title="Quick capture: idea, note or task"
-                  onClick={() => handleOpenNewCard()}
+                  onClick={() =>
+                    handleOpenNewCard(
+                      undefined,
+                      activeTab === "board" ? "task" : undefined,
+                    )
+                  }
                 >
                   <span>+</span>
                   <span>New Card</span>
@@ -257,7 +271,11 @@ export function App() {
                 onClick={() => setActiveTab("ideas")}
               >
                 Ideas &amp; Notes{" "}
-                <span className="kg-tab-count">{libraryCount}</span>
+                <span className="kg-tab-count">
+                  {libraryCount +
+                    board.decisions.filter((d) => d.status === "proposed")
+                      .length}
+                </span>
               </button>
               <button
                 type="button"
@@ -377,6 +395,7 @@ export function App() {
 
             {activeTab === "conversations" && (
               <ConversationsTab
+                key={board.id}
                 board={board}
                 canMessage={kanban.capabilities.canMessage}
                 isMutating={kanban.isMutating}
@@ -390,6 +409,7 @@ export function App() {
 
             {activeTab === "actions" && (
               <ActionsTab
+                key={board.id}
                 board={board}
                 initialEditingColumnId={editingColumnId}
                 onSaveColumns={kanban.saveColumns}

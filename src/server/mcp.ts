@@ -7,7 +7,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
-  AgentRunStatusSchema,
   CardPrioritySchema,
   CardTypeSchema,
   ChecklistItemSchema,
@@ -27,7 +26,7 @@ import { AgentService } from "./services/AgentService.js";
 import { CardService } from "./services/CardService.js";
 import { ConversationService } from "./services/ConversationService.js";
 import { KnowledgeService } from "./services/KnowledgeService.js";
-import type { KanbanStore } from "./store.js";
+import { KanbanStoreError, type KanbanStore } from "./store.js";
 
 export const APP_RESOURCE_URI = "ui://kanban-gravity/app.html";
 
@@ -38,8 +37,11 @@ export interface KanbanServerOptions {
 
 function formatBoardSummaryText(view: KanbanViewPayload): string {
   const { board } = view;
+  const activeTasks = board.cards.filter(
+    (card) => card.type === "task" && card.archivedAt === null,
+  );
   const counts = board.columns.map((col) => {
-    const count = board.cards.filter((card) => card.columnId === col.id).length;
+    const count = activeTasks.filter((card) => card.columnId === col.id).length;
     return `${col.title}: ${count}`;
   });
 
@@ -49,13 +51,13 @@ function formatBoardSummaryText(view: KanbanViewPayload): string {
       ? `Workspace: ${board.workspacePath}`
       : "Workspace: (not linked)",
     `Pipeline: ${counts.join(" | ")}`,
-    `Total cards: ${board.cards.length}`,
+    `Total tasks: ${activeTasks.length} (Total cards: ${board.cards.length})`,
   ];
 
-  if (board.cards.length > 0) {
-    lines.push("", "Cards:");
+  if (activeTasks.length > 0) {
+    lines.push("", "Tasks:");
     for (const col of board.columns) {
-      const colCards = board.cards
+      const colCards = activeTasks
         .filter((card) => card.columnId === col.id)
         .sort((a, b) => a.order - b.order);
       for (const card of colCards) {
@@ -70,9 +72,13 @@ function formatBoardSummaryText(view: KanbanViewPayload): string {
 
 function formatErrorResult(err: unknown): CallToolResult {
   const message = err instanceof Error ? err.message : String(err);
+  const text =
+    err instanceof KanbanStoreError
+      ? `Error [${err.code}]: ${err.message}`
+      : `Error: ${message}`;
   return {
     isError: true,
-    content: [{ type: "text", text: `Error: ${message}` }],
+    content: [{ type: "text", text }],
   };
 }
 
@@ -102,7 +108,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
 
   const server = new McpServer({
     name: "kanban-gravity",
-    version: "0.1.0",
+    version: "1.0.0",
   });
 
   const activityService = new ActivityService(store);
@@ -248,21 +254,56 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Create Kanban card",
       description:
-        "Create a new idea/task card on a Kanban board (defaults to the first stage).",
+        "Create a new idea, note, or task card. Use type='idea' for exploratory concepts, type='note' for durable references, and type='task' for executable Board work.",
       inputSchema: {
         boardId: z.string().optional(),
         columnId: z
           .string()
           .optional()
-          .describe("Stage column ID (defaults to Backlog)."),
-        type: CardTypeSchema.optional(),
-        title: z.string().min(1),
-        description: z.string().optional(),
-        priority: CardPrioritySchema.optional(),
-        tags: z.array(z.string()).optional(),
-        linkedFiles: z.array(z.string()).optional(),
-        checklist: z.array(ChecklistItemSchema).optional(),
-        notes: z.string().optional(),
+          .describe(
+            "Stage column ID for tasks (defaults to first column, e.g. Backlog).",
+          ),
+        type: CardTypeSchema.optional().describe(
+          "Card type: 'task' (default, shown on Board), 'idea' (Ideas & Notes), or 'note' (durable reference).",
+        ),
+        title: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .describe(
+            "Concise, action-oriented title (e.g. 'Add lockfile to KanbanStore').",
+          ),
+        description: z
+          .string()
+          .max(10000)
+          .optional()
+          .describe("Problem context, scope, and expected behavior."),
+        priority: CardPrioritySchema.optional().describe(
+          "Priority: 'low' | 'medium' (default) | 'high' | 'critical'.",
+        ),
+        tags: z
+          .array(z.string().trim().min(1).max(32))
+          .max(20)
+          .optional()
+          .describe("Short lowercase domain tags (e.g. ['mcp', 'security'])."),
+        linkedFiles: z
+          .array(z.string().trim().min(1).max(400))
+          .max(50)
+          .optional()
+          .describe("Project-relative file paths relevant to this card."),
+        checklist: z
+          .array(ChecklistItemSchema)
+          .max(50)
+          .optional()
+          .describe("Actionable sub-steps as { id, text, done } items."),
+        notes: z
+          .string()
+          .max(10000)
+          .optional()
+          .describe(
+            "Acceptance criteria, edge cases, or implementation notes.",
+          ),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -334,21 +375,25 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
       inputSchema: {
         boardId: z.string().optional(),
         cardId: z.string().min(1),
-        title: z.string().min(1).optional(),
-        description: z.string().optional(),
+        title: z.string().trim().min(1).max(200).optional(),
+        description: z.string().max(10000).optional(),
         priority: CardPrioritySchema.optional(),
-        tags: z.array(z.string()).optional(),
-        linkedFiles: z.array(z.string()).optional(),
-        checklist: z.array(ChecklistItemSchema).optional(),
-        notes: z.string().optional(),
+        tags: z.array(z.string().trim().min(1).max(32)).max(20).optional(),
+        linkedFiles: z
+          .array(z.string().trim().min(1).max(400))
+          .max(50)
+          .optional(),
+        checklist: z.array(ChecklistItemSchema).max(50).optional(),
+        notes: z.string().max(10000).optional(),
         ideaStatus: IdeaStatusSchema.optional(),
-        explorationNotes: z.string().optional(),
+        explorationNotes: z.string().max(10000).optional(),
         noteStatus: NoteStatusSchema.optional(),
         pinned: z.boolean().optional(),
         favorite: z.boolean().optional(),
         taskStatus: TaskStatusSchema.optional(),
         blocked: z.boolean().optional(),
-        blockerReason: z.string().nullable().optional(),
+        blockerReason: z.string().max(1000).nullable().optional(),
+        restore: z.boolean().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -376,7 +421,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         cardId: z.string().min(1),
       },
       _meta: {
-        ui: { visibility: ["model", "app"] },
+        ui: { visibility: ["app"] },
       },
     },
     async ({ boardId, cardId }) => {
@@ -672,7 +717,10 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
             r.status === "awaiting_review",
         );
         const pendingInstructions = board.pendingInstructions.filter(
-          (ins) => ins.status === "queued" || ins.status === "delivered",
+          (ins) =>
+            ins.status === "queued" ||
+            ins.status === "delivered" ||
+            ins.status === "failed",
         );
         const proposedDecisions = board.decisions.filter(
           (d) => d.status === "proposed",
@@ -684,7 +732,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         const pipeline = board.columns.map((col) => ({
           columnId: col.id,
           title: col.title,
-          count: activeCards.filter((c) => c.columnId === col.id).length,
+          count: tasks.filter((c) => c.columnId === col.id).length,
         }));
 
         const overview = {
@@ -1129,7 +1177,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
       inputSchema: {
         boardId: z.string().optional(),
         instructionId: z.string().min(1),
-        error: z.string().min(1),
+        error: z.string().trim().min(1).max(2000),
       },
       _meta: {
         ui: { visibility: ["app"] },
@@ -1195,9 +1243,9 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         "Propose a project decision. Always starts as 'proposed' and requires human approval.",
       inputSchema: {
         boardId: z.string().optional(),
-        title: z.string().min(1),
-        description: z.string().optional(),
-        rationale: z.string().optional(),
+        title: z.string().trim().min(1).max(200),
+        description: z.string().max(5000).optional(),
+        rationale: z.string().max(5000).optional(),
         proposedBy: z.string().min(1).default("agent"),
         tags: z.array(z.string()).optional(),
       },
@@ -1357,7 +1405,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
       inputSchema: {
         boardId: z.string().optional(),
         runId: z.string().min(1),
-        status: AgentRunStatusSchema.optional(),
+        status: z.enum(["queued", "running", "blocked"]).optional(),
         summary: z.string().optional(),
         touchedFiles: z.array(z.string()).optional(),
         error: z.string().nullable().optional(),
@@ -1390,9 +1438,9 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         boardId: z.string().optional(),
         runId: z.string().min(1),
         status: z.enum(["awaiting_review", "failed"]).optional(),
-        summary: z.string().min(1),
-        result: z.string().nullable().optional(),
-        error: z.string().nullable().optional(),
+        summary: z.string().trim().min(1).max(2000),
+        result: z.string().max(10000).nullable().optional(),
+        error: z.string().max(2000).nullable().optional(),
         touchedFiles: z.array(z.string()).optional(),
       },
       _meta: {
@@ -1423,8 +1471,8 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         boardId: z.string().optional(),
         runId: z.string().optional(),
         taskId: z.string().min(1),
-        blockerReason: z.string().min(1),
-        summary: z.string().optional(),
+        blockerReason: z.string().trim().min(1).max(1000),
+        summary: z.string().max(2000).optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },

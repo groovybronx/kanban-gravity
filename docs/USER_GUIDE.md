@@ -116,24 +116,26 @@ Each board column can define a stage-linked action triggered explicitly from a c
 
 ### 4.1 Agent Prompt (`agent_prompt`)
 
-Renders Handlebars-style template variables and dispatches the prompt to Antigravity (`current` conversation, `new` conversation, or `context` via `updateModelContext`, with clipboard fallback in `global` mode).
+Renders Handlebars-style template variables and dispatches the prompt to Antigravity (`current` conversation, `new` conversation, or `context_only` via `updateModelContext`, with clipboard fallback in `global` mode).
 
 Supported template variables:
 
-| Variable                  | Description                                  |
-| :------------------------ | :------------------------------------------- |
-| `{{card.id}}`             | Card identifier (e.g., `KB-12`)              |
-| `{{card.title}}`          | Card title                                   |
-| `{{card.description}}`    | Card description                             |
-| `{{card.notes}}`          | Card notes                                   |
-| `{{card.priority}}`       | Priority (`low`, `medium`, `high`, `urgent`) |
-| `{{card.tags}}`           | Comma-separated tags                         |
-| `{{card.linkedFiles}}`    | Comma-separated linked file paths            |
-| `{{stage.id}}`            | Stage/column ID                              |
-| `{{stage.title}}`         | Stage/column display title                   |
-| `{{board.id}}`            | Board ID                                     |
-| `{{board.name}}`          | Board name                                   |
-| `{{board.workspacePath}}` | Linked workspace path                        |
+| Variable                  | Description                                    |
+| :------------------------ | :--------------------------------------------- |
+| `{{card.id}}`             | Card identifier (e.g., `KB-12`)                |
+| `{{card.title}}`          | Card title                                     |
+| `{{card.description}}`    | Card description                               |
+| `{{card.notes}}`          | Card notes                                     |
+| `{{card.priority}}`       | Priority (`low`, `medium`, `high`, `critical`) |
+| `{{card.tags}}`           | Comma-separated tags                           |
+| `{{card.linkedFiles}}`    | Comma-separated linked file paths              |
+| `{{card.checklist}}`      | Formatted checklist items                      |
+| `{{column.id}}`           | Stage/column ID                                |
+| `{{column.title}}`        | Stage/column display title                     |
+| `{{board.id}}`            | Board ID                                       |
+| `{{board.name}}`          | Board name                                     |
+| `{{board.description}}`   | Board description                              |
+| `{{board.workspacePath}}` | Linked workspace path                          |
 
 ### 4.2 Shell Command (`shell_command`)
 

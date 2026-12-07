@@ -119,6 +119,20 @@ export async function executeShellAction(
       try {
         if (!isWindows && child.pid !== undefined) {
           process.kill(-child.pid, signal);
+        } else if (
+          isWindows &&
+          signal === "SIGKILL" &&
+          child.pid !== undefined
+        ) {
+          const killer = spawn(
+            "taskkill",
+            ["/pid", String(child.pid), "/T", "/F"],
+            {
+              stdio: "ignore",
+              windowsHide: true,
+            },
+          );
+          killer.unref();
         } else {
           child.kill(signal);
         }
@@ -174,7 +188,29 @@ export async function executeShellAction(
         clearTimeout(killTimer);
       }
       const durationMs = Date.now() - startedAt;
-      let output = Buffer.concat(chunks).toString("utf8");
+      let combined = Buffer.concat(chunks);
+      if (truncated && combined.length > 0) {
+        // Trim any trailing incomplete UTF-8 sequence so decoding never emits U+FFFD.
+        let end = combined.length;
+        while (end > 0 && (combined[end - 1]! & 0xc0) === 0x80) {
+          end -= 1;
+        }
+        if (end > 0 && (combined[end - 1]! & 0x80) !== 0) {
+          const lead = combined[end - 1]!;
+          const seqLen =
+            (lead & 0xe0) === 0xc0
+              ? 2
+              : (lead & 0xf0) === 0xe0
+                ? 3
+                : (lead & 0xf8) === 0xf0
+                  ? 4
+                  : 1;
+          if (combined.length - (end - 1) < seqLen) {
+            combined = combined.subarray(0, end - 1);
+          }
+        }
+      }
+      let output = combined.toString("utf8");
       if (truncated) {
         output += "\n\n[Output truncated at 64 KiB]";
       }

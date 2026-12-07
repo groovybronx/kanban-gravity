@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620" role="img" aria-label="Kanban Gravity — Your AI Project Companion">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070B14"/>
+      <stop offset="55%" stop-color="#0D1424"/>
+      <stop offset="100%" stop-color="#111936"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="25%" cy="30%" r="45%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowIndigo" cx="78%" cy="65%" r="50%">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-width="0.7" stroke-opacity="0.5"/>
+    </pattern>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="620" fill="url(#bgGrad)"/>
+  <rect width="1200" height="620" fill="url(#grid)"/>
+  <rect width="1200" height="620" fill="url(#glowCyan)"/>
+  <rect width="1200" height="620" fill="url(#glowIndigo)"/>
+
+  <!-- Left Branding Column -->
+  <g transform="translate(64, 110)">
+    <rect x="0" y="0" width="248" height="30" rx="15" fill="#1E293B" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1"/>
+    <circle cx="18" cy="15" r="4" fill="#34D399"/>
+    <text x="32" y="19" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11.5" font-weight="600" letter-spacing="1.1" fill="#BAE6FD">ANTIGRAVITY MCP COMPANION</text>
+
+    <text x="0" y="92" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="54" font-weight="800" fill="#F8FAFC" letter-spacing="-1.2">Kanban Gravity</text>
+    <rect x="0" y="112" width="160" height="4" rx="2" fill="url(#accentGrad)"/>
+
+    <text x="0" y="158" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="600" fill="#E2E8F0">Your AI Project Companion.</text>
+    <text x="0" y="198" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" fill="#94A3B8">Organize your ideas, notes, and tasks.</text>
+    <text x="0" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" fill="#94A3B8">Communicate seamlessly with your AI.</text>
+    <text x="0" y="250" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" fill="#94A3B8">Stay in control of every decision.</text>
+
+    <!-- 3 Pillar Pills -->
+    <g transform="translate(0, 294)">
+      <rect x="0" y="0" width="132" height="36" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.2"/>
+      <text x="66" y="23" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#38BDF8">Communicate</text>
+
+      <rect x="146" y="0" width="112" height="36" rx="8" fill="#0F172A" stroke="#818CF8" stroke-width="1.2"/>
+      <text x="202" y="23" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#818CF8">Organize</text>
+
+      <rect x="272" y="0" width="98" height="36" rx="8" fill="#0F172A" stroke="#34D399" stroke-width="1.2"/>
+      <text x="321" y="23" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#34D399">Track</text>
+    </g>
+  </g>
+
+  <!-- Right UI Mockup Window -->
+  <g transform="translate(530, 68)">
+    <!-- Window Frame -->
+    <rect x="0" y="0" width="606" height="484" rx="16" fill="#0B1120" stroke="#334155" stroke-width="1.5"/>
+    <!-- Top Header -->
+    <rect x="0" y="0" width="606" height="52" rx="16" fill="#111827"/>
+    <rect x="0" y="36" width="606" height="16" fill="#111827"/>
+    <line x1="0" y1="52" x2="606" y2="52" stroke="#1E293B" stroke-width="1"/>
+    <circle cx="22" cy="26" r="5" fill="#EF4444" fill-opacity="0.8"/>
+    <circle cx="40" cy="26" r="5" fill="#F59E0B" fill-opacity="0.8"/>
+    <circle cx="58" cy="26" r="5" fill="#10B981" fill-opacity="0.8"/>
+    <text x="82" y="30" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#F1F5F9">KBG · Core Platform</text>
+
+    <!-- Global + New Card CTA -->
+    <rect x="484" y="12" width="104" height="28" rx="6" fill="#38BDF8"/>
+    <text x="536" y="30" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#082F49">+ New Card</text>
+
+    <!-- Nav Tabs -->
+    <g transform="translate(18, 66)">
+      <rect x="0" y="0" width="84" height="26" rx="6" fill="#1E293B"/>
+      <text x="42" y="17" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#94A3B8">Overview</text>
+
+      <rect x="92" y="0" width="72" height="26" rx="6" fill="#1E293B" stroke="#38BDF8" stroke-width="1"/>
+      <text x="128" y="17" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#38BDF8">Board</text>
+
+      <rect x="172" y="0" width="108" height="26" rx="6" fill="#1E293B"/>
+      <text x="226" y="17" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#94A3B8">Ideas &amp; Notes</text>
+
+      <rect x="288" y="0" width="108" height="26" rx="6" fill="#1E293B"/>
+      <text x="342" y="17" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="#94A3B8">Conversations</text>
+    </g>
+
+    <!-- 3 Kanban Columns -->
+    <!-- Column 1: To Do -->
+    <g transform="translate(18, 108)">
+      <rect x="0" y="0" width="180" height="262" rx="10" fill="#0F172A" stroke="#1E293B" stroke-width="1"/>
+      <text x="14" y="24" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#CBD5E1">TO DO</text>
+      <rect x="144" y="11" width="22" height="18" rx="9" fill="#1E293B"/>
+      <text x="155" y="24" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="#94A3B8">2</text>
+
+      <!-- Card 1 -->
+      <rect x="10" y="38" width="160" height="86" rx="8" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <rect x="20" y="48" width="52" height="16" rx="4" fill="#0EA5E9" fill-opacity="0.2"/>
+      <text x="46" y="59" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="700" fill="#38BDF8">FROM IDEA</text>
+      <text x="20" y="82" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#F8FAFC">Auth Token Refresh</text>
+      <text x="20" y="102" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">Linked: 2 Notes</text>
+
+      <!-- Card 2 -->
+      <rect x="10" y="134" width="160" height="74" rx="8" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <text x="20" y="160" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#F8FAFC">Context Builder API</text>
+      <text x="20" y="182" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">Priority: High</text>
+    </g>
+
+    <!-- Column 2: In Progress -->
+    <g transform="translate(212, 108)">
+      <rect x="0" y="0" width="180" height="262" rx="10" fill="#0F172A" stroke="#1E293B" stroke-width="1"/>
+      <text x="14" y="24" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#818CF8">IN PROGRESS</text>
+
+      <!-- Card 3 -->
+      <rect x="10" y="38" width="160" height="104" rx="8" fill="#1E293B" stroke="#818CF8" stroke-width="1.2"/>
+      <rect x="20" y="48" width="84" height="16" rx="4" fill="#6366F1" fill-opacity="0.25"/>
+      <text x="62" y="59" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="700" fill="#A5B4FC">AGENT RUNNING</text>
+      <text x="20" y="82" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#F8FAFC">MCP Gateway V2</text>
+      <text x="20" y="102" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">Run #42 · 4 files</text>
+      <rect x="20" y="114" width="140" height="6" rx="3" fill="#0F172A"/>
+      <rect x="20" y="114" width="96" height="6" rx="3" fill="#818CF8"/>
+
+      <!-- Card 4 -->
+      <rect x="10" y="152" width="160" height="72" rx="8" fill="#1E293B" stroke="#F59E0B" stroke-opacity="0.7" stroke-width="1"/>
+      <rect x="20" y="162" width="60" height="16" rx="4" fill="#F59E0B" fill-opacity="0.2"/>
+      <text x="50" y="173" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="700" fill="#FBBF24">BLOCKED</text>
+      <text x="20" y="198" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#F8FAFC">OAuth Callback URI</text>
+    </g>
+
+    <!-- Column 3: Review -->
+    <g transform="translate(406, 108)">
+      <rect x="0" y="0" width="182" height="262" rx="10" fill="#0F172A" stroke="#1E293B" stroke-width="1"/>
+      <text x="14" y="24" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#34D399">AWAITING REVIEW</text>
+
+      <!-- Card 5 -->
+      <rect x="10" y="38" width="162" height="114" rx="8" fill="#1E293B" stroke="#34D399" stroke-width="1.2"/>
+      <rect x="20" y="48" width="102" height="16" rx="4" fill="#10B981" fill-opacity="0.2"/>
+      <text x="71" y="59" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" font-weight="700" fill="#34D399">READY FOR REVIEW</text>
+      <text x="20" y="82" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#F8FAFC">Shell Runner Guard</text>
+      <text x="20" y="102" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">Decision: Proposed</text>
+      <rect x="20" y="116" width="68" height="22" rx="5" fill="#10B981"/>
+      <text x="54" y="131" text-anchor="middle" font-family="Inter, sans-serif" font-size="10.5" font-weight="700" fill="#022C22">Approve</text>
+    </g>
+
+    <!-- Bottom Instruction Queue & Decision Strip -->
+    <g transform="translate(18, 386)">
+      <rect x="0" y="0" width="570" height="78" rx="10" fill="#111827" stroke="#334155" stroke-width="1"/>
+      <circle cx="22" cy="26" r="5" fill="#38BDF8"/>
+      <text x="36" y="30" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#F1F5F9">Agent Bridge · Instruction Queue</text>
+      <rect x="444" y="14" width="110" height="22" rx="11" fill="#064E3B"/>
+      <text x="499" y="29" text-anchor="middle" font-family="Inter, sans-serif" font-size="10.5" font-weight="700" fill="#34D399">ACKNOWLEDGED</text>
+      <text x="36" y="56" font-family="Inter, sans-serif" font-size="11.5" fill="#94A3B8">"Implement KANBAN_* env isolation and verify all 15 unit tests."</text>
+    </g>
+  </g>
+</svg>

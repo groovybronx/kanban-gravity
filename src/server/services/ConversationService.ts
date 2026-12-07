@@ -128,6 +128,15 @@ export class ConversationService {
 
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
+      if (input.taskId) {
+        const card = board.cards.find((c) => c.id === input.taskId);
+        if (!card) {
+          throw new KanbanStoreError(
+            "CARD_NOT_FOUND",
+            `Task "${input.taskId}" not found in board "${board.name}".`,
+          );
+        }
+      }
       const now = new Date().toISOString();
       const instruction: PendingInstruction = {
         id: `ins-${crypto.randomBytes(6).toString("hex")}`,
@@ -196,6 +205,12 @@ export class ConversationService {
           `Pending instruction "${instructionId}" not found.`,
         );
       }
+      if (ins.status === "acknowledged") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Instruction "${instructionId}" is already acknowledged and cannot be marked delivered.`,
+        );
+      }
       const now = new Date().toISOString();
       ins.status = "delivered";
       ins.deliveredAt = now;
@@ -232,6 +247,9 @@ export class ConversationService {
           "INSTRUCTION_NOT_FOUND",
           `Pending instruction "${instructionId}" not found.`,
         );
+      }
+      if (ins.status === "acknowledged") {
+        return ins;
       }
       const now = new Date().toISOString();
       ins.status = "acknowledged";
@@ -273,10 +291,16 @@ export class ConversationService {
           `Pending instruction "${instructionId}" not found.`,
         );
       }
+      if (ins.status === "acknowledged") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Instruction "${instructionId}" is already acknowledged and cannot be marked failed.`,
+        );
+      }
       const now = new Date().toISOString();
       ins.status = "failed";
       ins.retryCount += 1;
-      ins.error = error.trim() || "Delivery failed";
+      ins.error = (error.trim() || "Delivery failed").slice(0, 2000);
       board.updatedAt = now;
       return ins;
     });

@@ -27,7 +27,7 @@ Designed for human-in-the-loop software delivery, it unites project overview tel
 - **Tracked Agent Execution (`AgentRun`)**:
   - Structured lifecycle (`running` → `awaiting_review` → `approved` / `failed` / `blocked`) with explicit human review (`Approve` / `Request changes`) in `CardModal`.
 - **Hybrid Stage-Linked Actions (Security-Hardened)**:
-  - **Agent Prompt (`agent_prompt`)**: Renders `{{card.*}}` / `{{stage.*}}` / `{{board.*}}` templates and dispatches to `current`, `new`, or `context` (with clipboard fallback in `global` view).
+  - **Agent Prompt (`agent_prompt`)**: Renders `{{card.*}}` / `{{column.*}}` / `{{board.*}}` templates and dispatches to `current`, `new`, or `context_only` (with clipboard fallback in `global` view).
   - **Shell Command (`shell_command`)**: Executes inside `workspacePath` with filtered `process.env`, process-group timeout termination, and metadata passed strictly via `KANBAN_*` environment variables (no shell string interpolation).
 - **Persistent V2 JSON Storage with Automatic Migration**:
   - Atomic JSON persistence in `${PLUGIN_DATA}/boards.json` (`version: 2`) with Zod validation and automatic `boards.v1.bak.json` backup before `v1 → v2` migration.

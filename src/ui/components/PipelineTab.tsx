@@ -1,4 +1,4 @@
-import type { Board, Card } from "../../shared/types.js";
+import type { Board, Card, CardType } from "../../shared/types.js";
 import { STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
 
@@ -11,7 +11,7 @@ export interface PipelineTabProps {
   onMoveDirection: (cardId: string, direction: -1 | 1) => void;
   onRunAction: (card: Card) => void;
   onConfigureStageAction: (columnId: string) => void;
-  onOpenNewCard: (columnId?: string) => void;
+  onOpenNewCard: (columnId?: string, type?: CardType) => void;
 }
 
 export function PipelineTab({
@@ -44,9 +44,7 @@ export function PipelineTab({
       : (sortedColumns.find((c) => c.id === stageFilter) ?? null);
 
   const filteredCards = (
-    activeCol
-      ? tasks.filter((c) => c.columnId === activeCol.id)
-      : [...tasks]
+    activeCol ? tasks.filter((c) => c.columnId === activeCol.id) : [...tasks]
   ).sort((a, b) => {
     const colA = sortedColumns.findIndex((c) => c.id === a.columnId);
     const colB = sortedColumns.findIndex((c) => c.id === b.columnId);
@@ -176,11 +174,14 @@ export function PipelineTab({
               );
               const column = sortedColumns[colIdx];
               if (!column) return null;
+              const latestRun =
+                board.agentRuns.find((r) => r.taskId === card.id) ?? null;
               return (
                 <CardItem
                   key={card.id}
                   card={card}
                   column={column}
+                  latestRun={latestRun}
                   showStageChip={stageFilter === "all"}
                   canMovePrev={colIdx > 0}
                   canMoveNext={colIdx < sortedColumns.length - 1}
@@ -194,13 +195,13 @@ export function PipelineTab({
           </div>
         ) : (
           <div className="kg-glass kg-center-state">
-            <span>No cards in this stage yet.</span>
+            <span>No tasks in this stage yet.</span>
             <button
               type="button"
               className="kg-btn kg-btn-primary"
-              onClick={() => onOpenNewCard(activeCol?.id)}
+              onClick={() => onOpenNewCard(activeCol?.id, "task")}
             >
-              + Add idea here
+              + Add task here
             </button>
           </div>
         )}

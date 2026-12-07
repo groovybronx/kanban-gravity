@@ -1,4 +1,10 @@
-import { useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import type {
   AgentRunStatus,
   Board,
@@ -7,6 +13,7 @@ import type {
   ChecklistItem,
   Message,
   PendingInstructionStatus,
+  TaskStatus,
 } from "../../shared/types.js";
 import type {
   RequestRunChangesInput,
@@ -94,6 +101,9 @@ export function CardModal({
   const [priority, setPriority] = useState<CardPriority>(card.priority);
   const [tagsText, setTagsText] = useState(card.tags.join(", "));
   const [notes, setNotes] = useState(card.notes);
+  const [taskStatus, setTaskStatus] = useState<TaskStatus>(card.taskStatus);
+  const [blocked, setBlocked] = useState(card.blocked);
+  const [blockerReason, setBlockerReason] = useState(card.blockerReason ?? "");
   const [newCheckText, setNewCheckText] = useState("");
   const [newFileText, setNewFileText] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -101,6 +111,28 @@ export function CardModal({
   const [chatText, setChatText] = useState("");
   const [changesRunId, setChangesRunId] = useState<string | null>(null);
   const [changesFeedback, setChangesFeedback] = useState("");
+
+  useEffect(() => {
+    setTitle(card.title);
+    setDescription(card.description);
+    setPriority(card.priority);
+    setTagsText(card.tags.join(", "));
+    setNotes(card.notes);
+    setTaskStatus(card.taskStatus);
+    setBlocked(card.blocked);
+    setBlockerReason(card.blockerReason ?? "");
+  }, [
+    card.id,
+    card.updatedAt,
+    card.title,
+    card.description,
+    card.priority,
+    card.tags,
+    card.notes,
+    card.taskStatus,
+    card.blocked,
+    card.blockerReason,
+  ]);
 
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
   const column =
@@ -200,6 +232,13 @@ export function CardModal({
       priority,
       tags,
       notes,
+      ...(card.type === "task"
+        ? {
+            taskStatus,
+            blocked,
+            blockerReason: blocked ? blockerReason.trim() || null : null,
+          }
+        : {}),
     });
   };
 
@@ -370,6 +409,51 @@ export function CardModal({
               />
             </label>
 
+            {card.type === "task" && (
+              <div className="kg-grid-2">
+                <label className="kg-field">
+                  <span className="kg-label">Task status</span>
+                  <select
+                    className="kg-form-select"
+                    value={taskStatus}
+                    onChange={(e) =>
+                      setTaskStatus(e.target.value as TaskStatus)
+                    }
+                  >
+                    <option value="todo">To do</option>
+                    <option value="preparing">Preparing</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="review">Review</option>
+                    <option value="done">Done</option>
+                  </select>
+                </label>
+
+                <div className="kg-field">
+                  <span className="kg-label">Blocker</span>
+                  <label className="kg-checklist-label">
+                    <input
+                      type="checkbox"
+                      checked={blocked}
+                      onChange={(e) => setBlocked(e.target.checked)}
+                    />
+                    <span>Task is blocked</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {card.type === "task" && blocked && (
+              <label className="kg-field">
+                <span className="kg-label">Blocker reason</span>
+                <input
+                  className="kg-input"
+                  placeholder="Describe why this task is blocked..."
+                  value={blockerReason}
+                  onChange={(e) => setBlockerReason(e.target.value)}
+                />
+              </label>
+            )}
+
             <label className="kg-field">
               <span className="kg-label">Notes & acceptance criteria</span>
               <textarea
@@ -382,7 +466,11 @@ export function CardModal({
             </label>
 
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <button type="submit" className="kg-btn kg-btn-primary kg-btn-sm">
+              <button
+                type="submit"
+                className="kg-btn kg-btn-primary kg-btn-sm"
+                disabled={isMutating}
+              >
                 Save changes
               </button>
             </div>
@@ -598,6 +686,15 @@ export function CardModal({
                           </div>
                           {run.status === "awaiting_review" && (
                             <div className="kg-card-moves">
+                              {board.messages.some((m) =>
+                                m.content.includes(
+                                  `[Changes requested on run ${run.id}]`,
+                                ),
+                              ) && (
+                                <span className="chip chip-amber">
+                                  Changes requested
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 className="kg-btn kg-btn-primary kg-btn-sm"

@@ -322,7 +322,7 @@ export const BoardSchema = z.object({
   actionHistory: z.array(ActionRunSchema).max(200).default([]),
   messages: z.array(MessageSchema).max(1000).default([]),
   pendingInstructions: z.array(PendingInstructionSchema).max(500).default([]),
-  decisions: z.array(DecisionSchema).max(500).default([]),
+  decisions: z.array(DecisionSchema).default([]),
   agentRuns: z.array(AgentRunSchema).max(500).default([]),
   activityEvents: z.array(ActivityEventSchema).max(1000).default([]),
   createdAt: z.string().datetime(),

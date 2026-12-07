@@ -271,9 +271,7 @@ export function KnowledgePanel({
               ? decisionById.get(decision.supersededById)
               : null;
             const candidateReplacements = board.decisions.filter(
-              (d) =>
-                d.id !== decision.id &&
-                (d.status === "approved" || d.status === "proposed"),
+              (d) => d.id !== decision.id && d.status === "approved",
             );
             const isSuperseding = supersedingId === decision.id;
 
@@ -347,7 +345,7 @@ export function KnowledgePanel({
 
                 <h4 className="kg-card-title">{decision.title}</h4>
                 {decision.description && (
-                  <p className="kg-card-desc">{decision.description}</p>
+                  <p className="kg-message-body">{decision.description}</p>
                 )}
                 {decision.rationale && (
                   <p className="kg-decision-rationale">

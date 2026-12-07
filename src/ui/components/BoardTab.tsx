@@ -177,10 +177,11 @@ export function BoardTab({
             .filter((c) => c.columnId === col.id)
             .sort((a, b) => a.order - b.order);
           const token = STAGE_COLORS[col.color];
+          const columnTotalCount = boardTasks.filter(
+            (c) => c.columnId === col.id,
+          ).length;
           const overWip =
-            col.wipLimit !== null &&
-            boardTasks.filter((c) => c.columnId === col.id).length >
-              col.wipLimit;
+            col.wipLimit !== null && columnTotalCount > col.wipLimit;
 
           return (
             <div
@@ -215,7 +216,7 @@ export function BoardTab({
                     className={`chip chip-mono ${overWip ? "chip-amber" : "chip-slate"}`}
                     title={overWip ? "WIP limit exceeded" : "Cards in column"}
                   >
-                    {cards.length}
+                    {columnTotalCount}
                     {col.wipLimit !== null ? `/${col.wipLimit}` : ""}
                   </span>
                   <button
@@ -270,7 +271,11 @@ export function BoardTab({
                     />
                   ))
                 ) : (
-                  <div className="kg-drop-placeholder">Drop card here</div>
+                  <div className="kg-drop-placeholder">
+                    {boardTasks.length > 0 && visibleTasks.length === 0
+                      ? "No tasks match filters"
+                      : "Drop card here"}
+                  </div>
                 )}
               </div>
             </div>

@@ -556,6 +556,10 @@ describe("Kanban Gravity MCP Server", () => {
     });
     const dec2Id = (dec2.structuredContent as { decision: { id: string } })
       .decision.id;
+    await client.callTool({
+      name: "knowledge_approve_decision",
+      arguments: { decisionId: dec2Id, approvedBy: "user" },
+    });
 
     const superseded = await client.callTool({
       name: "knowledge_supersede_decision",

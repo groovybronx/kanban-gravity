@@ -1255,8 +1255,8 @@ html[data-theme="light"] .kg-error-banner {
   gap: 3px;
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--kg-border);
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -1267,12 +1267,12 @@ html[data-theme="light"] .kg-error-banner {
 }
 
 .kg-thread-item:hover {
-  background: var(--surface-hover);
+  background: var(--kg-surface-hover);
 }
 
 .kg-thread-item.active {
-  border-color: var(--accent);
-  background: var(--surface-elevated);
+  border-color: #60a5fa;
+  background: var(--kg-surface-elevated);
 }
 
 .kg-thread-item-top {
@@ -1302,7 +1302,7 @@ html[data-theme="light"] .kg-error-banner {
   justify-content: space-between;
   gap: 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--kg-border);
 }
 
 .kg-thread-title {
@@ -1328,13 +1328,13 @@ html[data-theme="light"] .kg-error-banner {
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-elevated);
+  border-radius: 8px;
+  border: 1px solid var(--kg-border);
+  background: var(--kg-surface-elevated);
 }
 
 .kg-message-user {
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid #60a5fa;
 }
 
 .kg-message-agent {
@@ -1431,10 +1431,44 @@ html[data-theme="light"] .kg-error-banner {
 
 .kg-inline-error {
   padding: 6px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: rgba(244, 63, 94, 0.12);
   color: #fb7185;
   font-size: 12px;
+}
+
+html[data-theme="light"] .kg-inline-error {
+  color: #be123c;
+}
+
+html[data-theme="light"] .kg-select-chevron {
+  color: #0d9488;
+}
+
+html[data-theme="light"] .kg-bar-btn.selected {
+  color: #1d4ed8;
+}
+
+html[data-theme="light"] .kg-callout-kicker,
+html[data-theme="light"] .kg-link-btn {
+  color: #2563eb;
+}
+
+.kg-modal > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+}
+
+@media (max-width: 520px) {
+  .kg-grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .kg-controls-row {
+    flex-wrap: wrap;
+  }
 }
 
 .kg-knowledge-panel {

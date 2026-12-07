@@ -260,7 +260,8 @@ export function IdeasNotesTab({
                       >
                         <button
                           type="button"
-                          className="kg-btn kg-btn-sm kg-btn-icon"
+                          className={`kg-btn kg-btn-sm kg-btn-icon`}
+                          disabled={isMutating}
                           title={card.pinned ? "Unpin" : "Pin"}
                           aria-pressed={card.pinned}
                           onClick={() =>
@@ -275,6 +276,7 @@ export function IdeasNotesTab({
                         <button
                           type="button"
                           className="kg-btn kg-btn-sm kg-btn-icon"
+                          disabled={isMutating}
                           title={card.favorite ? "Remove favorite" : "Favorite"}
                           aria-pressed={card.favorite}
                           onClick={() =>
@@ -311,10 +313,32 @@ export function IdeasNotesTab({
                         </span>
                       </div>
                       <div className="kg-card-badges">
+                        {isIdea &&
+                          !archived &&
+                          card.ideaStatus !== "converted" && (
+                            <select
+                              className="kg-form-select kg-btn-sm"
+                              aria-label="Idea status"
+                              disabled={isMutating}
+                              value={card.ideaStatus}
+                              onChange={(e) =>
+                                void onUpdateCard({
+                                  cardId: card.id,
+                                  ideaStatus: e.target.value as
+                                    "inbox" | "exploring" | "planned",
+                                })
+                              }
+                            >
+                              <option value="inbox">Inbox</option>
+                              <option value="exploring">Exploring</option>
+                              <option value="planned">Planned</option>
+                            </select>
+                          )}
                         {canConvert && (
                           <button
                             type="button"
                             className="kg-btn kg-btn-sm"
+                            disabled={isMutating}
                             onClick={() =>
                               setDraft({
                                 ideaId: card.id,
@@ -326,13 +350,28 @@ export function IdeasNotesTab({
                             → Task
                           </button>
                         )}
-                        {!archived && (
+                        {!archived ? (
                           <button
                             type="button"
                             className="kg-btn kg-btn-sm"
+                            disabled={isMutating}
                             onClick={() => void onArchiveCard(card.id)}
                           >
                             Archive
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-sm"
+                            disabled={isMutating}
+                            onClick={() =>
+                              void onUpdateCard({
+                                cardId: card.id,
+                                restore: true,
+                              })
+                            }
+                          >
+                            Restore
                           </button>
                         )}
                       </div>

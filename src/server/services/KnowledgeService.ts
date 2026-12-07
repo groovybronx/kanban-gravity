@@ -110,6 +110,12 @@ export class KnowledgeService {
           `Decision "${decisionId}" not found.`,
         );
       }
+      if (decision.status !== "proposed") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Decision "${decisionId}" cannot be approved from status "${decision.status}".`,
+        );
+      }
 
       const now = new Date().toISOString();
       decision.status = "approved";
@@ -146,6 +152,12 @@ export class KnowledgeService {
           `Decision "${decisionId}" not found.`,
         );
       }
+      if (decision.status !== "proposed") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Decision "${decisionId}" cannot be rejected from status "${decision.status}".`,
+        );
+      }
 
       const now = new Date().toISOString();
       decision.status = "rejected";
@@ -175,6 +187,12 @@ export class KnowledgeService {
   ): Promise<Decision> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
+      if (decisionId === supersededById) {
+        throw new KanbanStoreError(
+          "INVALID_INPUT",
+          "A decision cannot supersede itself.",
+        );
+      }
       const decision = board.decisions.find((d) => d.id === decisionId);
       if (!decision) {
         throw new KanbanStoreError(
@@ -182,11 +200,23 @@ export class KnowledgeService {
           `Decision "${decisionId}" not found.`,
         );
       }
+      if (decision.status !== "approved") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Only approved decisions can be superseded (got "${decision.status}").`,
+        );
+      }
       const replacement = board.decisions.find((d) => d.id === supersededById);
       if (!replacement) {
         throw new KanbanStoreError(
           "DECISION_NOT_FOUND",
           `Superseding decision "${supersededById}" not found.`,
+        );
+      }
+      if (replacement.status !== "approved") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Replacement decision "${supersededById}" must be approved (got "${replacement.status}").`,
         );
       }
 
@@ -288,7 +318,9 @@ export class KnowledgeService {
 
     const pendingInstructions = board.pendingInstructions.filter(
       (ins) =>
-        (ins.status === "queued" || ins.status === "failed") &&
+        (ins.status === "queued" ||
+          ins.status === "delivered" ||
+          ins.status === "failed") &&
         (!activeTask || ins.taskId === null || ins.taskId === activeTask.id),
     );
 

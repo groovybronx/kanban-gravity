@@ -83,6 +83,7 @@ export interface UpdateTypedCardInput {
   taskStatus?: TaskStatus;
   blocked?: boolean;
   blockerReason?: string | null;
+  restore?: boolean;
   acceptanceCriteria?: string;
   assignee?: string | null;
   actor?: string;
@@ -268,6 +269,14 @@ export class CardService {
       if (input.assignee !== undefined) {
         card.assignee = input.assignee?.trim() || null;
       }
+      if (input.restore) {
+        card.archivedAt = null;
+        if (card.type === "idea" && card.ideaStatus === "archived") {
+          card.ideaStatus = "inbox";
+        } else if (card.type === "note" && card.noteStatus === "archived") {
+          card.noteStatus = "active";
+        }
+      }
 
       const now = new Date().toISOString();
       card.updatedAt = now;
@@ -348,6 +357,9 @@ export class CardService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
       const card = findCardOrThrow(board, cardId);
+      if (card.archivedAt !== null) {
+        return card;
+      }
       const now = new Date().toISOString();
       card.archivedAt = now;
       if (card.type === "idea") {
@@ -422,6 +434,18 @@ export class CardService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const idea = findCardOrThrow(board, input.ideaId);
+      if (idea.type !== "idea") {
+        throw new KanbanStoreError(
+          "INVALID_CARD_TYPE",
+          `Only idea cards can be converted to tasks (got "${idea.type}").`,
+        );
+      }
+      if (idea.archivedAt !== null) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Archived idea "${idea.id}" cannot be converted.`,
+        );
+      }
       const sortedColumns = [...board.columns].sort(
         (a, b) => a.order - b.order,
       );
