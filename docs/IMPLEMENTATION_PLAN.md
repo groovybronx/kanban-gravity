@@ -107,14 +107,14 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/ui/App.tsx`, `src/ui/hooks/useKanbanApp.ts`, `src/ui/components/OverviewTab.tsx` (new), `src/ui/components/IdeasNotesTab.tsx` (new), `src/ui/components/BoardTab.tsx`, `src/ui/components/BoardModals.tsx`, `src/ui/components/CardItem.tsx`, `src/ui/styles.css`.
 - **Tasks:**
-  - [ ] Update primary navigation (`Overview`, `Board`, `Ideas & Notes`, `Conversations`) + secondary header access for `Actions` & `Activity`.
-  - [ ] Replace `+ Idea` with global **+ New Card** (`Idea | Note | Task` quick capture).
-  - [ ] Implement `OverviewTab.tsx` (task counts, progress, active agent runs, blockers, recent notes/activity).
-  - [ ] Implement `IdeasNotesTab.tsx` (Inbox, type filters, search, tags, pinned/favorites, archive toggle, Idea → Task conversion).
-  - [ ] Enhance `BoardTab.tsx` & `CardItem.tsx` with search/filters, `Blocked` indicator, and `AgentRun` status badge.
+  - [x] Update primary navigation (`Overview`, `Board`, `Ideas & Notes`, `Conversations`) + secondary header access for `Actions` & `Activity`.
+  - [x] Replace `+ Idea` with global **+ New Card** (`Idea | Note | Task` quick capture).
+  - [x] Implement `OverviewTab.tsx` (task counts, progress, active agent runs, blockers, recent notes/activity).
+  - [x] Implement `IdeasNotesTab.tsx` (Inbox, type filters, search, tags, pinned/favorites, archive toggle, Idea → Task conversion).
+  - [x] Enhance `BoardTab.tsx` & `CardItem.tsx` with search/filters, `Blocked` indicator, and `AgentRun` status badge.
 - **Validation:**
-  - [ ] `pnpm typecheck`, `pnpm test`, and `pnpm build` pass.
-  - [ ] Acceptance Criteria 1, 2, and 3 verified.
+  - [x] `pnpm typecheck`, `pnpm test`, and `pnpm build` pass.
+  - [x] Acceptance Criteria 1, 2, and 3 verified.
 
 ### Step 5 (P1) — Conversations, Project Knowledge & AgentRun Review
 

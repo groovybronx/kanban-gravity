@@ -26,11 +26,14 @@ export function PipelineTab({
   onOpenNewCard,
 }: PipelineTabProps) {
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+  const tasks = board.cards.filter(
+    (card) => card.type === "task" && card.archivedAt === null,
+  );
   const countByCol = new Map<string, number>();
   for (const col of sortedColumns) {
     countByCol.set(
       col.id,
-      board.cards.filter((card) => card.columnId === col.id).length,
+      tasks.filter((card) => card.columnId === col.id).length,
     );
   }
   const maxCount = Math.max(1, ...Array.from(countByCol.values()));
@@ -42,8 +45,8 @@ export function PipelineTab({
 
   const filteredCards = (
     activeCol
-      ? board.cards.filter((c) => c.columnId === activeCol.id)
-      : board.cards
+      ? tasks.filter((c) => c.columnId === activeCol.id)
+      : [...tasks]
   ).sort((a, b) => {
     const colA = sortedColumns.findIndex((c) => c.id === a.columnId);
     const colB = sortedColumns.findIndex((c) => c.id === b.columnId);
@@ -57,7 +60,7 @@ export function PipelineTab({
         <div className="kg-section-head">
           <h2 className="kg-section-title">Pipeline flow</h2>
           <span className="kg-section-meta">
-            {board.cards.length} ideas · {sortedColumns.length} stages
+            {tasks.length} tasks · {sortedColumns.length} stages
           </span>
         </div>
 
@@ -148,7 +151,7 @@ export function PipelineTab({
             className={`kg-filter-pill ${stageFilter === "all" ? "active" : ""}`}
             onClick={() => onChangeStageFilter("all")}
           >
-            All ({board.cards.length})
+            All ({tasks.length})
           </button>
           {sortedColumns.map((col) => {
             const count = countByCol.get(col.id) ?? 0;

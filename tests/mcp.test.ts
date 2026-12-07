@@ -203,6 +203,17 @@ describe("Kanban Gravity MCP Server", () => {
     );
     expect(newIdea).toBeDefined();
 
+    const pinnedRes = await client.callTool({
+      name: "kanban_update_card",
+      arguments: { cardId: newIdea!.id, pinned: true, ideaStatus: "exploring" },
+    });
+    expect(pinnedRes.isError).not.toBe(true);
+    const pinnedCard = KanbanViewPayloadSchema.parse(
+      pinnedRes.structuredContent,
+    ).board.cards.find((c) => c.id === newIdea!.id);
+    expect(pinnedCard?.pinned).toBe(true);
+    expect(pinnedCard?.ideaStatus).toBe("exploring");
+
     const converted = await client.callTool({
       name: "card_convert",
       arguments: {

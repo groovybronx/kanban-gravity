@@ -13,8 +13,11 @@ import {
   ChecklistItemSchema,
   ColumnSchema,
   DecisionStatusSchema,
+  IdeaStatusSchema,
   MessageAuthorTypeSchema,
+  NoteStatusSchema,
   PrimitiveMetadataSchema,
+  TaskStatusSchema,
   type Board,
   type KanbanViewPayload,
 } from "../shared/types.js";
@@ -327,7 +330,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Update Kanban card",
       description:
-        "Update fields on an existing Kanban card (title, description, priority, tags, checklist, linkedFiles, notes).",
+        "Update fields on an existing card (title, description, priority, tags, checklist, linkedFiles, notes, plus typed idea/note/task fields such as ideaStatus, pinned, favorite, blocked).",
       inputSchema: {
         boardId: z.string().optional(),
         cardId: z.string().min(1),
@@ -338,6 +341,14 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         linkedFiles: z.array(z.string()).optional(),
         checklist: z.array(ChecklistItemSchema).optional(),
         notes: z.string().optional(),
+        ideaStatus: IdeaStatusSchema.optional(),
+        explorationNotes: z.string().optional(),
+        noteStatus: NoteStatusSchema.optional(),
+        pinned: z.boolean().optional(),
+        favorite: z.boolean().optional(),
+        taskStatus: TaskStatusSchema.optional(),
+        blocked: z.boolean().optional(),
+        blockerReason: z.string().nullable().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -345,7 +356,8 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
     async (args) => {
       try {
-        const { card, view } = await store.updateCard(args);
+        const card = await cardService.updateCard(args);
+        const view = await store.getViewPayload(args.boardId);
         return okViewResult(`Updated card ${card.id} ("${card.title}").`, view);
       } catch (err) {
         return formatErrorResult(err);

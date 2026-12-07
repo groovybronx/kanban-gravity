@@ -9,11 +9,48 @@ import {
   type AgentTarget,
   type Card,
   type CardPriority,
+  type CardType,
   type ChecklistItem,
   type Column,
+  type IdeaStatus,
   type KanbanViewPayload,
+  type NoteStatus,
   type StageColor,
 } from "../../shared/types.js";
+
+export interface CreateCardInput {
+  type?: CardType;
+  columnId?: string;
+  title: string;
+  description?: string;
+  priority: CardPriority;
+  tags: string[];
+}
+
+export interface UpdateCardInput {
+  cardId: string;
+  title?: string;
+  description?: string;
+  priority?: CardPriority;
+  tags?: string[];
+  linkedFiles?: string[];
+  checklist?: ChecklistItem[];
+  notes?: string;
+  ideaStatus?: IdeaStatus;
+  noteStatus?: NoteStatus;
+  pinned?: boolean;
+  favorite?: boolean;
+  blocked?: boolean;
+  blockerReason?: string | null;
+}
+
+export interface ConvertIdeaInput {
+  ideaId: string;
+  title: string;
+  description?: string;
+  priority: CardPriority;
+  tags: string[];
+}
 
 export interface ToastItem {
   id: string;
@@ -328,20 +365,19 @@ export function useKanbanApp() {
   );
 
   const createCard = useCallback(
-    async (input: {
-      columnId: string;
-      title: string;
-      description?: string;
-      priority: CardPriority;
-      tags: string[];
-    }) => {
+    async (input: CreateCardInput) => {
       if (!view) return null;
       const res = await callTool("kanban_create_card", {
         boardId: view.activeBoardId,
         ...input,
       });
       if (res) {
-        pushToast("Idea created", input.title, "teal");
+        const label = input.type ?? "task";
+        pushToast(
+          `${label[0]?.toUpperCase()}${label.slice(1)} created`,
+          input.title,
+          "teal",
+        );
       }
       return res;
     },
@@ -349,16 +385,7 @@ export function useKanbanApp() {
   );
 
   const updateCard = useCallback(
-    async (input: {
-      cardId: string;
-      title?: string;
-      description?: string;
-      priority?: CardPriority;
-      tags?: string[];
-      linkedFiles?: string[];
-      checklist?: ChecklistItem[];
-      notes?: string;
-    }) => {
+    async (input: UpdateCardInput) => {
       if (!view) return null;
       return callTool("kanban_update_card", {
         boardId: view.activeBoardId,
@@ -366,6 +393,75 @@ export function useKanbanApp() {
       });
     },
     [callTool, view],
+  );
+
+  /** Calls a tool whose result is not a board payload, then reloads the board. */
+  const callThenRefresh = useCallback(
+    async (name: string, args: Record<string, unknown>) => {
+      if (!app || !view) {
+        setErrorMessage("Not connected to the Antigravity MCP host yet.");
+        return null;
+      }
+      setIsMutating(true);
+      try {
+        const result = await app.callServerTool({ name, arguments: args });
+        if (result.isError) {
+          setErrorMessage(extractToolErrorMessage(result));
+          return null;
+        }
+        return await callTool("kanban_get_board", {
+          boardId: view.activeBoardId,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setErrorMessage(message);
+        pushToast("Tool error", message, "amber");
+        return null;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [app, view, callTool, pushToast],
+  );
+
+  const archiveCard = useCallback(
+    async (cardId: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("card_archive", {
+        boardId: view.activeBoardId,
+        cardId,
+        actor: "user",
+      });
+      if (res) {
+        pushToast("Card archived", cardId, "slate");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const convertIdeaToTask = useCallback(
+    async (input: ConvertIdeaInput) => {
+      if (!view) return null;
+      const res = await callThenRefresh("card_convert", {
+        boardId: view.activeBoardId,
+        ideaId: input.ideaId,
+        actor: "user",
+        tasks: [
+          {
+            title: input.title,
+            description: input.description,
+            priority: input.priority,
+            tags: input.tags,
+          },
+        ],
+      });
+      if (res) {
+        pushToast("Idea converted", `${input.ideaId} → task`, "emerald");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
   );
 
   const moveCard = useCallback(
@@ -598,6 +694,8 @@ export function useKanbanApp() {
     saveColumns,
     createCard,
     updateCard,
+    archiveCard,
+    convertIdeaToTask,
     moveCard,
     deleteCard,
     runColumnAction,

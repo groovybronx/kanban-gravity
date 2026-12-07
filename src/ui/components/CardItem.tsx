@@ -1,10 +1,23 @@
 import type { CSSProperties, DragEvent } from "react";
-import type { Card, Column } from "../../shared/types.js";
+import type { AgentRun, Card, Column } from "../../shared/types.js";
 import { PRIORITY_TOKENS, STAGE_COLORS } from "../theme.js";
+
+const RUN_STATUS_BADGES: Record<
+  AgentRun["status"],
+  { label: string; chipClass: string }
+> = {
+  queued: { label: "Run queued", chipClass: "chip-slate" },
+  running: { label: "Agent running", chipClass: "chip-blue" },
+  awaiting_review: { label: "Awaiting review", chipClass: "chip-violet" },
+  approved: { label: "Run approved", chipClass: "chip-emerald" },
+  failed: { label: "Run failed", chipClass: "chip-amber" },
+  blocked: { label: "Run blocked", chipClass: "chip-amber" },
+};
 
 export interface CardItemProps {
   card: Card;
   column: Column;
+  latestRun?: AgentRun | null;
   showStageChip: boolean;
   canMovePrev: boolean;
   canMoveNext: boolean;
@@ -18,6 +31,7 @@ export interface CardItemProps {
 export function CardItem({
   card,
   column,
+  latestRun = null,
   showStageChip,
   canMovePrev,
   canMoveNext,
@@ -65,6 +79,22 @@ export function CardItem({
           <span className={`chip ${prioToken.chipClass}`}>
             {prioToken.label}
           </span>
+          {card.blocked && (
+            <span
+              className="chip chip-amber"
+              title={card.blockerReason ?? "Blocked"}
+            >
+              ⛔ Blocked
+            </span>
+          )}
+          {latestRun && (
+            <span
+              className={`chip ${RUN_STATUS_BADGES[latestRun.status].chipClass}`}
+              title={latestRun.summary || latestRun.status}
+            >
+              🤖 {RUN_STATUS_BADGES[latestRun.status].label}
+            </span>
+          )}
         </div>
 
         <div className="kg-card-moves" onClick={(e) => e.stopPropagation()}>

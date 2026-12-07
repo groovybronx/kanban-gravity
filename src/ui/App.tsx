@@ -1,23 +1,28 @@
 import { useEffect, useState } from "react";
-import type { AgentTarget } from "../shared/types.js";
+import type { AgentTarget, Card, CardType } from "../shared/types.js";
 import { ActionsTab } from "./components/ActionsTab.js";
 import { BoardSettingsModal, NewCardModal } from "./components/BoardModals.js";
 import { BoardTab } from "./components/BoardTab.js";
 import { CardModal } from "./components/CardModal.js";
 import { HistoryTab } from "./components/HistoryTab.js";
+import { IdeasNotesTab } from "./components/IdeasNotesTab.js";
+import { OverviewTab } from "./components/OverviewTab.js";
 import { PipelineTab } from "./components/PipelineTab.js";
 import { useKanbanApp } from "./hooks/useKanbanApp.js";
 import { STAGE_COLORS } from "./theme.js";
 
-type ActiveTab = "pipeline" | "board" | "actions" | "history";
+type ActiveTab =
+  "overview" | "board" | "ideas" | "conversations" | "actions" | "history";
+type BoardLayout = "lanes" | "list";
 
 export function App() {
   const kanban = useKanbanApp();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+  const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
+  const [boardLayout, setBoardLayout] = useState<BoardLayout>(() =>
     typeof window !== "undefined" && window.innerWidth >= 780
-      ? "board"
-      : "pipeline",
+      ? "lanes"
+      : "list",
   );
   const [stageFilter, setStageFilter] = useState<string>("all");
   const [agentTargetOverride, setAgentTargetOverride] = useState<
@@ -27,11 +32,23 @@ export function App() {
   const [newCardDefaultColumn, setNewCardDefaultColumn] = useState<
     string | undefined
   >(undefined);
+  const [newCardDefaultType, setNewCardDefaultType] = useState<
+    CardType | undefined
+  >(undefined);
   const [showNewCardModal, setShowNewCardModal] = useState(false);
   const [showBoardModal, setShowBoardModal] = useState(false);
   const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const board = kanban.view?.board ?? null;
+  const taskCount = board
+    ? board.cards.filter((c) => c.type === "task" && c.archivedAt === null)
+        .length
+    : 0;
+  const libraryCount = board
+    ? board.cards.filter(
+        (c) => c.type !== "task" && c.archivedAt === null,
+      ).length
+    : 0;
   const selectedCard =
     board && selectedCardId
       ? (board.cards.find((c) => c.id === selectedCardId) ?? null)
@@ -63,8 +80,17 @@ export function App() {
     setActiveTab("actions");
   };
 
-  const handleOpenNewCard = (columnId?: string) => {
+  const handleRunAction = (card: Card) =>
+    void kanban.runColumnAction(
+      card,
+      agentTargetOverride === "column_default"
+        ? undefined
+        : agentTargetOverride,
+    );
+
+  const handleOpenNewCard = (columnId?: string, type?: CardType) => {
     setNewCardDefaultColumn(columnId);
+    setNewCardDefaultType(type);
     setShowNewCardModal(true);
   };
 
@@ -116,12 +142,30 @@ export function App() {
               <div className="kg-header-actions">
                 <button
                   type="button"
-                  className="kg-btn"
-                  title="Add a new idea card"
+                  className="kg-btn kg-btn-primary"
+                  title="Quick capture: idea, note or task"
                   onClick={() => handleOpenNewCard()}
                 >
                   <span>+</span>
-                  <span>Idea</span>
+                  <span>New Card</span>
+                </button>
+                <button
+                  type="button"
+                  className={`kg-btn kg-btn-icon ${activeTab === "actions" ? "kg-btn-primary" : ""}`}
+                  title="Stage actions"
+                  aria-pressed={activeTab === "actions"}
+                  onClick={() => setActiveTab("actions")}
+                >
+                  ▶
+                </button>
+                <button
+                  type="button"
+                  className={`kg-btn kg-btn-icon ${activeTab === "history" ? "kg-btn-primary" : ""}`}
+                  title="Activity log"
+                  aria-pressed={activeTab === "history"}
+                  onClick={() => setActiveTab("history")}
+                >
+                  🕓
                 </button>
                 <button
                   type="button"
@@ -195,39 +239,32 @@ export function App() {
             <nav className="kg-tabs" aria-label="Kanban sections">
               <button
                 type="button"
-                className={`kg-tab ${activeTab === "pipeline" ? "active" : ""}`}
-                onClick={() => setActiveTab("pipeline")}
+                className={`kg-tab ${activeTab === "overview" ? "active" : ""}`}
+                onClick={() => setActiveTab("overview")}
               >
-                Pipeline{" "}
-                <span className="kg-tab-count">{board.cards.length}</span>
+                Overview
               </button>
               <button
                 type="button"
                 className={`kg-tab ${activeTab === "board" ? "active" : ""}`}
                 onClick={() => setActiveTab("board")}
               >
-                Board{" "}
-                <span className="kg-tab-count">{board.columns.length}</span>
+                Board <span className="kg-tab-count">{taskCount}</span>
               </button>
               <button
                 type="button"
-                className={`kg-tab ${activeTab === "actions" ? "active" : ""}`}
-                onClick={() => setActiveTab("actions")}
+                className={`kg-tab ${activeTab === "ideas" ? "active" : ""}`}
+                onClick={() => setActiveTab("ideas")}
               >
-                Actions{" "}
-                <span className="kg-tab-count">
-                  {board.columns.filter((c) => c.action !== null).length}
-                </span>
+                Ideas &amp; Notes{" "}
+                <span className="kg-tab-count">{libraryCount}</span>
               </button>
               <button
                 type="button"
-                className={`kg-tab ${activeTab === "history" ? "active" : ""}`}
-                onClick={() => setActiveTab("history")}
+                className={`kg-tab ${activeTab === "conversations" ? "active" : ""}`}
+                onClick={() => setActiveTab("conversations")}
               >
-                History{" "}
-                <span className="kg-tab-count">
-                  {board.actionHistory.length}
-                </span>
+                Conversations
               </button>
             </nav>
           </header>
@@ -246,51 +283,81 @@ export function App() {
               </div>
             )}
 
-            {activeTab === "pipeline" && (
-              <PipelineTab
+            {activeTab === "overview" && (
+              <OverviewTab
                 board={board}
-                stageFilter={stageFilter}
-                busyCardId={kanban.busyCardId}
-                onChangeStageFilter={setStageFilter}
                 onSelectCard={setSelectedCardId}
-                onMoveDirection={(cardId, dir) =>
-                  void handleMoveDirection(cardId, dir)
-                }
-                onRunAction={(card) =>
-                  void kanban.runColumnAction(
-                    card,
-                    agentTargetOverride === "column_default"
-                      ? undefined
-                      : agentTargetOverride,
-                  )
-                }
-                onConfigureStageAction={handleConfigureStageAction}
-                onOpenNewCard={handleOpenNewCard}
+                onOpenBoard={() => setActiveTab("board")}
+                onOpenIdeas={() => setActiveTab("ideas")}
               />
             )}
 
             {activeTab === "board" && (
-              <BoardTab
+              <>
+                <div className="kg-filter-bar" role="group" aria-label="Board layout">
+                  <button
+                    type="button"
+                    className={`kg-btn kg-btn-sm ${boardLayout === "lanes" ? "kg-btn-primary" : ""}`}
+                    onClick={() => setBoardLayout("lanes")}
+                  >
+                    Lanes
+                  </button>
+                  <button
+                    type="button"
+                    className={`kg-btn kg-btn-sm ${boardLayout === "list" ? "kg-btn-primary" : ""}`}
+                    onClick={() => setBoardLayout("list")}
+                  >
+                    List
+                  </button>
+                </div>
+                {boardLayout === "list" ? (
+                  <PipelineTab
+                    board={board}
+                    stageFilter={stageFilter}
+                    busyCardId={kanban.busyCardId}
+                    onChangeStageFilter={setStageFilter}
+                    onSelectCard={setSelectedCardId}
+                    onMoveDirection={(cardId, dir) =>
+                      void handleMoveDirection(cardId, dir)
+                    }
+                    onRunAction={handleRunAction}
+                    onConfigureStageAction={handleConfigureStageAction}
+                    onOpenNewCard={handleOpenNewCard}
+                  />
+                ) : (
+                  <BoardTab
+                    board={board}
+                    busyCardId={kanban.busyCardId}
+                    onSelectCard={setSelectedCardId}
+                    onMoveDirection={(cardId, dir) =>
+                      void handleMoveDirection(cardId, dir)
+                    }
+                    onMoveToColumn={(cardId, colId) =>
+                      void kanban.moveCard(cardId, colId)
+                    }
+                    onRunAction={handleRunAction}
+                    onConfigureStageAction={handleConfigureStageAction}
+                    onOpenNewCard={handleOpenNewCard}
+                  />
+                )}
+              </>
+            )}
+
+            {activeTab === "ideas" && (
+              <IdeasNotesTab
                 board={board}
-                busyCardId={kanban.busyCardId}
                 onSelectCard={setSelectedCardId}
-                onMoveDirection={(cardId, dir) =>
-                  void handleMoveDirection(cardId, dir)
-                }
-                onMoveToColumn={(cardId, colId) =>
-                  void kanban.moveCard(cardId, colId)
-                }
-                onRunAction={(card) =>
-                  void kanban.runColumnAction(
-                    card,
-                    agentTargetOverride === "column_default"
-                      ? undefined
-                      : agentTargetOverride,
-                  )
-                }
-                onConfigureStageAction={handleConfigureStageAction}
-                onOpenNewCard={handleOpenNewCard}
+                onNewCard={() => handleOpenNewCard(undefined, "idea")}
+                onUpdateCard={kanban.updateCard}
+                onArchiveCard={kanban.archiveCard}
+                onConvertIdea={kanban.convertIdeaToTask}
               />
+            )}
+
+            {activeTab === "conversations" && (
+              <div className="kg-glass kg-center-state">
+                Conversations arrive in the next step of the V1 plan.
+              </div>
             )}
 
             {activeTab === "actions" && (
@@ -336,6 +403,7 @@ export function App() {
             <NewCardModal
               board={board}
               defaultColumnId={newCardDefaultColumn}
+              defaultType={newCardDefaultType}
               errorMessage={kanban.errorMessage}
               onClearError={kanban.clearError}
               onClose={() => setShowNewCardModal(false)}

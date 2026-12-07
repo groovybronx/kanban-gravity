@@ -1,20 +1,22 @@
 import { useState, type FormEvent } from "react";
-import type { Board, CardPriority } from "../../shared/types.js";
+import type { Board, CardPriority, CardType } from "../../shared/types.js";
+import type { CreateCardInput } from "../hooks/useKanbanApp.js";
 
 export interface NewCardModalProps {
   board: Board;
   defaultColumnId?: string;
+  defaultType?: CardType;
   errorMessage?: string | null;
   onClearError?: () => void;
   onClose: () => void;
-  onCreateCard: (input: {
-    columnId: string;
-    title: string;
-    description?: string;
-    priority: CardPriority;
-    tags: string[];
-  }) => Promise<unknown>;
+  onCreateCard: (input: CreateCardInput) => Promise<unknown>;
 }
+
+const CARD_TYPE_OPTIONS: ReadonlyArray<{ type: CardType; label: string }> = [
+  { type: "idea", label: "💡 Idea" },
+  { type: "note", label: "📝 Note" },
+  { type: "task", label: "✅ Task" },
+];
 
 function ModalErrorBanner({
   errorMessage,
@@ -43,12 +45,16 @@ function ModalErrorBanner({
 export function NewCardModal({
   board,
   defaultColumnId,
+  defaultType,
   errorMessage,
   onClearError,
   onClose,
   onCreateCard,
 }: NewCardModalProps) {
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+  const [cardType, setCardType] = useState<CardType>(
+    defaultType ?? (defaultColumnId ? "task" : "idea"),
+  );
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [columnId, setColumnId] = useState(
@@ -66,7 +72,8 @@ export function NewCardModal({
       .map((t) => t.trim())
       .filter(Boolean);
     const res = await onCreateCard({
-      columnId,
+      type: cardType,
+      ...(cardType === "task" ? { columnId } : {}),
       title: trimmed,
       description: description.trim(),
       priority,
@@ -85,7 +92,7 @@ export function NewCardModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="kg-modal-header">
-          <strong style={{ fontSize: 14 }}>New Kanban idea</strong>
+          <strong style={{ fontSize: 14 }}>New card</strong>
           <button
             type="button"
             className="kg-btn kg-btn-sm kg-btn-icon"
@@ -102,13 +109,38 @@ export function NewCardModal({
               errorMessage={errorMessage}
               onClearError={onClearError}
             />
+            <div
+              className="kg-type-switch"
+              role="tablist"
+              aria-label="Card type"
+            >
+              {CARD_TYPE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.type}
+                  type="button"
+                  role="tab"
+                  aria-selected={cardType === opt.type}
+                  className={`kg-btn kg-btn-sm ${cardType === opt.type ? "kg-btn-primary" : ""}`}
+                  onClick={() => setCardType(opt.type)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <label className="kg-field">
               <span className="kg-label">Title</span>
               <input
                 className="kg-input"
                 autoFocus
                 required
-                placeholder="e.g. Add OAuth token refresh retry logic"
+                placeholder={
+                  cardType === "note"
+                    ? "e.g. API rate limits discovered during testing"
+                    : cardType === "idea"
+                      ? "e.g. Offline sync for mobile clients"
+                      : "e.g. Add OAuth token refresh retry logic"
+                }
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -128,21 +160,22 @@ export function NewCardModal({
             </label>
 
             <div className="kg-grid-2">
-              <label className="kg-field">
-                <span className="kg-label">Initial stage</span>
-                <select
-                  className="kg-form-select"
-                  value={columnId}
-                  onChange={(e) => setColumnId(e.target.value)}
-                >
-                  {sortedColumns.map((col) => (
-                    <option key={col.id} value={col.id}>
-                      {col.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
+              {cardType === "task" && (
+                <label className="kg-field">
+                  <span className="kg-label">Initial stage</span>
+                  <select
+                    className="kg-form-select"
+                    value={columnId}
+                    onChange={(e) => setColumnId(e.target.value)}
+                  >
+                    {sortedColumns.map((col) => (
+                      <option key={col.id} value={col.id}>
+                        {col.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="kg-field">
                 <span className="kg-label">Priority</span>
                 <select
@@ -174,7 +207,7 @@ export function NewCardModal({
               Cancel
             </button>
             <button type="submit" className="kg-btn kg-btn-primary">
-              + Create idea
+              + Create {cardType}
             </button>
           </div>
         </form>
