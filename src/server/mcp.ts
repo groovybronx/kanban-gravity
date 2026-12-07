@@ -1088,6 +1088,69 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
   );
 
+  registerAppTool(
+    server,
+    "instruction_mark_delivered",
+    {
+      title: "Mark instruction delivered",
+      description:
+        "Mark a queued or failed pending instruction as delivered to the agent bridge (UI-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        instructionId: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, instructionId }) => {
+      try {
+        const instruction = await conversationService.markDelivered(
+          boardId,
+          instructionId,
+        );
+        return okJsonResult(
+          `Marked instruction ${instruction.id} as delivered.`,
+          { instruction },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "instruction_fail",
+    {
+      title: "Mark instruction failed",
+      description:
+        "Record a transmission failure for a pending instruction (UI-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        instructionId: z.string().min(1),
+        error: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, instructionId, error }) => {
+      try {
+        const instruction = await conversationService.failInstruction(
+          boardId,
+          instructionId,
+          error,
+        );
+        return okJsonResult(`Marked instruction ${instruction.id} as failed.`, {
+          instruction,
+        });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
   // --- Knowledge Tools ---
 
   registerAppTool(
@@ -1219,6 +1282,39 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
   );
 
+  registerAppTool(
+    server,
+    "knowledge_supersede_decision",
+    {
+      title: "Supersede decision",
+      description:
+        "Mark an existing decision as superseded by another decision (UI/human-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        decisionId: z.string().min(1),
+        supersededById: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, decisionId, supersededById }) => {
+      try {
+        const decision = await knowledgeService.supersedeDecision(
+          boardId,
+          decisionId,
+          supersededById,
+        );
+        return okJsonResult(
+          `Superseded decision ${decision.id} with ${supersededById}.`,
+          { decision },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
   // --- Agent Execution Tools ---
 
   registerAppTool(
@@ -1341,6 +1437,31 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           `Reported blocker on task ${result.card.id}: ${args.blockerReason}`,
           { ...result },
         );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "agent_approve_run",
+    {
+      title: "Approve agent run",
+      description:
+        "Approve an agent run that is awaiting human review (UI/human-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        runId: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, runId }) => {
+      try {
+        const run = await agentService.approveRun(boardId, runId);
+        return okJsonResult(`Approved agent run ${run.id}.`, { run });
       } catch (err) {
         return formatErrorResult(err);
       }

@@ -2,19 +2,29 @@ import { useMemo, useState } from "react";
 import type { Board, Card, CardPriority } from "../../shared/types.js";
 import type {
   ConvertIdeaInput,
+  ProposeDecisionInput,
   UpdateCardInput,
 } from "../hooks/useKanbanApp.js";
 import { formatRelativeTime } from "../theme.js";
+import { KnowledgePanel } from "./KnowledgePanel.js";
 
-type LibraryView = "inbox" | "all" | "idea" | "note";
+type LibraryView = "inbox" | "all" | "idea" | "note" | "knowledge";
 
 export interface IdeasNotesTabProps {
   board: Board;
+  isMutating: boolean;
   onSelectCard: (cardId: string) => void;
   onNewCard: () => void;
   onUpdateCard: (input: UpdateCardInput) => Promise<unknown>;
   onArchiveCard: (cardId: string) => Promise<unknown>;
   onConvertIdea: (input: ConvertIdeaInput) => Promise<unknown>;
+  onProposeDecision: (input: ProposeDecisionInput) => Promise<unknown>;
+  onApproveDecision: (decisionId: string) => Promise<unknown>;
+  onRejectDecision: (decisionId: string) => Promise<unknown>;
+  onSupersedeDecision: (
+    decisionId: string,
+    supersededById: string,
+  ) => Promise<unknown>;
 }
 
 const VIEW_LABELS: ReadonlyArray<{ view: LibraryView; label: string }> = [
@@ -22,6 +32,7 @@ const VIEW_LABELS: ReadonlyArray<{ view: LibraryView; label: string }> = [
   { view: "all", label: "All" },
   { view: "idea", label: "Ideas" },
   { view: "note", label: "Notes" },
+  { view: "knowledge", label: "Knowledge & Decisions" },
 ];
 
 function matchesView(card: Card, view: LibraryView): boolean {
@@ -34,6 +45,8 @@ function matchesView(card: Card, view: LibraryView): boolean {
       return card.type === "note";
     case "all":
       return true;
+    case "knowledge":
+      return false;
   }
 }
 
@@ -53,11 +66,16 @@ interface ConvertDraft {
 
 export function IdeasNotesTab({
   board,
+  isMutating,
   onSelectCard,
   onNewCard,
   onUpdateCard,
   onArchiveCard,
   onConvertIdea,
+  onProposeDecision,
+  onApproveDecision,
+  onRejectDecision,
+  onSupersedeDecision,
 }: IdeasNotesTabProps) {
   const [view, setView] = useState<LibraryView>("inbox");
   const [query, setQuery] = useState("");
@@ -96,6 +114,9 @@ export function IdeasNotesTab({
 
   const inboxCount = libraryCards.filter(
     (c) => c.archivedAt === null && matchesView(c, "inbox"),
+  ).length;
+  const proposedDecisionCount = board.decisions.filter(
+    (d) => d.status === "proposed",
   ).length;
 
   const submitConvert = async () => {
@@ -136,221 +157,238 @@ export function IdeasNotesTab({
           >
             {label}
             {v === "inbox" && inboxCount > 0 ? ` (${inboxCount})` : ""}
+            {v === "knowledge" && proposedDecisionCount > 0
+              ? ` (${proposedDecisionCount} pending)`
+              : ""}
           </button>
         ))}
       </div>
 
-      <div className="kg-filter-bar">
-        <input
-          className="kg-input"
-          type="search"
-          aria-label="Search ideas and notes"
-          placeholder="Search title, content, tag…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+      {view === "knowledge" ? (
+        <KnowledgePanel
+          board={board}
+          isMutating={isMutating}
+          onSelectCard={onSelectCard}
+          onProposeDecision={onProposeDecision}
+          onApproveDecision={onApproveDecision}
+          onRejectDecision={onRejectDecision}
+          onSupersedeDecision={onSupersedeDecision}
         />
-        <select
-          className="kg-form-select"
-          aria-label="Filter by tag"
-          value={tagFilter}
-          onChange={(e) => setTagFilter(e.target.value)}
-        >
-          <option value="all">All tags</option>
-          {allTags.map((tag) => (
-            <option key={tag} value={tag}>
-              #{tag}
-            </option>
-          ))}
-        </select>
-        <label className="kg-check">
-          <input
-            type="checkbox"
-            checked={pinnedOnly}
-            onChange={(e) => setPinnedOnly(e.target.checked)}
-          />
-          <span>Pinned</span>
-        </label>
-        <label className="kg-check">
-          <input
-            type="checkbox"
-            checked={favoritesOnly}
-            onChange={(e) => setFavoritesOnly(e.target.checked)}
-          />
-          <span>Favorites</span>
-        </label>
-        <label className="kg-check">
-          <input
-            type="checkbox"
-            checked={showArchived}
-            onChange={(e) => setShowArchived(e.target.checked)}
-          />
-          <span>Archived</span>
-        </label>
-      </div>
-
-      {visible.length === 0 ? (
-        <div className="kg-glass kg-center-state">
-          {showArchived
-            ? "No archived ideas or notes match these filters."
-            : "Nothing here yet. Capture an idea or a note with + New."}
-        </div>
       ) : (
-        <div className="kg-library">
-          {visible.map((card) => {
-            const isIdea = card.type === "idea";
-            const archived = card.archivedAt !== null;
-            const canConvert =
-              isIdea && !archived && card.ideaStatus !== "converted";
-            return (
-              <article
-                key={card.id}
-                className="kg-card"
-                onClick={() => onSelectCard(card.id)}
-              >
-                <div className="kg-card-top">
-                  <div className="kg-card-badges">
-                    <span
-                      className={`chip chip-mono ${isIdea ? "chip-teal" : "chip-cyan"}`}
-                    >
-                      {card.id}
-                    </span>
-                    <span className="chip chip-slate">
-                      {isIdea ? `💡 ${card.ideaStatus}` : "📝 note"}
-                    </span>
-                  </div>
-                  <div
-                    className="kg-card-moves"
-                    onClick={(e) => e.stopPropagation()}
+        <>
+          <div className="kg-filter-bar">
+            <input
+              className="kg-input"
+              type="search"
+              aria-label="Search ideas and notes"
+              placeholder="Search title, content, tag…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <select
+              className="kg-form-select"
+              aria-label="Filter by tag"
+              value={tagFilter}
+              onChange={(e) => setTagFilter(e.target.value)}
+            >
+              <option value="all">All tags</option>
+              {allTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </select>
+            <label className="kg-check">
+              <input
+                type="checkbox"
+                checked={pinnedOnly}
+                onChange={(e) => setPinnedOnly(e.target.checked)}
+              />
+              <span>Pinned</span>
+            </label>
+            <label className="kg-check">
+              <input
+                type="checkbox"
+                checked={favoritesOnly}
+                onChange={(e) => setFavoritesOnly(e.target.checked)}
+              />
+              <span>Favorites</span>
+            </label>
+            <label className="kg-check">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(e) => setShowArchived(e.target.checked)}
+              />
+              <span>Archived</span>
+            </label>
+          </div>
+
+          {visible.length === 0 ? (
+            <div className="kg-glass kg-center-state">
+              {showArchived
+                ? "No archived ideas or notes match these filters."
+                : "Nothing here yet. Capture an idea or a note with + New."}
+            </div>
+          ) : (
+            <div className="kg-library">
+              {visible.map((card) => {
+                const isIdea = card.type === "idea";
+                const archived = card.archivedAt !== null;
+                const canConvert =
+                  isIdea && !archived && card.ideaStatus !== "converted";
+                return (
+                  <article
+                    key={card.id}
+                    className="kg-card"
+                    onClick={() => onSelectCard(card.id)}
                   >
-                    <button
-                      type="button"
-                      className="kg-btn kg-btn-sm kg-btn-icon"
-                      title={card.pinned ? "Unpin" : "Pin"}
-                      aria-pressed={card.pinned}
-                      onClick={() =>
-                        void onUpdateCard({
-                          cardId: card.id,
-                          pinned: !card.pinned,
-                        })
-                      }
-                    >
-                      {card.pinned ? "📌" : "📍"}
-                    </button>
-                    <button
-                      type="button"
-                      className="kg-btn kg-btn-sm kg-btn-icon"
-                      title={card.favorite ? "Remove favorite" : "Favorite"}
-                      aria-pressed={card.favorite}
-                      onClick={() =>
-                        void onUpdateCard({
-                          cardId: card.id,
-                          favorite: !card.favorite,
-                        })
-                      }
-                    >
-                      {card.favorite ? "★" : "☆"}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="kg-card-title">{card.title}</h3>
-                  {card.description.trim().length > 0 && (
-                    <p className="kg-card-desc">{card.description}</p>
-                  )}
-                </div>
-
-                <div
-                  className="kg-card-footer"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="kg-card-badges">
-                    {card.tags.slice(0, 3).map((tag) => (
-                      <span key={tag} className="chip chip-slate">
-                        #{tag}
-                      </span>
-                    ))}
-                    <span className="kg-muted">
-                      {formatRelativeTime(card.updatedAt)}
-                    </span>
-                  </div>
-                  <div className="kg-card-badges">
-                    {canConvert && (
-                      <button
-                        type="button"
-                        className="kg-btn kg-btn-sm"
-                        onClick={() =>
-                          setDraft({
-                            ideaId: card.id,
-                            title: card.title,
-                            priority: card.priority,
-                          })
-                        }
+                    <div className="kg-card-top">
+                      <div className="kg-card-badges">
+                        <span
+                          className={`chip chip-mono ${isIdea ? "chip-teal" : "chip-cyan"}`}
+                        >
+                          {card.id}
+                        </span>
+                        <span className="chip chip-slate">
+                          {isIdea ? `💡 ${card.ideaStatus}` : "📝 note"}
+                        </span>
+                      </div>
+                      <div
+                        className="kg-card-moves"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        → Task
-                      </button>
-                    )}
-                    {!archived && (
-                      <button
-                        type="button"
-                        className="kg-btn kg-btn-sm"
-                        onClick={() => void onArchiveCard(card.id)}
-                      >
-                        Archive
-                      </button>
-                    )}
-                  </div>
-                </div>
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-sm kg-btn-icon"
+                          title={card.pinned ? "Unpin" : "Pin"}
+                          aria-pressed={card.pinned}
+                          onClick={() =>
+                            void onUpdateCard({
+                              cardId: card.id,
+                              pinned: !card.pinned,
+                            })
+                          }
+                        >
+                          {card.pinned ? "📌" : "📍"}
+                        </button>
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-sm kg-btn-icon"
+                          title={card.favorite ? "Remove favorite" : "Favorite"}
+                          aria-pressed={card.favorite}
+                          onClick={() =>
+                            void onUpdateCard({
+                              cardId: card.id,
+                              favorite: !card.favorite,
+                            })
+                          }
+                        >
+                          {card.favorite ? "★" : "☆"}
+                        </button>
+                      </div>
+                    </div>
 
-                {draft?.ideaId === card.id && (
-                  <div
-                    className="kg-convert-form"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <input
-                      className="kg-input"
-                      aria-label="Task title"
-                      value={draft.title}
-                      onChange={(e) =>
-                        setDraft({ ...draft, title: e.target.value })
-                      }
-                    />
-                    <select
-                      className="kg-form-select"
-                      aria-label="Task priority"
-                      value={draft.priority}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          priority: e.target.value as CardPriority,
-                        })
-                      }
+                    <div>
+                      <h3 className="kg-card-title">{card.title}</h3>
+                      {card.description.trim().length > 0 && (
+                        <p className="kg-card-desc">{card.description}</p>
+                      )}
+                    </div>
+
+                    <div
+                      className="kg-card-footer"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <option value="critical">Critical</option>
-                      <option value="high">High</option>
-                      <option value="medium">Medium</option>
-                      <option value="low">Low</option>
-                    </select>
-                    <button
-                      type="button"
-                      className="kg-btn kg-btn-sm kg-btn-primary"
-                      onClick={() => void submitConvert()}
-                    >
-                      Create task
-                    </button>
-                    <button
-                      type="button"
-                      className="kg-btn kg-btn-sm"
-                      onClick={() => setDraft(null)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
+                      <div className="kg-card-badges">
+                        {card.tags.slice(0, 3).map((tag) => (
+                          <span key={tag} className="chip chip-slate">
+                            #{tag}
+                          </span>
+                        ))}
+                        <span className="kg-muted">
+                          {formatRelativeTime(card.updatedAt)}
+                        </span>
+                      </div>
+                      <div className="kg-card-badges">
+                        {canConvert && (
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-sm"
+                            onClick={() =>
+                              setDraft({
+                                ideaId: card.id,
+                                title: card.title,
+                                priority: card.priority,
+                              })
+                            }
+                          >
+                            → Task
+                          </button>
+                        )}
+                        {!archived && (
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-sm"
+                            onClick={() => void onArchiveCard(card.id)}
+                          >
+                            Archive
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {draft?.ideaId === card.id && (
+                      <div
+                        className="kg-convert-form"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          className="kg-input"
+                          aria-label="Task title"
+                          value={draft.title}
+                          onChange={(e) =>
+                            setDraft({ ...draft, title: e.target.value })
+                          }
+                        />
+                        <select
+                          className="kg-form-select"
+                          aria-label="Task priority"
+                          value={draft.priority}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              priority: e.target.value as CardPriority,
+                            })
+                          }
+                        >
+                          <option value="critical">Critical</option>
+                          <option value="high">High</option>
+                          <option value="medium">Medium</option>
+                          <option value="low">Low</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-sm kg-btn-primary"
+                          onClick={() => void submitConvert()}
+                        >
+                          Create task
+                        </button>
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-sm"
+                          onClick={() => setDraft(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </section>
   );

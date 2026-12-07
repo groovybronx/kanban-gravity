@@ -469,4 +469,138 @@ describe("Kanban Gravity MCP Server", () => {
     });
     expect(badRun.isError).toBe(true);
   });
+
+  it("supports Step 5 UI-only tools: instruction delivery/failure, decision supersede, and agent run approval", async () => {
+    const tools = await client.listTools();
+    const uiOnlyNames = [
+      "instruction_mark_delivered",
+      "instruction_fail",
+      "knowledge_supersede_decision",
+      "agent_approve_run",
+    ];
+    for (const toolName of uiOnlyNames) {
+      const tool = tools.tools.find((t) => t.name === toolName);
+      expect(tool).toBeDefined();
+      const uiMeta = tool?._meta?.ui as { visibility?: string[] } | undefined;
+      expect(uiMeta?.visibility).toEqual(["app"]);
+    }
+
+    // 1. Instruction lifecycle: queued -> failed -> delivered -> acknowledged
+    const queued = await client.callTool({
+      name: "instruction_queue",
+      arguments: { taskId: "KBG-01", content: "Run full regression suite" },
+    });
+    expect(queued.isError).not.toBe(true);
+    const insId = (
+      queued.structuredContent as {
+        instruction: { id: string; status: string };
+      }
+    ).instruction.id;
+    expect(
+      (queued.structuredContent as { instruction: { status: string } })
+        .instruction.status,
+    ).toBe("queued");
+
+    const failed = await client.callTool({
+      name: "instruction_fail",
+      arguments: { instructionId: insId, error: "Host offline" },
+    });
+    expect(failed.isError).not.toBe(true);
+    expect(
+      (
+        failed.structuredContent as {
+          instruction: { status: string; retryCount: number; error: string };
+        }
+      ).instruction,
+    ).toMatchObject({
+      status: "failed",
+      retryCount: 1,
+      error: "Host offline",
+    });
+
+    const delivered = await client.callTool({
+      name: "instruction_mark_delivered",
+      arguments: { instructionId: insId },
+    });
+    expect(delivered.isError).not.toBe(true);
+    expect(
+      (delivered.structuredContent as { instruction: { status: string } })
+        .instruction.status,
+    ).toBe("delivered");
+
+    const acked = await client.callTool({
+      name: "instruction_acknowledge",
+      arguments: { instructionId: insId, actor: "agent" },
+    });
+    expect(acked.isError).not.toBe(true);
+    expect(
+      (acked.structuredContent as { instruction: { status: string } })
+        .instruction.status,
+    ).toBe("acknowledged");
+
+    // 2. Decision supersede workflow
+    const dec1 = await client.callTool({
+      name: "knowledge_propose_decision",
+      arguments: { title: "JSON V1 store", proposedBy: "agent" },
+    });
+    const dec1Id = (dec1.structuredContent as { decision: { id: string } })
+      .decision.id;
+    await client.callTool({
+      name: "knowledge_approve_decision",
+      arguments: { decisionId: dec1Id, approvedBy: "user" },
+    });
+
+    const dec2 = await client.callTool({
+      name: "knowledge_propose_decision",
+      arguments: { title: "SQLite V2 store", proposedBy: "user" },
+    });
+    const dec2Id = (dec2.structuredContent as { decision: { id: string } })
+      .decision.id;
+
+    const superseded = await client.callTool({
+      name: "knowledge_supersede_decision",
+      arguments: { decisionId: dec1Id, supersededById: dec2Id },
+    });
+    expect(superseded.isError).not.toBe(true);
+    expect(
+      (
+        superseded.structuredContent as {
+          decision: { status: string; supersededById: string };
+        }
+      ).decision,
+    ).toMatchObject({
+      status: "superseded",
+      supersededById: dec2Id,
+    });
+
+    // 3. AgentRun approval does NOT auto-complete the task
+    const startRun = await client.callTool({
+      name: "agent_start_run",
+      arguments: { taskId: "KBG-01", summary: "Drafting changes" },
+    });
+    const runId = (startRun.structuredContent as { run: { id: string } }).run
+      .id;
+    await client.callTool({
+      name: "agent_complete_run",
+      arguments: { runId, summary: "Done drafting" },
+    });
+
+    const approvedRun = await client.callTool({
+      name: "agent_approve_run",
+      arguments: { runId },
+    });
+    expect(approvedRun.isError).not.toBe(true);
+    expect(
+      (approvedRun.structuredContent as { run: { status: string } }).run.status,
+    ).toBe("approved");
+
+    const cardAfter = await client.callTool({
+      name: "card_get",
+      arguments: { cardId: "KBG-01" },
+    });
+    expect(
+      (cardAfter.structuredContent as { card: { taskStatus: string } }).card
+        .taskStatus,
+    ).not.toBe("done");
+  });
 });

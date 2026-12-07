@@ -1206,3 +1206,271 @@ html[data-theme="light"] .kg-error-banner {
 .kg-convert-form .kg-input {
   flex: 1 1 160px;
 }
+
+/* Step 5: Conversations, Knowledge & AgentRun Review */
+.kg-conv-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.kg-conv-grid {
+  display: grid;
+  grid-template-columns: minmax(210px, 270px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .kg-conv-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kg-thread-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+}
+
+.kg-thread-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kg-thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.kg-thread-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.kg-thread-item:hover {
+  background: var(--surface-hover);
+}
+
+.kg-thread-item.active {
+  border-color: var(--accent);
+  background: var(--surface-elevated);
+}
+
+.kg-thread-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.kg-thread-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kg-thread-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+
+.kg-thread-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.kg-thread-title {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.kg-message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.kg-message-list-compact {
+  max-height: 200px;
+}
+
+.kg-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+.kg-message-user {
+  border-left: 3px solid var(--accent);
+}
+
+.kg-message-agent {
+  border-left: 3px solid #8b5cf6;
+}
+
+.kg-message-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.kg-message-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kg-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kg-composer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kg-empty-inline {
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.kg-queue-form,
+.kg-decision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.kg-queue-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.kg-instruction-card,
+.kg-decision-card,
+.kg-run-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.kg-instruction-content,
+.kg-run-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.kg-instruction-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.kg-instruction-mini {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.kg-instruction-mini-text {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kg-inline-error {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(244, 63, 94, 0.12);
+  color: #fb7185;
+  font-size: 12px;
+}
+
+.kg-knowledge-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kg-knowledge-subhead {
+  margin-top: 8px;
+}
+
+.kg-filter-search {
+  flex: 1 1 180px;
+  min-width: 160px;
+}
+
+.kg-decision-rationale {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.9;
+}
+
+.kg-decision-proposed {
+  border-left: 3px solid #f59e0b;
+}
+
+.kg-decision-approved {
+  border-left: 3px solid #10b981;
+}
+
+.kg-decision-rejected {
+  border-left: 3px solid #f43f5e;
+  opacity: 0.8;
+}
+
+.kg-decision-superseded {
+  opacity: 0.72;
+}

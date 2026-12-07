@@ -120,12 +120,12 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/ui/components/ConversationsTab.tsx` (new), `src/ui/components/KnowledgePanel.tsx` (new), `src/ui/components/CardModal.tsx`, `src/ui/hooks/useKanbanApp.ts`.
 - **Tasks:**
-  - [ ] Implement `ConversationsTab.tsx` (project general thread + card-scoped threads + `PendingInstruction` queue with `Queued / Delivered / Acknowledged / Failed` badges and retry).
-  - [ ] Implement `KnowledgePanel.tsx` inside `Ideas & Notes` (durable knowledge + Decisions with explicit user `Approve` / `Reject` / `Supersede` actions).
-  - [ ] Upgrade `CardModal.tsx` with contextual conversation, `AgentRun` timeline (`Approve` / `Request changes`), and linked ideas/notes/tasks.
+  - [x] Implement `ConversationsTab.tsx` (project general thread + card-scoped threads + `PendingInstruction` queue with `Queued / Delivered / Acknowledged / Failed` badges and retry).
+  - [x] Implement `KnowledgePanel.tsx` inside `Ideas & Notes` (durable knowledge + Decisions with explicit user `Approve` / `Reject` / `Supersede` actions).
+  - [x] Upgrade `CardModal.tsx` with contextual conversation, `AgentRun` timeline (`Approve` / `Request changes`), and linked ideas/notes/tasks.
 - **Validation:**
-  - [ ] `pnpm typecheck`, `pnpm test`, and `pnpm build` pass.
-  - [ ] Acceptance Criteria 4, 5, 6, and 7 verified.
+  - [x] `pnpm typecheck`, `pnpm test`, and `pnpm build` pass.
+  - [x] Acceptance Criteria 4, 5, 6, and 7 verified.
 
 ### Step 6 (Final V1 Validation, Documentation & Packaging)
 

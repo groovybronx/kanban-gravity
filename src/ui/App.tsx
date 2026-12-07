@@ -4,6 +4,7 @@ import { ActionsTab } from "./components/ActionsTab.js";
 import { BoardSettingsModal, NewCardModal } from "./components/BoardModals.js";
 import { BoardTab } from "./components/BoardTab.js";
 import { CardModal } from "./components/CardModal.js";
+import { ConversationsTab } from "./components/ConversationsTab.js";
 import { HistoryTab } from "./components/HistoryTab.js";
 import { IdeasNotesTab } from "./components/IdeasNotesTab.js";
 import { OverviewTab } from "./components/OverviewTab.js";
@@ -45,9 +46,8 @@ export function App() {
         .length
     : 0;
   const libraryCount = board
-    ? board.cards.filter(
-        (c) => c.type !== "task" && c.archivedAt === null,
-      ).length
+    ? board.cards.filter((c) => c.type !== "task" && c.archivedAt === null)
+        .length
     : 0;
   const selectedCard =
     board && selectedCardId
@@ -265,6 +265,18 @@ export function App() {
                 onClick={() => setActiveTab("conversations")}
               >
                 Conversations
+                {board.pendingInstructions.filter(
+                  (ins) => ins.status === "queued" || ins.status === "failed",
+                ).length > 0 && (
+                  <span className="kg-tab-count">
+                    {
+                      board.pendingInstructions.filter(
+                        (ins) =>
+                          ins.status === "queued" || ins.status === "failed",
+                      ).length
+                    }
+                  </span>
+                )}
               </button>
             </nav>
           </header>
@@ -294,7 +306,11 @@ export function App() {
 
             {activeTab === "board" && (
               <>
-                <div className="kg-filter-bar" role="group" aria-label="Board layout">
+                <div
+                  className="kg-filter-bar"
+                  role="group"
+                  aria-label="Board layout"
+                >
                   <button
                     type="button"
                     className={`kg-btn kg-btn-sm ${boardLayout === "lanes" ? "kg-btn-primary" : ""}`}
@@ -346,18 +362,30 @@ export function App() {
             {activeTab === "ideas" && (
               <IdeasNotesTab
                 board={board}
+                isMutating={kanban.isMutating}
                 onSelectCard={setSelectedCardId}
                 onNewCard={() => handleOpenNewCard(undefined, "idea")}
                 onUpdateCard={kanban.updateCard}
                 onArchiveCard={kanban.archiveCard}
                 onConvertIdea={kanban.convertIdeaToTask}
+                onProposeDecision={kanban.proposeDecision}
+                onApproveDecision={kanban.approveDecision}
+                onRejectDecision={kanban.rejectDecision}
+                onSupersedeDecision={kanban.supersedeDecision}
               />
             )}
 
             {activeTab === "conversations" && (
-              <div className="kg-glass kg-center-state">
-                Conversations arrive in the next step of the V1 plan.
-              </div>
+              <ConversationsTab
+                board={board}
+                canMessage={kanban.capabilities.canMessage}
+                isMutating={kanban.isMutating}
+                onSelectCard={setSelectedCardId}
+                onSendMessage={kanban.sendConversationMessage}
+                onQueueInstruction={kanban.queueInstruction}
+                onRetryInstruction={kanban.retryInstruction}
+                onAcknowledgeInstruction={kanban.acknowledgeInstruction}
+              />
             )}
 
             {activeTab === "actions" && (
@@ -379,12 +407,20 @@ export function App() {
               board={board}
               card={selectedCard}
               isBusy={kanban.busyCardId === selectedCard.id}
+              isMutating={kanban.isMutating}
+              canMessage={kanban.capabilities.canMessage}
               errorMessage={kanban.errorMessage}
               onClearError={kanban.clearError}
               onClose={() => setSelectedCardId(null)}
+              onSelectCard={setSelectedCardId}
               onUpdateCard={kanban.updateCard}
               onMoveCard={(cardId, colId) => kanban.moveCard(cardId, colId)}
               onDeleteCard={kanban.deleteCard}
+              onLinkCards={kanban.linkCards}
+              onSendMessage={kanban.sendConversationMessage}
+              onRetryInstruction={kanban.retryInstruction}
+              onApproveAgentRun={kanban.approveAgentRun}
+              onRequestAgentRunChanges={kanban.requestAgentRunChanges}
               onRunAction={(card) =>
                 void kanban.runColumnAction(
                   card,
