@@ -1,7 +1,32 @@
-import { useState, type DragEvent } from "react";
-import type { Board, Card } from "../../shared/types.js";
+import { useMemo, useState, type DragEvent } from "react";
+import type {
+  AgentRun,
+  Board,
+  Card,
+  CardPriority,
+} from "../../shared/types.js";
 import { STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
+
+/** Returns the most recently started agent run for each task id. */
+export function latestRunByTask(board: Board): Map<string, AgentRun> {
+  const latest = new Map<string, AgentRun>();
+  for (const run of board.agentRuns) {
+    const current = latest.get(run.taskId);
+    if (!current || run.startedAt > current.startedAt) {
+      latest.set(run.taskId, run);
+    }
+  }
+  return latest;
+}
+
+function matchesQuery(card: Card, query: string): boolean {
+  if (!query) return true;
+  const haystack = [card.id, card.title, card.description, ...card.tags]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(query);
+}
 
 export interface BoardTabProps {
   board: Board;
@@ -26,6 +51,33 @@ export function BoardTab({
 }: BoardTabProps) {
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
   const [dropColumnId, setDropColumnId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState<CardPriority | "all">(
+    "all",
+  );
+  const [blockedOnly, setBlockedOnly] = useState(false);
+  const [activeRunsOnly, setActiveRunsOnly] = useState(false);
+
+  const runsByTask = useMemo(() => latestRunByTask(board), [board]);
+  const normalizedQuery = query.trim().toLowerCase();
+  const boardTasks = board.cards.filter(
+    (c) => c.type === "task" && c.archivedAt === null,
+  );
+  const visibleTasks = boardTasks.filter((c) => {
+    if (!matchesQuery(c, normalizedQuery)) return false;
+    if (priorityFilter !== "all" && c.priority !== priorityFilter) return false;
+    if (blockedOnly && !c.blocked) return false;
+    if (activeRunsOnly) {
+      const status = runsByTask.get(c.id)?.status;
+      if (status !== "running" && status !== "awaiting_review") return false;
+    }
+    return true;
+  });
+  const hasFilters =
+    normalizedQuery !== "" ||
+    priorityFilter !== "all" ||
+    blockedOnly ||
+    activeRunsOnly;
 
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
 
@@ -58,23 +110,92 @@ export function BoardTab({
         <span className="kg-section-meta">
           Drag cards across columns or use ← / → on any card
         </span>
-        <span className="kg-section-meta">{sortedColumns.length} columns</span>
+        <span className="kg-section-meta">
+          {visibleTasks.length}/{boardTasks.length} tasks ·{" "}
+          {sortedColumns.length} columns
+        </span>
+      </div>
+
+      <div className="kg-filter-bar">
+        <input
+          className="kg-input"
+          type="search"
+          aria-label="Search tasks"
+          placeholder="Search tasks by id, title, tag…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select
+          className="kg-form-select"
+          aria-label="Filter by priority"
+          value={priorityFilter}
+          onChange={(e) =>
+            setPriorityFilter(e.target.value as CardPriority | "all")
+          }
+        >
+          <option value="all">All priorities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+        <label className="kg-check">
+          <input
+            type="checkbox"
+            checked={blockedOnly}
+            onChange={(e) => setBlockedOnly(e.target.checked)}
+          />
+          <span>Blocked</span>
+        </label>
+        <label className="kg-check">
+          <input
+            type="checkbox"
+            checked={activeRunsOnly}
+            onChange={(e) => setActiveRunsOnly(e.target.checked)}
+          />
+          <span>Active agent run</span>
+        </label>
+        {hasFilters && (
+          <button
+            type="button"
+            className="kg-btn kg-btn-sm"
+            onClick={() => {
+              setQuery("");
+              setPriorityFilter("all");
+              setBlockedOnly(false);
+              setActiveRunsOnly(false);
+            }}
+          >
+            Clear
+          </button>
+        )}
       </div>
 
       <div className="kg-lanes">
         {sortedColumns.map((col, colIdx) => {
-          const cards = board.cards
+          const cards = visibleTasks
             .filter((c) => c.columnId === col.id)
             .sort((a, b) => a.order - b.order);
           const token = STAGE_COLORS[col.color];
-          const overWip = col.wipLimit !== null && cards.length > col.wipLimit;
+          const overWip =
+            col.wipLimit !== null &&
+            boardTasks.filter((c) => c.columnId === col.id).length >
+              col.wipLimit;
 
           return (
             <div
               key={col.id}
               className={`kg-lane ${dropColumnId === col.id ? "drop-active" : ""}`}
               onDragOver={(e) => handleDragOver(e, col.id)}
-              onDragLeave={() => setDropColumnId(null)}
+              onDragLeave={(e) => {
+                const related = e.relatedTarget;
+                if (
+                  !(related instanceof Node) ||
+                  !e.currentTarget.contains(related)
+                ) {
+                  setDropColumnId(null);
+                }
+              }}
               onDrop={(e) => handleDrop(e, col.id)}
             >
               <div className="kg-lane-head">
@@ -100,7 +221,7 @@ export function BoardTab({
                   <button
                     type="button"
                     className="kg-btn kg-btn-sm kg-btn-icon"
-                    title={`Add idea to ${col.title}`}
+                    title={`Add task to ${col.title}`}
                     onClick={() => onOpenNewCard(col.id)}
                   >
                     +
@@ -137,6 +258,7 @@ export function BoardTab({
                       key={card.id}
                       card={card}
                       column={col}
+                      latestRun={runsByTask.get(card.id) ?? null}
                       showStageChip={false}
                       canMovePrev={colIdx > 0}
                       canMoveNext={colIdx < sortedColumns.length - 1}

@@ -1,126 +1,190 @@
-# Kanban Gravity — User Guide & Operating Manual
+# Kanban Gravity — V1 User Guide & Operating Manual
 
-This guide explains how to operate **Kanban Gravity** inside Antigravity, configure custom pipeline stages and hybrid actions, and collaborate seamlessly with AI agents.
+**Kanban Gravity** (`v1.0.0`) is an Antigravity **MCP App** plugin that turns your Antigravity Side Pane (`aux_pane`) and Full-Page Sidebar (`global`) into a persistent **AI Project Companion**.
 
----
+Beyond a classic Kanban board, V1 brings together:
 
-## 1. Opening & Navigating the Plugin
-
-You can open Kanban Gravity in two ways:
-
-1. **From Chat**: Ask the agent _"Open the Kanban Gravity board in the side pane"_ (or use any of the plugin's suggested prompts). The agent calls `open_kanban` and renders the interactive UI.
-2. **From the Antigravity Sidebar**: Open Kanban Gravity in full-page (`global`) mode for a wide multi-column view.
-
-### Interface Tabs
-
-| Tab          | Best Surface           | Purpose                                                                                                                                   |
-| :----------- | :--------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Pipeline** | Side Pane (`aux_pane`) | Compact vertical view with interactive stage telemetry bars, stage filter pills, action callout banner, and `←` / `→` quick-move buttons. |
-| **Board**    | Full Page (`global`)   | Classic horizontal multi-column Kanban board with HTML5 drag-and-drop and WIP limit badges.                                               |
-| **Actions**  | Both                   | Configure columns (name, color, order, WIP limit) and attach an **Agent Prompt** or **Shell Command** action to each stage.               |
-| **History**  | Both                   | Inspect recent action runs (timestamps, target/command, exit codes, and captured stdout/stderr output).                                   |
-
-> **Tip:** The UI automatically defaults to **Pipeline** when the viewport is narrow (`< 780px`, typical for the side pane) and **Board** when wider (`>= 780px`).
+- **Project Overview** for instant health metrics, blockers, and active agent work.
+- **Typed Cards (`Idea`, `Note`, `Task`)** with dedicated lifecycles, bidirectional linking, and archive-first retention.
+- **Ideas & Notes Library + Project Knowledge** for durable memory and human-approved architectural decisions.
+- **Contextual Conversations & Pending Instruction Queue** for asynchronous and live collaboration with Antigravity agents.
+- **Agent Execution Tracking (`AgentRun`)** with explicit human review (`Approve` / `Request changes`).
+- **Stage-Linked Actions** (`agent_prompt` and security-hardened `shell_command`).
 
 ---
 
-## 2. Managing Boards
+## 1. Installation & Launching
 
-- **Switch Boards**: Use the board selector dropdown in the header to switch between projects.
-- **Create a Board**: Click **+ Board** (or the board settings button) to create a new board. Each board automatically derives a short key prefix (e.g., `KBG-01`, `KBG-02`) for card IDs.
-- **Link a Workspace Path (`workspacePath`)**:
-  - In **Board Settings**, set `workspacePath` to the absolute path of your project directory.
-  - **Required for Shell Actions**: Any `shell_command` stage action executes inside this directory. If `workspacePath` is unset or inaccessible, shell actions will fail with an explicit error.
+### Build & Install
 
----
+```bash
+pnpm install
+pnpm run build
+pnpm run install:plugin
+```
 
-## 3. Working with Cards
+`pnpm run install:plugin` bundles the compiled server, single-file UI, manifest, launcher, and `kanban-workflow` skill into `~/.gemini/config/plugins/kanban-gravity/`.
 
-### Creating & Editing Cards
+### Opening Kanban Gravity in Antigravity
 
-- Click **+ Card** in the header (or inside a column) to create a card.
-- Click any card to open the **Card Modal**, where you can edit:
-  - **Title & Description**
-  - **Priority** (`low`, `medium`, `high`, `urgent`)
-  - **Tags** (comma-separated labels)
-  - **Notes** (free-form implementation notes or agent summaries)
-  - **Linked Files** (workspace-relative file paths relevant to the card)
-  - **Checklist** (interactive sub-tasks with completion toggles)
-
-### Moving Cards & WIP Limits
-
-- **Side Pane (`Pipeline`)**: Use the `←` and `→` buttons on a card to advance or move it back one stage.
-- **Full Page (`Board`)**: Drag and drop cards across columns.
-- **WIP Limits**: Columns with a configured WIP limit display a counter (e.g., `2 / 3`) and highlight when the limit is reached or exceeded.
+- **From Chat (Side Pane):** Ask your agent `"Open the Kanban Gravity board in the side pane"` (invokes `open_kanban`).
+- **From Sidebar (Full Page):** Click the **Kanban Gravity** icon in the Antigravity sidebar for the full-width layout.
+- **Toggle Side Pane:** Use the pane toggle button in the plugin header when switching between compact and wide views.
 
 ---
 
-## 4. Stage-Linked Actions (Agent & Shell)
+## 2. Navigation & Core Views
 
-Every stage can have one configured action, triggered explicitly by clicking the action button on a card (e.g., **Refine Idea**, **Implement**, **Run Tests**).
+The top navigation bar provides four primary views, plus a global **+ New Card** button and secondary access to **Actions** and **Activity**:
 
-### A. Agent Prompt Actions (`agent_prompt`)
+### 2.1 Overview (`Overview`)
 
-Agent Prompt actions render a prompt template with the card's live data and send it to Antigravity:
+A live project dashboard summarizing:
 
-- **`current` (Active Conversation)**: Sends the rendered prompt directly into your active chat via `sendMessage`.
-- **`new` (Background / New Context)**: Dispatches the prompt to a new conversation context.
-- **`context` (Model Context Pill)**: Attaches the rendered prompt as context (`updateModelContext`) without immediately triggering a reply.
-- **Global Override**: Use the target selector in the header to temporarily override a stage's default target (`Column Default`, `Current`, `New`, or `Context`).
-- **Full-Page (`global`) Fallback**: Because the standalone full-page view is not bound to an active chat thread, clicking an Agent Prompt action in `global` mode copies the rendered prompt to your clipboard so you can paste it into any conversation.
+- **Task Progress & Counts:** Total tasks, stage distribution, and completion progress.
+- **Active Agent Runs:** Runs currently `running` or `awaiting_review`.
+- **Blockers:** Tasks marked as `Blocked` with their blocker reason.
+- **Recent Notes & Activity:** Latest project notes and timestamped `ActivityEvent` entries.
 
-#### Available Template Variables
+### 2.2 Board (`Board`)
 
-| Variable                  | Resolves To                                    |
-| :------------------------ | :--------------------------------------------- |
-| `{{card.id}}`             | Card identifier (e.g. `KBG-01`)                |
-| `{{card.title}}`          | Card title                                     |
-| `{{card.description}}`    | Card description (or `(no description)`)       |
-| `{{card.priority}}`       | Priority level                                 |
-| `{{card.tags}}`           | Comma-separated tags (or `(none)`)             |
-| `{{card.notes}}`          | Card notes (or `(no notes)`)                   |
-| `{{card.linkedFiles}}`    | Comma-separated linked file paths              |
-| `{{card.checklist}}`      | Markdown checklist (`- [x] ...` / `- [ ] ...`) |
-| `{{column.id}}`           | Current stage ID                               |
-| `{{column.title}}`        | Current stage display title                    |
-| `{{board.id}}`            | Board ID                                       |
-| `{{board.name}}`          | Board name                                     |
-| `{{board.description}}`   | Board description                              |
-| `{{board.workspacePath}}` | Linked workspace directory path                |
+The customizable Kanban execution pipeline (default 7 stages: `Backlog → Plan → Develop → Test → UAT → Deploy → Complete`):
 
-### B. Shell Command Actions (`shell_command`)
+- **Drag-and-Drop & Quick Progression:** Drag task cards across columns or use quick stage controls.
+- **Search & Filters:** Filter tasks by keyword, tag, priority, blocked state, or active agent run.
+- **WIP Limits:** Visual indicators when a column exceeds its configured Work-In-Progress limit.
+- **Status Separation:** Task column/business status, `Blocked` indicators, and `AgentRun` status badges (`Running`, `Awaiting Review`, `Approved`, `Failed`, `Blocked`) are tracked independently—an agent finishing a run never auto-completes a task without your validation.
 
-Shell actions run a command server-side in the board's `workspacePath` (using `/bin/sh -c` on macOS/Linux or `cmd.exe /c` on Windows):
+### 2.3 Ideas & Notes (`Ideas & Notes`) + Project Knowledge
 
-- **Timeout**: Enforces the configured `timeoutMs` so hung processes are terminated cleanly.
-- **Output Capture**: Captures combined stdout/stderr up to **64 KiB** and records the exit code, duration, and output in the **History** tab.
-- **Template Variables**: Shell commands also support `{{card.*}}`, `{{column.*}}`, and `{{board.*}}` placeholders.
+A structured library for non-task knowledge so ideas and notes never clutter the execution board:
+
+- **Type & State Filters:** Filter by `All`, `Ideas`, `Notes`, `Pinned`, tags, full-text search, or toggle archived items.
+- **Idea → Task Conversion:** Open any `Idea` and convert it into one or more `Task` cards (manually or after asking an agent to draft a plan). **The original idea is preserved intact** and automatically linked bidirectionally to the created tasks.
+- **Project Knowledge (`Decisions`):**
+  - Agents can propose architectural or product decisions via `knowledge_propose_decision`.
+  - Every agent-proposed decision starts with status **`Proposed`** and is visually distinct from approved decisions.
+  - Only you (in the UI) can **`Approve`**, **`Reject`**, or **`Supersede`** a decision. Agents can never auto-approve decisions.
+
+### 2.4 Conversations (`Conversations`)
+
+Persistent project and card-scoped communication paired with an asynchronous instruction queue:
+
+- **Project Thread & Card Threads:** Review and post messages at the project level or scoped to a specific card.
+- **Pending Instruction Queue:** When an agent is unavailable or in a conversation-less (`global`) view, instructions are persisted as **`Queued`**.
+  - Status lifecycle: `Queued` → `Delivered` → `Acknowledged` (or `Failed` with one-click **Retry**).
+  - Queueing an instruction is strictly distinguished from agent acknowledgment and execution.
+
+### 2.5 Secondary Views: Actions & Activity
+
+Accessible from the header menu so the Side Pane stays uncluttered:
+
+- **Actions:** Configure per-stage `agent_prompt` and `shell_command` actions, reorder/rename/recolor columns, and adjust WIP limits.
+- **Activity / History:** Inspect chronological action runs and project activity events.
 
 ---
 
-## 5. Customizing Pipeline Stages
+## 3. Creating, Managing & Reviewing Cards
 
-Open the **Actions** tab to customize your workflow:
+### Global `+ New Card`
 
-1. **Edit a Stage**: Change its title, accent color, WIP limit, or order.
-2. **Add / Remove Stages**: Add new stages or remove unused ones.
-3. **Configure Stage Action**: Choose `None`, `Agent Prompt`, or `Shell Command`, set the button label, and edit the prompt/command template.
-4. Click **Save** to persist your changes atomically.
+Click **`+ New Card`** in the header from any tab to quickly capture:
+
+- **Idea:** Early concepts, feature proposals, or explorations.
+- **Note:** Technical notes, research findings, or reusable references (can be pinned for priority inclusion in agent context).
+- **Task:** Actionable work placed directly on the Kanban board.
+
+### Card Modal (`CardModal`)
+
+Opening a card reveals:
+
+- **Details & Metadata:** Title, description, priority, tags, checklist items, linked files, and notes.
+- **Linked Cards:** Bidirectional links between ideas, notes, and tasks.
+- **Contextual Conversation:** Card-specific message thread synced with the project's conversation history.
+- **AgentRun Review Timeline:** Inspect past and active runs, touched files, summaries, and results. For runs in `Awaiting Review`, explicitly **`Approve`** or **`Request changes`**.
+
+### Data Retention & Safety Guardrails
+
+- **Archive-First:** Archiving a card (`archivedAt`) hides it from active views while preserving full project history.
+- **Two-Step Delete Confirmations:** Destructive actions (`Delete card`, `Delete board`, `Remove column`) require explicit confirmation in the UI.
+
+---
+
+## 4. Stage-Linked Actions & Security Model
+
+Each board column can define a stage-linked action triggered explicitly from a card:
+
+### 4.1 Agent Prompt (`agent_prompt`)
+
+Renders Handlebars-style template variables and dispatches the prompt to Antigravity (`current` conversation, `new` conversation, or `context` via `updateModelContext`, with clipboard fallback in `global` mode).
+
+Supported template variables:
+
+| Variable                  | Description                                  |
+| :------------------------ | :------------------------------------------- |
+| `{{card.id}}`             | Card identifier (e.g., `KB-12`)              |
+| `{{card.title}}`          | Card title                                   |
+| `{{card.description}}`    | Card description                             |
+| `{{card.notes}}`          | Card notes                                   |
+| `{{card.priority}}`       | Priority (`low`, `medium`, `high`, `urgent`) |
+| `{{card.tags}}`           | Comma-separated tags                         |
+| `{{card.linkedFiles}}`    | Comma-separated linked file paths            |
+| `{{stage.id}}`            | Stage/column ID                              |
+| `{{stage.title}}`         | Stage/column display title                   |
+| `{{board.id}}`            | Board ID                                     |
+| `{{board.name}}`          | Board name                                   |
+| `{{board.workspacePath}}` | Linked workspace path                        |
+
+### 4.2 Shell Command (`shell_command`)
+
+Executes a local command in the board's `workspacePath` with a configurable timeout, 64 KiB output capture, and exit-code logging.
+
+> **Security Hardening (V1):** To prevent shell command injection, `shell_command` actions **never** interpolate `{{card.*}}` placeholders into the command string. Instead, all card, stage, and board metadata is passed strictly via environment variables with a filtered `process.env` and process-group timeout termination (`SIGKILL` on POSIX):
+>
+> - `KANBAN_BOARD_ID`, `KANBAN_BOARD_NAME`, `KANBAN_WORKSPACE_PATH`
+> - `KANBAN_CARD_ID`, `KANBAN_CARD_TITLE`, `KANBAN_CARD_DESCRIPTION`, `KANBAN_CARD_NOTES`, `KANBAN_CARD_PRIORITY`, `KANBAN_CARD_TAGS`, `KANBAN_CARD_FILES`
+> - `KANBAN_STAGE_ID`, `KANBAN_STAGE_TITLE`
+>
+> Example command: `echo "Running checks for $KANBAN_CARD_ID: $KANBAN_CARD_TITLE" && pnpm test`
+
+---
+
+## 5. Storage & Automatic `v1 → v2` Migration
+
+- **Location:** `${PLUGIN_DATA}/boards.json` (defaults to `~/.gemini/config/plugins/kanban-gravity/data/boards.json` or `KANBAN_DATA_DIR`).
+- **Atomic Writes:** Updates write to a temporary file and rename atomically, cleaning up `.tmp` files on error.
+- **Automatic Migration:** When opening an existing `v1` store, Kanban Gravity automatically saves a backup at `boards.v1.bak.json` before upgrading to the `v2` schema—preserving all existing boards, columns, cards, and action runs.
 
 ---
 
 ## 6. Collaborating with Antigravity Agents
 
-Kanban Gravity ships with the **`kanban-workflow`** skill so agents know how to work alongside your board:
+Kanban Gravity ships with the **`kanban-workflow`** skill (`plugin/skills/kanban-workflow/SKILL.md`), which teaches Antigravity agents how to:
 
-- **Create ideas from chat**: _"Add a card to Backlog for refactoring the auth middleware."_
-- **Execute & update**: When you trigger a stage action (e.g., _Draft Plan_ or _Implement_), the agent receives the card ID and context, performs the work, and can update `notes`, `checklist`, and `linkedFiles` via `kanban_update_card` before moving the card via `kanban_move_card`.
-- **Refresh UI**: Calling `open_kanban` refreshes the side pane if you want to bring the board back into focus.
+1. Call `project_get_context` and `instruction_get_pending` before starting a task.
+2. Acknowledge picked-up instructions with `instruction_acknowledge`.
+3. Track execution cleanly via `agent_start_run` → `agent_update_run` → `agent_complete_run` (or `agent_report_blocker` if blocked).
+4. Propose durable architectural decisions via `knowledge_propose_decision` for your explicit review.
+5. Prefer `card_archive` over `kanban_delete_card` so no project knowledge is lost.
+
+### MCP Tools Summary
+
+- **Model & App Tools (25):** `open_kanban`, `kanban_list_boards`, `kanban_get_board`, `kanban_create_card`, `kanban_move_card`, `kanban_update_card`, `kanban_delete_card`, `project_get_overview`, `project_get_context`, `card_get`, `card_search`, `card_archive`, `card_link`, `card_convert`, `conversation_add_message`, `conversation_get`, `instruction_queue`, `instruction_get_pending`, `instruction_acknowledge`, `knowledge_search`, `knowledge_propose_decision`, `agent_start_run`, `agent_update_run`, `agent_complete_run`, `agent_report_blocker`.
+- **App-Only Tools (12, UI-exclusive guardrails):** `kanban_create_board`, `kanban_update_board`, `kanban_delete_board`, `kanban_save_columns`, `kanban_record_action_run`, `kanban_run_shell_action`, `instruction_mark_delivered`, `instruction_fail`, `knowledge_approve_decision`, `knowledge_reject_decision`, `knowledge_supersede_decision`, `agent_approve_run`.
 
 ---
 
-## 7. Data Storage & Troubleshooting
+## 7. Local Development Tips
 
-- **Storage Location**: All boards, columns, cards, and action histories are stored in `${PLUGIN_DATA}/boards.json` using atomic file writes and Zod schema validation.
-- **Shell action fails with "Workspace path is not accessible"**: Open **Board Settings** and set `workspacePath` to an existing local directory.
-- **Plugin changes not showing up after code edits**: Re-run `pnpm run build && pnpm run install:plugin` and reload the plugin/MCP server in Antigravity.
+```bash
+pnpm run typecheck   # Strict TypeScript checks (server + UI)
+pnpm test            # Run full Vitest suite
+pnpm run build       # Build single-file UI + compiled MCP server
+```
+
+To iterate on the UI without reinstalling the plugin after every edit:
+
+```bash
+export KANBAN_APP_HTML="./dist/ui/index.html"
+pnpm run build:ui
+```

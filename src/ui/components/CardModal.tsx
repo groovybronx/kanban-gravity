@@ -1,29 +1,69 @@
-import { useState, type CSSProperties, type FormEvent } from "react";
+import { useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import type {
+  AgentRunStatus,
   Board,
   Card,
   CardPriority,
   ChecklistItem,
+  Message,
+  PendingInstructionStatus,
 } from "../../shared/types.js";
+import type {
+  RequestRunChangesInput,
+  SendConversationMessageInput,
+  UpdateCardInput,
+} from "../hooks/useKanbanApp.js";
 import { formatRelativeTime, PRIORITY_TOKENS, STAGE_COLORS } from "../theme.js";
+
+const AGENT_RUN_BADGE: Record<
+  AgentRunStatus,
+  { label: string; chipClass: string }
+> = {
+  queued: { label: "Queued", chipClass: "chip-slate" },
+  running: { label: "Running", chipClass: "chip-blue" },
+  awaiting_review: { label: "Awaiting Review", chipClass: "chip-amber" },
+  approved: { label: "Approved", chipClass: "chip-emerald" },
+  failed: { label: "Failed", chipClass: "chip-rose" },
+  blocked: { label: "Blocked", chipClass: "chip-rose" },
+};
+
+const INSTRUCTION_BADGE: Record<
+  PendingInstructionStatus,
+  { label: string; chipClass: string }
+> = {
+  queued: { label: "Queued", chipClass: "chip-amber" },
+  delivered: { label: "Delivered", chipClass: "chip-blue" },
+  acknowledged: { label: "Acknowledged", chipClass: "chip-emerald" },
+  failed: { label: "Failed", chipClass: "chip-rose" },
+};
+
+const AUTHOR_BADGE: Record<
+  Message["authorType"],
+  { label: string; chipClass: string }
+> = {
+  user: { label: "You", chipClass: "chip-teal" },
+  agent: { label: "Agent", chipClass: "chip-violet" },
+  system: { label: "System", chipClass: "chip-slate" },
+};
 
 export interface CardModalProps {
   board: Board;
   card: Card;
   isBusy: boolean;
+  isMutating: boolean;
+  canMessage: boolean;
+  errorMessage?: string | null;
+  onClearError?: () => void;
   onClose: () => void;
-  onUpdateCard: (input: {
-    cardId: string;
-    title?: string;
-    description?: string;
-    priority?: CardPriority;
-    tags?: string[];
-    linkedFiles?: string[];
-    checklist?: ChecklistItem[];
-    notes?: string;
-  }) => Promise<unknown>;
+  onSelectCard: (cardId: string) => void;
+  onUpdateCard: (input: UpdateCardInput) => Promise<unknown>;
   onMoveCard: (cardId: string, targetColumnId: string) => Promise<unknown>;
   onDeleteCard: (cardId: string) => Promise<unknown>;
+  onLinkCards: (sourceCardId: string, targetCardId: string) => Promise<unknown>;
+  onSendMessage: (input: SendConversationMessageInput) => Promise<unknown>;
+  onRetryInstruction: (instructionId: string) => Promise<unknown>;
+  onApproveAgentRun: (runId: string) => Promise<unknown>;
+  onRequestAgentRunChanges: (input: RequestRunChangesInput) => Promise<unknown>;
   onRunAction: (card: Card) => void;
   onOpenLinkedFile: (filePath: string) => void;
 }
@@ -32,10 +72,20 @@ export function CardModal({
   board,
   card,
   isBusy,
+  isMutating,
+  canMessage,
+  errorMessage,
+  onClearError,
   onClose,
+  onSelectCard,
   onUpdateCard,
   onMoveCard,
   onDeleteCard,
+  onLinkCards,
+  onSendMessage,
+  onRetryInstruction,
+  onApproveAgentRun,
+  onRequestAgentRunChanges,
   onRunAction,
   onOpenLinkedFile,
 }: CardModalProps) {
@@ -46,12 +96,94 @@ export function CardModal({
   const [notes, setNotes] = useState(card.notes);
   const [newCheckText, setNewCheckText] = useState("");
   const [newFileText, setNewFileText] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [linkTargetId, setLinkTargetId] = useState("");
+  const [chatText, setChatText] = useState("");
+  const [changesRunId, setChangesRunId] = useState<string | null>(null);
+  const [changesFeedback, setChangesFeedback] = useState("");
 
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
   const column =
     sortedColumns.find((c) => c.id === card.columnId) ?? sortedColumns[0];
   const colorToken = column ? STAGE_COLORS[column.color] : STAGE_COLORS.blue;
   const cardRuns = board.actionHistory.filter((run) => run.cardId === card.id);
+
+  const linkedCards = useMemo(() => {
+    const idSet = new Set(card.linkedCardIds);
+    return board.cards.filter((c) => idSet.has(c.id));
+  }, [board.cards, card.linkedCardIds]);
+
+  const linkableCards = useMemo(() => {
+    const linkedSet = new Set(card.linkedCardIds);
+    return board.cards.filter(
+      (c) => c.id !== card.id && c.archivedAt === null && !linkedSet.has(c.id),
+    );
+  }, [board.cards, card.id, card.linkedCardIds]);
+
+  const cardMessages = useMemo(
+    () =>
+      board.messages
+        .filter((m) => m.cardId === card.id)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    [board.messages, card.id],
+  );
+
+  const cardInstructions = useMemo(
+    () =>
+      board.pendingInstructions
+        .filter((ins) => ins.taskId === card.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [board.pendingInstructions, card.id],
+  );
+
+  const agentRuns = useMemo(
+    () =>
+      board.agentRuns
+        .filter((run) => run.taskId === card.id)
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
+    [board.agentRuns, card.id],
+  );
+
+  const handleLinkSelectedCard = async () => {
+    if (!linkTargetId) return;
+    const res = await onLinkCards(card.id, linkTargetId);
+    if (res) {
+      setLinkTargetId("");
+    }
+  };
+
+  const handleSendCardMessage = async (e: FormEvent) => {
+    e.preventDefault();
+    const content = chatText.trim();
+    if (!content) return;
+    const res = await onSendMessage({
+      cardId: card.id,
+      conversationId: `card:${card.id}`,
+      content,
+      dispatchToAgent: true,
+    });
+    if (res) {
+      setChatText("");
+    }
+  };
+
+  const handleSubmitChanges = async (
+    runId: string,
+    conversationId: string | null,
+  ) => {
+    const feedback = changesFeedback.trim();
+    if (!feedback) return;
+    const res = await onRequestAgentRunChanges({
+      runId,
+      taskId: card.id,
+      conversationId,
+      feedback,
+    });
+    if (res) {
+      setChangesRunId(null);
+      setChangesFeedback("");
+    }
+  };
 
   const handleSaveDetails = async (e: FormEvent) => {
     e.preventDefault();
@@ -157,6 +289,20 @@ export function CardModal({
         </div>
 
         <div className="kg-modal-body">
+          {errorMessage && (
+            <div className="kg-error-banner">
+              <span>{errorMessage}</span>
+              {onClearError && (
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-sm"
+                  onClick={onClearError}
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
           <form
             id="kg-card-edit-form"
             onSubmit={(e) => void handleSaveDetails(e)}
@@ -358,6 +504,306 @@ export function CardModal({
             </div>
           </div>
 
+          {/* Linked ideas / notes / tasks */}
+          <div className="kg-section">
+            <span className="kg-label">
+              Linked ideas, notes &amp; tasks ({linkedCards.length})
+            </span>
+            {linkedCards.length === 0 ? (
+              <span className="kg-section-meta">
+                No linked cards yet. Connect related ideas, notes, or tasks.
+              </span>
+            ) : (
+              <div className="kg-card-badges">
+                {linkedCards.map((linked) => (
+                  <button
+                    key={linked.id}
+                    type="button"
+                    className="kg-btn kg-btn-sm"
+                    onClick={() => onSelectCard(linked.id)}
+                  >
+                    <span className="chip chip-mono chip-slate">
+                      {linked.type}
+                    </span>
+                    <span>
+                      {linked.id}: {linked.title}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {linkableCards.length > 0 && (
+              <div style={{ display: "flex", gap: 6 }}>
+                <select
+                  className="kg-form-select"
+                  aria-label="Select card to link"
+                  value={linkTargetId}
+                  onChange={(e) => setLinkTargetId(e.target.value)}
+                >
+                  <option value="">Link another card…</option>
+                  {linkableCards.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      [{cand.type}] {cand.id} — {cand.title}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-sm"
+                  disabled={isMutating || !linkTargetId}
+                  onClick={() => void handleLinkSelectedCard()}
+                >
+                  Link card
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* AgentRun timeline & review */}
+          {(card.type === "task" || agentRuns.length > 0) && (
+            <div className="kg-section">
+              <div className="kg-section-head">
+                <span className="kg-label">
+                  Agent execution runs ({agentRuns.length})
+                </span>
+                <span className="kg-section-meta">
+                  Approving a run does not auto-complete the task
+                </span>
+              </div>
+              {agentRuns.length === 0 ? (
+                <span className="kg-section-meta">
+                  No agent runs recorded for this task yet.
+                </span>
+              ) : (
+                <div className="kg-list">
+                  {agentRuns.map((run) => {
+                    const badge = AGENT_RUN_BADGE[run.status];
+                    const isRequestingChanges = changesRunId === run.id;
+                    return (
+                      <div key={run.id} className="kg-glass kg-run-card">
+                        <div className="kg-card-top">
+                          <div className="kg-card-badges">
+                            <span className={`chip ${badge.chipClass}`}>
+                              {badge.label}
+                            </span>
+                            <span className="chip chip-mono chip-slate">
+                              {run.id}
+                            </span>
+                            <span className="kg-section-meta">
+                              Started {formatRelativeTime(run.startedAt)}
+                              {run.completedAt
+                                ? ` · Finished ${formatRelativeTime(run.completedAt)}`
+                                : ""}
+                            </span>
+                          </div>
+                          {run.status === "awaiting_review" && (
+                            <div className="kg-card-moves">
+                              <button
+                                type="button"
+                                className="kg-btn kg-btn-primary kg-btn-sm"
+                                disabled={isMutating}
+                                onClick={() => void onApproveAgentRun(run.id)}
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                className="kg-btn kg-btn-sm"
+                                disabled={isMutating}
+                                onClick={() => {
+                                  if (isRequestingChanges) {
+                                    setChangesRunId(null);
+                                    setChangesFeedback("");
+                                  } else {
+                                    setChangesRunId(run.id);
+                                    setChangesFeedback("");
+                                  }
+                                }}
+                              >
+                                {isRequestingChanges
+                                  ? "Cancel"
+                                  : "Request changes"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        {run.summary && (
+                          <p className="kg-run-summary">{run.summary}</p>
+                        )}
+                        {run.result && (
+                          <div className="kg-section-meta">
+                            <strong>Result:</strong> {run.result}
+                          </div>
+                        )}
+                        {run.blockerReason && (
+                          <div className="kg-inline-error">
+                            <strong>Blocker:</strong> {run.blockerReason}
+                          </div>
+                        )}
+                        {run.error && (
+                          <div className="kg-inline-error">
+                            <strong>Error:</strong> {run.error}
+                          </div>
+                        )}
+                        {run.touchedFiles.length > 0 && (
+                          <div
+                            className="kg-card-badges"
+                            style={{ marginTop: 6 }}
+                          >
+                            {run.touchedFiles.map((filePath) => (
+                              <button
+                                key={filePath}
+                                type="button"
+                                className="kg-link-btn"
+                                onClick={() => onOpenLinkedFile(filePath)}
+                              >
+                                {filePath}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {isRequestingChanges && (
+                          <div
+                            className="kg-convert-form"
+                            style={{ marginTop: 8 }}
+                          >
+                            <textarea
+                              className="kg-textarea"
+                              rows={2}
+                              value={changesFeedback}
+                              onChange={(e) =>
+                                setChangesFeedback(e.target.value)
+                              }
+                              placeholder="Describe the changes needed…"
+                            />
+                            <button
+                              type="button"
+                              className="kg-btn kg-btn-primary kg-btn-sm"
+                              disabled={isMutating || !changesFeedback.trim()}
+                              onClick={() =>
+                                void handleSubmitChanges(
+                                  run.id,
+                                  run.conversationId,
+                                )
+                              }
+                            >
+                              Send change request
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Contextual conversation */}
+          <div className="kg-section">
+            <div className="kg-section-head">
+              <span className="kg-label">
+                Contextual conversation ({cardMessages.length})
+              </span>
+              {cardInstructions.length > 0 && (
+                <span className="kg-section-meta">
+                  {cardInstructions.length} queued/tracked instruction
+                  {cardInstructions.length === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+
+            {cardMessages.length === 0 ? (
+              <span className="kg-section-meta">
+                No messages on this card yet. Send a message below to discuss
+                with the agent.
+              </span>
+            ) : (
+              <div className="kg-message-list kg-message-list-compact">
+                {cardMessages.map((msg) => {
+                  const badge = AUTHOR_BADGE[msg.authorType];
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`kg-message kg-message-${msg.authorType}`}
+                    >
+                      <div className="kg-message-meta">
+                        <span className={`chip ${badge.chipClass}`}>
+                          {badge.label}
+                        </span>
+                        <span className="kg-muted">
+                          {formatRelativeTime(msg.createdAt)}
+                        </span>
+                      </div>
+                      <div className="kg-message-body">{msg.content}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {cardInstructions.length > 0 && (
+              <div className="kg-list" style={{ marginTop: 6 }}>
+                {cardInstructions.slice(0, 4).map((ins) => {
+                  const badge = INSTRUCTION_BADGE[ins.status];
+                  return (
+                    <div key={ins.id} className="kg-glass kg-instruction-mini">
+                      <span className={`chip ${badge.chipClass}`}>
+                        {badge.label}
+                      </span>
+                      <span className="kg-instruction-mini-text">
+                        {ins.content}
+                      </span>
+                      {(ins.status === "queued" || ins.status === "failed") && (
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-sm"
+                          disabled={isMutating}
+                          onClick={() => void onRetryInstruction(ins.id)}
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <form
+              className="kg-composer"
+              style={{ marginTop: 8 }}
+              onSubmit={(e) => void handleSendCardMessage(e)}
+            >
+              <textarea
+                className="kg-textarea"
+                rows={2}
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                placeholder={
+                  canMessage
+                    ? `Message the agent about ${card.id}…`
+                    : `Queue an instruction for ${card.id} (agent offline — will stay Queued)…`
+                }
+                disabled={isMutating}
+              />
+              <div className="kg-composer-footer">
+                <span className="kg-section-meta">
+                  {canMessage
+                    ? "Saves to history & dispatches with card + approved decision context."
+                    : "Agent unavailable — saves to history & queues instruction for MCP fetch."}
+                </span>
+                <button
+                  type="submit"
+                  className="kg-btn kg-btn-primary kg-btn-sm"
+                  disabled={isMutating || !chatText.trim()}
+                >
+                  Send message
+                </button>
+              </div>
+            </form>
+          </div>
+
           {/* Per-card action history */}
           <div className="kg-section">
             <span className="kg-label">Action history ({cardRuns.length})</span>
@@ -386,16 +832,35 @@ export function CardModal({
         </div>
 
         <div className="kg-modal-footer">
-          <button
-            type="button"
-            className="kg-btn kg-btn-danger kg-btn-sm"
-            onClick={async () => {
-              const res = await onDeleteCard(card.id);
-              if (res) onClose();
-            }}
-          >
-            Delete card
-          </button>
+          {confirmDelete ? (
+            <div className="kg-card-badges">
+              <button
+                type="button"
+                className="kg-btn kg-btn-danger kg-btn-sm"
+                onClick={async () => {
+                  const res = await onDeleteCard(card.id);
+                  if (res) onClose();
+                }}
+              >
+                Confirm delete
+              </button>
+              <button
+                type="button"
+                className="kg-btn kg-btn-sm"
+                onClick={() => setConfirmDelete(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="kg-btn kg-btn-danger kg-btn-sm"
+              onClick={() => setConfirmDelete(true)}
+            >
+              Delete card
+            </button>
+          )}
 
           {column?.action && (
             <button

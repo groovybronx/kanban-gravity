@@ -1,7 +1,7 @@
 {
   "name": "kanban-gravity",
-  "version": "0.1.0",
-  "description": "Antigravity MCP App side-pane & full-page Kanban board with stage-linked hybrid agent and shell actions.",
+  "version": "1.0.0",
+  "description": "Antigravity MCP App AI project companion: side-pane & full-page Kanban board, Ideas & Notes, Project Knowledge, Conversations, and Agent run tracking.",
   "type": "module",
   "private": true,
   "scripts": {

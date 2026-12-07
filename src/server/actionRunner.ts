@@ -7,6 +7,8 @@ export interface ShellExecutionRequest {
   cwd: string;
   timeoutMs: number;
   env?: Record<string, string>;
+  /** Grace period in ms between SIGTERM and SIGKILL on timeout (default 2000). */
+  killGraceMs?: number;
 }
 
 export interface ShellExecutionResult {
@@ -17,6 +19,48 @@ export interface ShellExecutionResult {
 }
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
+const DEFAULT_KILL_GRACE_MS = 2_000;
+
+const SAFE_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "TZ",
+  "SYSTEMROOT",
+  "COMSPEC",
+  "PATHEXT",
+  "WINDIR",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+] as const;
+
+function buildSafeEnv(
+  extraEnv?: Record<string, string>,
+): Record<string, string> {
+  const filtered: Record<string, string> = {};
+  for (const key of SAFE_ENV_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) {
+      filtered[key] = value;
+    }
+  }
+  if (extraEnv) {
+    for (const [key, value] of Object.entries(extraEnv)) {
+      filtered[key] = value;
+    }
+  }
+  return filtered;
+}
 
 export class ActionRunnerError extends Error {
   constructor(message: string) {
@@ -51,19 +95,16 @@ export async function executeShellAction(
   }
 
   const startedAt = Date.now();
-  const shellBin = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
-  const shellArgs =
-    process.platform === "win32"
-      ? ["/c", trimmedCommand]
-      : ["-c", trimmedCommand];
+  const isWindows = process.platform === "win32";
+  const shellBin = isWindows ? "cmd.exe" : "/bin/sh";
+  const shellArgs = isWindows ? ["/c", trimmedCommand] : ["-c", trimmedCommand];
+  const killGraceMs = request.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
 
   return new Promise<ShellExecutionResult>((resolve, reject) => {
     const child = spawn(shellBin, shellArgs, {
       cwd: resolvedCwd,
-      env: {
-        ...process.env,
-        ...(request.env ?? {}),
-      },
+      env: buildSafeEnv(request.env),
+      detached: !isWindows,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -71,6 +112,20 @@ export async function executeShellAction(
     let totalBytes = 0;
     let truncated = false;
     let timedOut = false;
+    let closed = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const signalChildOrGroup = (signal: NodeJS.Signals): void => {
+      try {
+        if (!isWindows && child.pid !== undefined) {
+          process.kill(-child.pid, signal);
+        } else {
+          child.kill(signal);
+        }
+      } catch {
+        // Process or process group may already have exited (ESRCH).
+      }
+    };
 
     const appendChunk = (chunk: Buffer): void => {
       if (truncated) {
@@ -92,23 +147,32 @@ export async function executeShellAction(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
-      setTimeout(() => {
-        if (!child.killed) {
-          child.kill("SIGKILL");
+      signalChildOrGroup("SIGTERM");
+      killTimer = setTimeout(() => {
+        if (!closed) {
+          signalChildOrGroup("SIGKILL");
         }
-      }, 2_000).unref();
+      }, killGraceMs);
+      killTimer.unref();
     }, request.timeoutMs);
 
     child.on("error", (err) => {
+      closed = true;
       clearTimeout(timer);
+      if (killTimer) {
+        clearTimeout(killTimer);
+      }
       reject(
         new ActionRunnerError(`Failed to spawn shell command: ${err.message}`),
       );
     });
 
     child.on("close", (code) => {
+      closed = true;
       clearTimeout(timer);
+      if (killTimer) {
+        clearTimeout(killTimer);
+      }
       const durationMs = Date.now() - startedAt;
       let output = Buffer.concat(chunks).toString("utf8");
       if (truncated) {

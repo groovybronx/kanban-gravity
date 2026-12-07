@@ -6,15 +6,27 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { renderActionTemplate } from "../shared/template.js";
 import {
+  AgentRunStatusSchema,
   CardPrioritySchema,
+  CardTypeSchema,
   ChecklistItemSchema,
   ColumnSchema,
+  DecisionStatusSchema,
+  IdeaStatusSchema,
+  MessageAuthorTypeSchema,
+  NoteStatusSchema,
+  PrimitiveMetadataSchema,
+  TaskStatusSchema,
   type Board,
   type KanbanViewPayload,
 } from "../shared/types.js";
 import { executeShellAction } from "./actionRunner.js";
+import { ActivityService } from "./services/ActivityService.js";
+import { AgentService } from "./services/AgentService.js";
+import { CardService } from "./services/CardService.js";
+import { ConversationService } from "./services/ConversationService.js";
+import { KnowledgeService } from "./services/KnowledgeService.js";
 import type { KanbanStore } from "./store.js";
 
 export const APP_RESOURCE_URI = "ui://kanban-gravity/app.html";
@@ -71,6 +83,16 @@ function okViewResult(text: string, view: KanbanViewPayload): CallToolResult {
   };
 }
 
+function okJsonResult(
+  text: string,
+  structuredContent: Record<string, unknown>,
+): CallToolResult {
+  return {
+    content: [{ type: "text", text }],
+    structuredContent,
+  };
+}
+
 function findColumnTitle(board: Board, columnId: string): string {
   return board.columns.find((c) => c.id === columnId)?.title ?? columnId;
 }
@@ -82,6 +104,12 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     name: "kanban-gravity",
     version: "0.1.0",
   });
+
+  const activityService = new ActivityService(store);
+  const cardService = new CardService(store, activityService);
+  const conversationService = new ConversationService(store, activityService);
+  const knowledgeService = new KnowledgeService(store, activityService);
+  const agentService = new AgentService(store, activityService);
 
   // 1. Register the self-contained MCP App HTML resource
   registerAppResource(
@@ -227,6 +255,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           .string()
           .optional()
           .describe("Stage column ID (defaults to Backlog)."),
+        type: CardTypeSchema.optional(),
         title: z.string().min(1),
         description: z.string().optional(),
         priority: CardPrioritySchema.optional(),
@@ -241,6 +270,17 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
     async (args) => {
       try {
+        if (args.type && args.type !== "task") {
+          const { card } = await cardService.createCard({
+            ...args,
+            type: args.type,
+          });
+          const view = await store.getViewPayload(args.boardId);
+          return okViewResult(
+            `Created ${card.type} ${card.id} ("${card.title}").`,
+            view,
+          );
+        }
         const { card, view } = await store.createCard(args);
         const stageTitle = findColumnTitle(view.board, card.columnId);
         return okViewResult(
@@ -290,7 +330,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Update Kanban card",
       description:
-        "Update fields on an existing Kanban card (title, description, priority, tags, checklist, linkedFiles, notes).",
+        "Update fields on an existing card (title, description, priority, tags, checklist, linkedFiles, notes, plus typed idea/note/task fields such as ideaStatus, pinned, favorite, blocked).",
       inputSchema: {
         boardId: z.string().optional(),
         cardId: z.string().min(1),
@@ -301,6 +341,14 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         linkedFiles: z.array(z.string()).optional(),
         checklist: z.array(ChecklistItemSchema).optional(),
         notes: z.string().optional(),
+        ideaStatus: IdeaStatusSchema.optional(),
+        explorationNotes: z.string().optional(),
+        noteStatus: NoteStatusSchema.optional(),
+        pinned: z.boolean().optional(),
+        favorite: z.boolean().optional(),
+        taskStatus: TaskStatusSchema.optional(),
+        blocked: z.boolean().optional(),
+        blockerReason: z.string().nullable().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -308,7 +356,8 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
     async (args) => {
       try {
-        const { card, view } = await store.updateCard(args);
+        const card = await cardService.updateCard(args);
+        const view = await store.getViewPayload(args.boardId);
         return okViewResult(`Updated card ${card.id} ("${card.title}").`, view);
       } catch (err) {
         return formatErrorResult(err);
@@ -532,30 +581,33 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           );
         }
 
-        const renderedCommand = renderActionTemplate(column.action.command, {
-          board,
-          column,
-          card,
-        });
+        const command = column.action.command.trim();
 
         const execResult = await executeShellAction({
-          command: renderedCommand,
+          command,
           cwd: board.workspacePath,
           timeoutMs: column.action.timeoutMs,
           env: {
             KANBAN_BOARD_ID: board.id,
+            KANBAN_BOARD_NAME: board.name,
             KANBAN_CARD_ID: card.id,
             KANBAN_CARD_TITLE: card.title,
+            KANBAN_CARD_DESCRIPTION: card.description,
+            KANBAN_CARD_NOTES: card.notes,
+            KANBAN_CARD_PRIORITY: card.priority,
+            KANBAN_CARD_TAGS: card.tags.join(","),
+            KANBAN_CARD_FILES: card.linkedFiles.join(","),
             KANBAN_STAGE_ID: column.id,
             KANBAN_STAGE_TITLE: column.title,
+            KANBAN_WORKSPACE_PATH: board.workspacePath,
           },
         });
 
         const succeeded = !execResult.timedOut && execResult.exitCode === 0;
         const durationSec = (execResult.durationMs / 1000).toFixed(2);
         const summary = execResult.timedOut
-          ? `Timed out after ${column.action.timeoutMs} ms · ${renderedCommand}`
-          : `exit ${execResult.exitCode ?? "null"} · ${renderedCommand} (${durationSec}s)`;
+          ? `Timed out after ${column.action.timeoutMs} ms · ${command}`
+          : `exit ${execResult.exitCode ?? "null"} · ${command} (${durationSec}s)`;
 
         const { run, view } = await store.recordActionRun({
           boardId: board.id,
@@ -579,6 +631,837 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
             lastRun: run,
           },
         };
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  // ===========================================================================
+  // V1 Enriched MCP Gateway Tools
+  // ===========================================================================
+
+  // --- Project Tools ---
+
+  registerAppTool(
+    server,
+    "project_get_overview",
+    {
+      title: "Get project overview",
+      description:
+        "Return high-level project metrics, pipeline counts, active agent runs, blocked tasks, and recent activity.",
+      inputSchema: {
+        boardId: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId }) => {
+      try {
+        const board = await store.getBoard(boardId);
+        const activeCards = board.cards.filter((c) => !c.archivedAt);
+        const ideas = activeCards.filter((c) => c.type === "idea");
+        const notes = activeCards.filter((c) => c.type === "note");
+        const tasks = activeCards.filter((c) => c.type === "task");
+        const blockedTasks = tasks.filter((c) => c.blocked);
+        const activeRuns = board.agentRuns.filter(
+          (r) =>
+            r.status === "queued" ||
+            r.status === "running" ||
+            r.status === "awaiting_review",
+        );
+        const pendingInstructions = board.pendingInstructions.filter(
+          (ins) => ins.status === "queued" || ins.status === "delivered",
+        );
+        const proposedDecisions = board.decisions.filter(
+          (d) => d.status === "proposed",
+        );
+        const approvedDecisions = board.decisions.filter(
+          (d) => d.status === "approved",
+        );
+
+        const pipeline = board.columns.map((col) => ({
+          columnId: col.id,
+          title: col.title,
+          count: activeCards.filter((c) => c.columnId === col.id).length,
+        }));
+
+        const overview = {
+          project: {
+            id: board.id,
+            name: board.name,
+            description: board.description,
+            status: board.status,
+            workspacePath: board.workspacePath,
+            updatedAt: board.updatedAt,
+          },
+          counts: {
+            totalCards: activeCards.length,
+            ideas: ideas.length,
+            notes: notes.length,
+            tasks: tasks.length,
+            archivedCards: board.cards.length - activeCards.length,
+            blockedTasks: blockedTasks.length,
+            activeAgentRuns: activeRuns.length,
+            pendingInstructions: pendingInstructions.length,
+            proposedDecisions: proposedDecisions.length,
+            approvedDecisions: approvedDecisions.length,
+          },
+          pipeline,
+          activeRuns,
+          blockedCards: blockedTasks,
+          recentActivity: board.activityEvents.slice(0, 10),
+        };
+
+        const summary = [
+          `Project: ${board.name} (${board.id})`,
+          `Cards: ${tasks.length} tasks, ${ideas.length} ideas, ${notes.length} notes (${blockedTasks.length} blocked)`,
+          `Active runs: ${activeRuns.length} | Pending instructions: ${pendingInstructions.length} | Proposed decisions: ${proposedDecisions.length}`,
+        ].join("\n");
+
+        return okJsonResult(summary, overview);
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "project_get_context",
+    {
+      title: "Get project context",
+      description:
+        "Build a structured context bundle for an agent (approved decisions, pinned notes, active task, linked cards, recent messages, pending instructions, active runs).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        taskId: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, taskId }) => {
+      try {
+        const bundle = await knowledgeService.buildContext(boardId, taskId);
+        const summary = [
+          `Context for ${bundle.project.name} (${bundle.project.id})`,
+          bundle.activeTask
+            ? `Active task: ${bundle.activeTask.id} — ${bundle.activeTask.title}`
+            : "Active task: none",
+          `Approved decisions: ${bundle.approvedDecisions.length} | Pinned notes: ${bundle.pinnedNotes.length} | Linked cards: ${bundle.linkedCards.length}`,
+          `Recent messages: ${bundle.recentMessages.length} | Pending instructions: ${bundle.pendingInstructions.length}`,
+        ].join("\n");
+        return okJsonResult(summary, { ...bundle });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  // --- Card Tools ---
+
+  registerAppTool(
+    server,
+    "card_get",
+    {
+      title: "Get card details",
+      description: "Fetch a single card (idea, note, or task) by ID.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        cardId: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, cardId }) => {
+      try {
+        const { board, card } = await cardService.getCard(boardId, cardId);
+        return okJsonResult(`Card ${card.id} (${card.type}): ${card.title}`, {
+          boardId: board.id,
+          card,
+        });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "card_search",
+    {
+      title: "Search cards",
+      description:
+        "Search cards by type (idea, note, task), text query, tags, category, pinned, blocked, or archived status.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        type: CardTypeSchema.optional(),
+        query: z.string().optional(),
+        tags: z.array(z.string()).optional(),
+        category: z.string().optional(),
+        includeArchived: z.boolean().optional(),
+        pinnedOnly: z.boolean().optional(),
+        blockedOnly: z.boolean().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const cards = await cardService.searchCards(args);
+        const lines = cards.map(
+          (c) => `- [${c.type}] ${c.id}: ${c.title} (${c.priority})`,
+        );
+        return okJsonResult(
+          `Found ${cards.length} card(s).${lines.length > 0 ? "\n" + lines.join("\n") : ""}`,
+          { count: cards.length, cards },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "card_archive",
+    {
+      title: "Archive card",
+      description:
+        "Archive a card instead of deleting it so project history and ideas are preserved.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        cardId: z.string().min(1),
+        actor: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, cardId, actor }) => {
+      try {
+        const card = await cardService.archiveCard(boardId, cardId, actor);
+        return okJsonResult(`Archived card ${card.id}: ${card.title}`, {
+          card,
+        });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "card_link",
+    {
+      title: "Link cards",
+      description: "Create a bidirectional link between two cards on a board.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        sourceCardId: z.string().min(1),
+        targetCardId: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, sourceCardId, targetCardId }) => {
+      try {
+        const { source, target } = await cardService.linkCards(
+          boardId,
+          sourceCardId,
+          targetCardId,
+        );
+        return okJsonResult(`Linked ${source.id} <-> ${target.id}.`, {
+          source,
+          target,
+        });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "card_convert",
+    {
+      title: "Convert idea to tasks",
+      description:
+        "Convert an idea card into one or more task cards while preserving the original idea and linking them.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        ideaId: z.string().min(1),
+        tasks: z
+          .array(
+            z.object({
+              title: z.string().min(1),
+              description: z.string().optional(),
+              columnId: z.string().optional(),
+              priority: CardPrioritySchema.optional(),
+              tags: z.array(z.string()).optional(),
+              acceptanceCriteria: z.string().optional(),
+            }),
+          )
+          .min(1),
+        actor: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const result = await cardService.convertIdeaToTasks(args);
+        const taskIds = result.tasks.map((t) => t.id).join(", ");
+        return okJsonResult(
+          `Converted idea ${result.idea.id} into ${result.tasks.length} task(s): ${taskIds}.`,
+          { ...result },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  // --- Conversation & Instruction Tools ---
+
+  registerAppTool(
+    server,
+    "conversation_add_message",
+    {
+      title: "Add conversation message",
+      description:
+        "Append a message to the project-wide or card-scoped conversation thread.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        cardId: z.string().nullable().optional(),
+        conversationId: z.string().optional(),
+        authorType: MessageAuthorTypeSchema.default("agent"),
+        content: z.string().min(1),
+        metadata: PrimitiveMetadataSchema.optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const message = await conversationService.addMessage(args);
+        return okJsonResult(
+          `Added ${message.authorType} message ${message.id} to conversation ${message.conversationId}.`,
+          { message },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "conversation_get",
+    {
+      title: "Get conversation messages",
+      description:
+        "Retrieve messages for a project, a specific card, or a specific conversationId.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        cardId: z.string().optional(),
+        conversationId: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, cardId, conversationId }) => {
+      try {
+        const messages = await conversationService.getConversation(boardId, {
+          cardId,
+          conversationId,
+        });
+        return okJsonResult(`Retrieved ${messages.length} message(s).`, {
+          count: messages.length,
+          messages,
+        });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "instruction_queue",
+    {
+      title: "Queue instruction",
+      description:
+        "Queue an instruction for an agent when direct messaging is unavailable or needs durable tracking.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        taskId: z.string().nullable().optional(),
+        conversationId: z.string().nullable().optional(),
+        content: z.string().min(1),
+        actor: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const instruction = await conversationService.queueInstruction(args);
+        return okJsonResult(
+          `Queued instruction ${instruction.id} (status: ${instruction.status}).`,
+          { instruction },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "instruction_get_pending",
+    {
+      title: "Get pending instructions",
+      description:
+        "Fetch queued or delivered instructions awaiting agent acknowledgement.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        includeDelivered: z.boolean().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, includeDelivered }) => {
+      try {
+        const instructions = await conversationService.getPendingInstructions(
+          boardId,
+          includeDelivered,
+        );
+        return okJsonResult(
+          `Found ${instructions.length} pending instruction(s).`,
+          { count: instructions.length, instructions },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "instruction_acknowledge",
+    {
+      title: "Acknowledge instruction",
+      description:
+        "Acknowledge receipt of a queued or delivered pending instruction.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        instructionId: z.string().min(1),
+        actor: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, instructionId, actor }) => {
+      try {
+        const instruction = await conversationService.acknowledgeInstruction(
+          boardId,
+          instructionId,
+          actor,
+        );
+        return okJsonResult(`Acknowledged instruction ${instruction.id}.`, {
+          instruction,
+        });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "instruction_mark_delivered",
+    {
+      title: "Mark instruction delivered",
+      description:
+        "Mark a queued or failed pending instruction as delivered to the agent bridge (UI-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        instructionId: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, instructionId }) => {
+      try {
+        const instruction = await conversationService.markDelivered(
+          boardId,
+          instructionId,
+        );
+        return okJsonResult(
+          `Marked instruction ${instruction.id} as delivered.`,
+          { instruction },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "instruction_fail",
+    {
+      title: "Mark instruction failed",
+      description:
+        "Record a transmission failure for a pending instruction (UI-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        instructionId: z.string().min(1),
+        error: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, instructionId, error }) => {
+      try {
+        const instruction = await conversationService.failInstruction(
+          boardId,
+          instructionId,
+          error,
+        );
+        return okJsonResult(`Marked instruction ${instruction.id} as failed.`, {
+          instruction,
+        });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  // --- Knowledge Tools ---
+
+  registerAppTool(
+    server,
+    "knowledge_search",
+    {
+      title: "Search project knowledge",
+      description:
+        "Search project decisions and active notes by query and optional decision status.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        query: z.string().optional(),
+        status: DecisionStatusSchema.optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, query, status }) => {
+      try {
+        const result = await knowledgeService.searchKnowledge(
+          boardId,
+          query,
+          status,
+        );
+        return okJsonResult(
+          `Found ${result.decisions.length} decision(s) and ${result.notes.length} note(s).`,
+          { ...result },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "knowledge_propose_decision",
+    {
+      title: "Propose decision",
+      description:
+        "Propose a project decision. Always starts as 'proposed' and requires human approval.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        title: z.string().min(1),
+        description: z.string().optional(),
+        rationale: z.string().optional(),
+        proposedBy: z.string().min(1).default("agent"),
+        tags: z.array(z.string()).optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const decision = await knowledgeService.proposeDecision(args);
+        return okJsonResult(
+          `Proposed decision ${decision.id}: ${decision.title} (status: ${decision.status}).`,
+          { decision },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "knowledge_approve_decision",
+    {
+      title: "Approve decision",
+      description: "Approve a proposed project decision (UI/human-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        decisionId: z.string().min(1),
+        approvedBy: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, decisionId, approvedBy }) => {
+      try {
+        const decision = await knowledgeService.approveDecision(
+          boardId,
+          decisionId,
+          approvedBy,
+        );
+        return okJsonResult(
+          `Approved decision ${decision.id}: ${decision.title}.`,
+          { decision },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "knowledge_reject_decision",
+    {
+      title: "Reject decision",
+      description: "Reject a proposed project decision (UI/human-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        decisionId: z.string().min(1),
+        rejectedBy: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, decisionId, rejectedBy }) => {
+      try {
+        const decision = await knowledgeService.rejectDecision(
+          boardId,
+          decisionId,
+          rejectedBy,
+        );
+        return okJsonResult(
+          `Rejected decision ${decision.id}: ${decision.title}.`,
+          { decision },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "knowledge_supersede_decision",
+    {
+      title: "Supersede decision",
+      description:
+        "Mark an existing decision as superseded by another decision (UI/human-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        decisionId: z.string().min(1),
+        supersededById: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, decisionId, supersededById }) => {
+      try {
+        const decision = await knowledgeService.supersedeDecision(
+          boardId,
+          decisionId,
+          supersededById,
+        );
+        return okJsonResult(
+          `Superseded decision ${decision.id} with ${supersededById}.`,
+          { decision },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  // --- Agent Execution Tools ---
+
+  registerAppTool(
+    server,
+    "agent_start_run",
+    {
+      title: "Start agent run",
+      description: "Record the start of an agent execution run on a task.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        taskId: z.string().min(1),
+        agentSessionId: z.string().nullable().optional(),
+        conversationId: z.string().nullable().optional(),
+        summary: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const run = await agentService.startRun(args);
+        return okJsonResult(
+          `Started agent run ${run.id} for task ${run.taskId}.`,
+          { run },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "agent_update_run",
+    {
+      title: "Update agent run",
+      description:
+        "Update progress, touched files, or status of an active agent run.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        runId: z.string().min(1),
+        status: AgentRunStatusSchema.optional(),
+        summary: z.string().optional(),
+        touchedFiles: z.array(z.string()).optional(),
+        error: z.string().nullable().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const run = await agentService.updateRun(args);
+        return okJsonResult(
+          `Updated agent run ${run.id} (status: ${run.status}).`,
+          { run },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "agent_complete_run",
+    {
+      title: "Complete agent run",
+      description:
+        "Complete an agent run (defaults to awaiting_review) with summary, result, and touched files.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        runId: z.string().min(1),
+        status: z.enum(["awaiting_review", "failed"]).optional(),
+        summary: z.string().min(1),
+        result: z.string().nullable().optional(),
+        error: z.string().nullable().optional(),
+        touchedFiles: z.array(z.string()).optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const run = await agentService.completeRun(args);
+        return okJsonResult(
+          `Completed agent run ${run.id} (status: ${run.status}).`,
+          { run },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "agent_report_blocker",
+    {
+      title: "Report task blocker",
+      description:
+        "Mark a task as blocked with a reason and optionally mark the active agent run as blocked.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        runId: z.string().optional(),
+        taskId: z.string().min(1),
+        blockerReason: z.string().min(1),
+        summary: z.string().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const result = await agentService.reportBlocker(args);
+        return okJsonResult(
+          `Reported blocker on task ${result.card.id}: ${args.blockerReason}`,
+          { ...result },
+        );
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "agent_approve_run",
+    {
+      title: "Approve agent run",
+      description:
+        "Approve an agent run that is awaiting human review (UI/human-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        runId: z.string().min(1),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    async ({ boardId, runId }) => {
+      try {
+        const run = await agentService.approveRun(boardId, runId);
+        return okJsonResult(`Approved agent run ${run.id}.`, { run });
       } catch (err) {
         return formatErrorResult(err);
       }

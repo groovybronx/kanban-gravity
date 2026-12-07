@@ -6,14 +6,129 @@ import { z } from "zod";
 import { renderActionTemplate } from "../../shared/template.js";
 import {
   KanbanViewPayloadSchema,
+  PendingInstructionSchema,
   type AgentTarget,
+  type Board,
   type Card,
   type CardPriority,
+  type CardType,
   type ChecklistItem,
   type Column,
+  type IdeaStatus,
   type KanbanViewPayload,
+  type NoteStatus,
+  type PendingInstruction,
   type StageColor,
 } from "../../shared/types.js";
+
+export interface CreateCardInput {
+  type?: CardType;
+  columnId?: string;
+  title: string;
+  description?: string;
+  priority: CardPriority;
+  tags: string[];
+}
+
+export interface UpdateCardInput {
+  cardId: string;
+  title?: string;
+  description?: string;
+  priority?: CardPriority;
+  tags?: string[];
+  linkedFiles?: string[];
+  checklist?: ChecklistItem[];
+  notes?: string;
+  ideaStatus?: IdeaStatus;
+  noteStatus?: NoteStatus;
+  pinned?: boolean;
+  favorite?: boolean;
+  blocked?: boolean;
+  blockerReason?: string | null;
+}
+
+export interface ConvertIdeaInput {
+  ideaId: string;
+  title: string;
+  description?: string;
+  priority: CardPriority;
+  tags: string[];
+}
+
+export interface SendConversationMessageInput {
+  cardId?: string | null;
+  conversationId?: string;
+  content: string;
+  dispatchToAgent?: boolean;
+}
+
+export interface QueueInstructionInput {
+  taskId?: string | null;
+  conversationId?: string | null;
+  content: string;
+  attemptDelivery?: boolean;
+}
+
+export interface ProposeDecisionInput {
+  title: string;
+  description?: string;
+  rationale?: string;
+  tags?: string[];
+}
+
+export interface RequestRunChangesInput {
+  runId: string;
+  taskId: string;
+  conversationId?: string | null;
+  feedback: string;
+}
+
+const InstructionToolResultSchema = z.object({
+  instruction: PendingInstructionSchema,
+});
+
+function buildInstructionDispatchPrompt(
+  board: Board,
+  instruction: PendingInstruction,
+): string {
+  const card = instruction.taskId
+    ? board.cards.find((c) => c.id === instruction.taskId)
+    : undefined;
+  const approvedDecisions = board.decisions
+    .filter((d) => d.status === "approved")
+    .slice(0, 5);
+
+  const lines: string[] = [
+    `[Kanban Gravity Instruction ${instruction.id}]`,
+    `Project: ${board.name} (${board.id})`,
+  ];
+  if (card) {
+    lines.push(
+      `Card: ${card.id} [${card.type}] — ${card.title} (priority: ${card.priority})`,
+    );
+    if (card.description.trim()) {
+      lines.push(`Description: ${card.description.trim()}`);
+    }
+    if (card.linkedCardIds.length > 0) {
+      lines.push(`Linked cards: ${card.linkedCardIds.join(", ")}`);
+    }
+  } else {
+    lines.push("Scope: Project general conversation");
+  }
+  if (approvedDecisions.length > 0) {
+    lines.push(
+      `Approved decisions: ${approvedDecisions.map((d) => `${d.id}: ${d.title}`).join("; ")}`,
+    );
+  }
+  lines.push("");
+  lines.push("Instruction:");
+  lines.push(instruction.content);
+  lines.push("");
+  lines.push(
+    `When you receive this instruction, acknowledge it with MCP tool instruction_acknowledge(boardId="${board.id}", instructionId="${instruction.id}") and record your reply with conversation_add_message.`,
+  );
+  return lines.join("\n");
+}
 
 export interface ToastItem {
   id: string;
@@ -44,6 +159,36 @@ const ToggleAuxPaneResponseSchema = z
     isError: z.boolean().optional(),
   })
   .passthrough();
+
+const SendMessageResponseSchema = z
+  .object({
+    isError: z.boolean().optional(),
+    _meta: AntigravityMessageMetaSchema.optional(),
+  })
+  .passthrough();
+
+/**
+ * Antigravity host extensions on top of standard `@modelcontextprotocol/ext-apps`
+ * request types (custom `_meta` on `ui/message` and `toggle-aux-pane` method).
+ */
+interface AntigravityHostClient {
+  request<T extends z.ZodTypeAny>(
+    req:
+      | {
+          method: "ui/message";
+          params: {
+            role: "user";
+            content: Array<{ type: "text"; text: string }>;
+            _meta: { "com.google.antigravity/message": { target: "new" } };
+          };
+        }
+      | {
+          method: "com.google.antigravity/toggle-aux-pane";
+          params: { tabType: "fileView"; uri: string };
+        },
+    schema: T,
+  ): Promise<z.infer<T>>;
+}
 
 function extractToolErrorMessage(result: CallToolResult): string {
   const textParts = result.content
@@ -298,20 +443,19 @@ export function useKanbanApp() {
   );
 
   const createCard = useCallback(
-    async (input: {
-      columnId: string;
-      title: string;
-      description?: string;
-      priority: CardPriority;
-      tags: string[];
-    }) => {
+    async (input: CreateCardInput) => {
       if (!view) return null;
       const res = await callTool("kanban_create_card", {
         boardId: view.activeBoardId,
         ...input,
       });
       if (res) {
-        pushToast("Idea created", input.title, "teal");
+        const label = input.type ?? "task";
+        pushToast(
+          `${label[0]?.toUpperCase()}${label.slice(1)} created`,
+          input.title,
+          "teal",
+        );
       }
       return res;
     },
@@ -319,16 +463,7 @@ export function useKanbanApp() {
   );
 
   const updateCard = useCallback(
-    async (input: {
-      cardId: string;
-      title?: string;
-      description?: string;
-      priority?: CardPriority;
-      tags?: string[];
-      linkedFiles?: string[];
-      checklist?: ChecklistItem[];
-      notes?: string;
-    }) => {
+    async (input: UpdateCardInput) => {
       if (!view) return null;
       return callTool("kanban_update_card", {
         boardId: view.activeBoardId,
@@ -336,6 +471,465 @@ export function useKanbanApp() {
       });
     },
     [callTool, view],
+  );
+
+  /** Calls a tool whose result is not a board payload, then reloads the board. */
+  const callThenRefresh = useCallback(
+    async (name: string, args: Record<string, unknown>) => {
+      if (!app || !view) {
+        setErrorMessage("Not connected to the Antigravity MCP host yet.");
+        return null;
+      }
+      setIsMutating(true);
+      try {
+        const result = await app.callServerTool({ name, arguments: args });
+        if (result.isError) {
+          setErrorMessage(extractToolErrorMessage(result));
+          return null;
+        }
+        return await callTool("kanban_get_board", {
+          boardId: view.activeBoardId,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setErrorMessage(message);
+        pushToast("Tool error", message, "amber");
+        return null;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [app, view, callTool, pushToast],
+  );
+
+  const archiveCard = useCallback(
+    async (cardId: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("card_archive", {
+        boardId: view.activeBoardId,
+        cardId,
+        actor: "user",
+      });
+      if (res) {
+        pushToast("Card archived", cardId, "slate");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const convertIdeaToTask = useCallback(
+    async (input: ConvertIdeaInput) => {
+      if (!view) return null;
+      const res = await callThenRefresh("card_convert", {
+        boardId: view.activeBoardId,
+        ideaId: input.ideaId,
+        actor: "user",
+        tasks: [
+          {
+            title: input.title,
+            description: input.description,
+            priority: input.priority,
+            tags: input.tags,
+          },
+        ],
+      });
+      if (res) {
+        pushToast("Idea converted", `${input.ideaId} → task`, "emerald");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const linkCards = useCallback(
+    async (sourceCardId: string, targetCardId: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("card_link", {
+        boardId: view.activeBoardId,
+        sourceCardId,
+        targetCardId,
+      });
+      if (res) {
+        pushToast("Cards linked", `${sourceCardId} ↔ ${targetCardId}`, "teal");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const attemptInstructionDelivery = useCallback(
+    async (
+      instruction: PendingInstruction,
+    ): Promise<"delivered" | "queued" | "failed"> => {
+      if (!app || !view) return "queued";
+      if (!capabilities.canMessage) {
+        return "queued";
+      }
+      const promptText = buildInstructionDispatchPrompt(
+        view.board,
+        instruction,
+      );
+      try {
+        if (capabilities.canUpdateContext) {
+          await app.updateModelContext({
+            content: [{ type: "text", text: promptText }],
+          });
+        }
+        const sendRes = await app.sendMessage({
+          role: "user",
+          content: [{ type: "text", text: promptText }],
+        });
+        if (sendRes.isError) {
+          await app.callServerTool({
+            name: "instruction_fail",
+            arguments: {
+              boardId: view.activeBoardId,
+              instructionId: instruction.id,
+              error: "Host rejected message delivery.",
+            },
+          });
+          return "failed";
+        }
+        await app.callServerTool({
+          name: "instruction_mark_delivered",
+          arguments: {
+            boardId: view.activeBoardId,
+            instructionId: instruction.id,
+          },
+        });
+        return "delivered";
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        await app.callServerTool({
+          name: "instruction_fail",
+          arguments: {
+            boardId: view.activeBoardId,
+            instructionId: instruction.id,
+            error: message,
+          },
+        });
+        return "failed";
+      }
+    },
+    [app, view, capabilities],
+  );
+
+  const sendConversationMessage = useCallback(
+    async (input: SendConversationMessageInput) => {
+      if (!app || !view) {
+        setErrorMessage("Not connected to the Antigravity MCP host yet.");
+        return null;
+      }
+      const trimmed = input.content.trim();
+      if (!trimmed) return null;
+      const conversationId =
+        input.conversationId ??
+        (input.cardId ? `card:${input.cardId}` : "project:general");
+      setIsMutating(true);
+      try {
+        const msgResult = await app.callServerTool({
+          name: "conversation_add_message",
+          arguments: {
+            boardId: view.activeBoardId,
+            cardId: input.cardId ?? null,
+            conversationId,
+            authorType: "user",
+            content: trimmed,
+          },
+        });
+        if (msgResult.isError) {
+          setErrorMessage(extractToolErrorMessage(msgResult));
+          return null;
+        }
+
+        const shouldDispatch = input.dispatchToAgent !== false;
+        if (shouldDispatch) {
+          const insResult = await app.callServerTool({
+            name: "instruction_queue",
+            arguments: {
+              boardId: view.activeBoardId,
+              taskId: input.cardId ?? null,
+              conversationId,
+              content: trimmed,
+              actor: "user",
+            },
+          });
+          if (!insResult.isError) {
+            const parsed = InstructionToolResultSchema.safeParse(
+              insResult.structuredContent,
+            );
+            if (parsed.success) {
+              const delivery = await attemptInstructionDelivery(
+                parsed.data.instruction,
+              );
+              if (delivery === "delivered") {
+                pushToast(
+                  "Message sent & delivered",
+                  "Waiting for agent acknowledgement.",
+                  "teal",
+                );
+              } else if (delivery === "queued") {
+                pushToast(
+                  "Message saved & queued",
+                  "Agent unavailable — instruction queued for MCP fetch.",
+                  "amber",
+                );
+              } else {
+                pushToast(
+                  "Delivery failed",
+                  "Instruction marked failed; you can retry from the queue.",
+                  "amber",
+                );
+              }
+            }
+          }
+        } else {
+          pushToast("Message saved", conversationId, "slate");
+        }
+
+        return await callTool("kanban_get_board", {
+          boardId: view.activeBoardId,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setErrorMessage(message);
+        pushToast("Message error", message, "amber");
+        return null;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [app, view, attemptInstructionDelivery, callTool, pushToast],
+  );
+
+  const queueInstruction = useCallback(
+    async (input: QueueInstructionInput) => {
+      if (!app || !view) {
+        setErrorMessage("Not connected to the Antigravity MCP host yet.");
+        return null;
+      }
+      const trimmed = input.content.trim();
+      if (!trimmed) return null;
+      setIsMutating(true);
+      try {
+        const insResult = await app.callServerTool({
+          name: "instruction_queue",
+          arguments: {
+            boardId: view.activeBoardId,
+            taskId: input.taskId ?? null,
+            conversationId: input.conversationId ?? null,
+            content: trimmed,
+            actor: "user",
+          },
+        });
+        if (insResult.isError) {
+          setErrorMessage(extractToolErrorMessage(insResult));
+          return null;
+        }
+        const parsed = InstructionToolResultSchema.safeParse(
+          insResult.structuredContent,
+        );
+        if (parsed.success && input.attemptDelivery) {
+          const delivery = await attemptInstructionDelivery(
+            parsed.data.instruction,
+          );
+          if (delivery === "delivered") {
+            pushToast(
+              "Instruction delivered",
+              parsed.data.instruction.id,
+              "teal",
+            );
+          } else if (delivery === "failed") {
+            pushToast(
+              "Delivery failed",
+              "Instruction saved as failed; retry when agent is ready.",
+              "amber",
+            );
+          } else {
+            pushToast(
+              "Instruction queued",
+              "Agent unavailable — queued for MCP fetch.",
+              "amber",
+            );
+          }
+        } else {
+          pushToast(
+            "Instruction queued",
+            "Saved as Queued for the agent to fetch via MCP.",
+            "amber",
+          );
+        }
+
+        return await callTool("kanban_get_board", {
+          boardId: view.activeBoardId,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setErrorMessage(message);
+        pushToast("Queue error", message, "amber");
+        return null;
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [app, view, attemptInstructionDelivery, callTool, pushToast],
+  );
+
+  const retryInstruction = useCallback(
+    async (instructionId: string) => {
+      if (!app || !view) return null;
+      const instruction = view.board.pendingInstructions.find(
+        (ins) => ins.id === instructionId,
+      );
+      if (!instruction) return null;
+      setIsMutating(true);
+      try {
+        if (!capabilities.canMessage) {
+          pushToast(
+            "Agent unavailable",
+            "Instruction remains queued until an agent fetches it via MCP.",
+            "amber",
+          );
+          return null;
+        }
+        const delivery = await attemptInstructionDelivery(instruction);
+        if (delivery === "delivered") {
+          pushToast("Instruction delivered", instruction.id, "teal");
+        } else {
+          pushToast("Retry failed", instruction.id, "amber");
+        }
+        return await callTool("kanban_get_board", {
+          boardId: view.activeBoardId,
+        });
+      } finally {
+        setIsMutating(false);
+      }
+    },
+    [
+      app,
+      view,
+      capabilities.canMessage,
+      attemptInstructionDelivery,
+      callTool,
+      pushToast,
+    ],
+  );
+
+  const acknowledgeInstruction = useCallback(
+    async (instructionId: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("instruction_acknowledge", {
+        boardId: view.activeBoardId,
+        instructionId,
+        actor: "user",
+      });
+      if (res) {
+        pushToast("Instruction acknowledged", instructionId, "emerald");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const proposeDecision = useCallback(
+    async (input: ProposeDecisionInput) => {
+      if (!view) return null;
+      const res = await callThenRefresh("knowledge_propose_decision", {
+        boardId: view.activeBoardId,
+        title: input.title,
+        description: input.description ?? "",
+        rationale: input.rationale ?? "",
+        proposedBy: "user",
+        tags: input.tags ?? [],
+      });
+      if (res) {
+        pushToast("Decision proposed", input.title, "violet");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const approveDecision = useCallback(
+    async (decisionId: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("knowledge_approve_decision", {
+        boardId: view.activeBoardId,
+        decisionId,
+        approvedBy: "user",
+      });
+      if (res) {
+        pushToast("Decision approved", decisionId, "emerald");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const rejectDecision = useCallback(
+    async (decisionId: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("knowledge_reject_decision", {
+        boardId: view.activeBoardId,
+        decisionId,
+        rejectedBy: "user",
+      });
+      if (res) {
+        pushToast("Decision rejected", decisionId, "amber");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const supersedeDecision = useCallback(
+    async (decisionId: string, supersededById: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("knowledge_supersede_decision", {
+        boardId: view.activeBoardId,
+        decisionId,
+        supersededById,
+      });
+      if (res) {
+        pushToast(
+          "Decision superseded",
+          `${decisionId} → ${supersededById}`,
+          "slate",
+        );
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const approveAgentRun = useCallback(
+    async (runId: string) => {
+      if (!view) return null;
+      const res = await callThenRefresh("agent_approve_run", {
+        boardId: view.activeBoardId,
+        runId,
+      });
+      if (res) {
+        pushToast("Agent run approved", runId, "emerald");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
+  const requestAgentRunChanges = useCallback(
+    async (input: RequestRunChangesInput) => {
+      const trimmed = input.feedback.trim();
+      if (!trimmed) return null;
+      return sendConversationMessage({
+        cardId: input.taskId,
+        conversationId: input.conversationId ?? `card:${input.taskId}`,
+        content: `[Changes requested on run ${input.runId}]\n${trimmed}`,
+        dispatchToAgent: true,
+      });
+    },
+    [sendConversationMessage],
   );
 
   const moveCard = useCallback(
@@ -447,16 +1041,26 @@ export function useKanbanApp() {
         let conversationId: string | null = null;
 
         if (effectiveTarget === "context_only") {
-          await app.updateModelContext({
+          const ctxResult = await app.updateModelContext({
             content: [{ type: "text", text: renderedPrompt }],
           });
+          if ("isError" in ctxResult && ctxResult.isError === true) {
+            throw new Error("Host rejected model context update.");
+          }
           summary = "Attached as pending model context pill";
         } else if (effectiveTarget === "new") {
-          const response = await app.sendMessage({
-            role: "user",
-            content: [{ type: "text", text: renderedPrompt }],
-            _meta: { "com.google.antigravity/message": { target: "new" } },
-          });
+          const hostClient = app as unknown as AntigravityHostClient;
+          const response = await hostClient.request(
+            {
+              method: "ui/message",
+              params: {
+                role: "user",
+                content: [{ type: "text", text: renderedPrompt }],
+                _meta: { "com.google.antigravity/message": { target: "new" } },
+              },
+            },
+            SendMessageResponseSchema,
+          );
           if (response.isError) {
             throw new Error("Host rejected background conversation message.");
           }
@@ -515,7 +1119,8 @@ export function useKanbanApp() {
       if (!app || !view) return;
       const uri = buildFileUri(filePath, view.board.workspacePath);
       try {
-        const result = await app.request(
+        const hostClient = app as unknown as AntigravityHostClient;
+        const result = await hostClient.request(
           {
             method: "com.google.antigravity/toggle-aux-pane",
             params: { tabType: "fileView", uri },
@@ -557,6 +1162,19 @@ export function useKanbanApp() {
     saveColumns,
     createCard,
     updateCard,
+    archiveCard,
+    convertIdeaToTask,
+    linkCards,
+    sendConversationMessage,
+    queueInstruction,
+    retryInstruction,
+    acknowledgeInstruction,
+    proposeDecision,
+    approveDecision,
+    rejectDecision,
+    supersedeDecision,
+    approveAgentRun,
+    requestAgentRunChanges,
     moveCard,
     deleteCard,
     runColumnAction,

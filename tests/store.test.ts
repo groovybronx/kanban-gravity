@@ -115,4 +115,91 @@ describe("KanbanStore", () => {
     const ids = new Set(finalView.board.cards.map((c) => c.id));
     expect(ids.size).toBe(5);
   });
+
+  it("migrates v1 store to v2 automatically and creates boards.v1.bak.json", async () => {
+    const now = "2026-01-01T00:00:00.000Z";
+    const v1Store = {
+      version: 1,
+      activeBoardId: "board-v1",
+      boards: [
+        {
+          id: "board-v1",
+          name: "Legacy Board",
+          description: "V1 board",
+          workspacePath: null,
+          keyPrefix: "LEG",
+          nextCardNumber: 3,
+          columns: [
+            {
+              id: "backlog",
+              title: "Backlog",
+              color: "slate",
+              order: 0,
+              wipLimit: null,
+              action: null,
+            },
+            {
+              id: "develop",
+              title: "Develop",
+              color: "teal",
+              order: 1,
+              wipLimit: null,
+              action: null,
+            },
+          ],
+          cards: [
+            {
+              id: "LEG-01",
+              columnId: "backlog",
+              order: 0,
+              title: "Legacy Idea",
+              description: "Preserve me",
+              priority: "high",
+              tags: ["v1"],
+              linkedFiles: [],
+              checklist: [],
+              notes: "Old note",
+              createdAt: now,
+              updatedAt: now,
+            },
+            {
+              id: "LEG-02",
+              columnId: "develop",
+              order: 0,
+              title: "Active Work",
+              description: "",
+              priority: "medium",
+              tags: [],
+              linkedFiles: [],
+              checklist: [],
+              notes: "",
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          actionHistory: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    };
+
+    await fs.writeFile(
+      store.getFilePath(),
+      JSON.stringify(v1Store, null, 2),
+      "utf8",
+    );
+
+    const data = await store.read();
+    expect(data.version).toBe(2);
+    expect(data.boards[0]?.cards[0]?.type).toBe("task");
+    expect(data.boards[0]?.cards[0]?.taskStatus).toBe("todo");
+    expect(data.boards[0]?.cards[1]?.taskStatus).toBe("in_progress");
+    expect(data.boards[0]?.messages).toEqual([]);
+    expect(data.boards[0]?.decisions).toEqual([]);
+
+    const backupPath = path.join(tempDir, "boards.v1.bak.json");
+    const backupRaw = await fs.readFile(backupPath, "utf8");
+    expect(JSON.parse(backupRaw).version).toBe(1);
+  });
 });

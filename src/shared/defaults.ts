@@ -1,4 +1,11 @@
-import type { Board, Column, KanbanStoreData } from "./types.js";
+import type {
+  Board,
+  Card,
+  CardType,
+  Column,
+  KanbanStoreData,
+  TaskStatus,
+} from "./types.js";
 
 export function createDefaultColumns(): Column[] {
   return [
@@ -122,6 +129,64 @@ export function deriveKeyPrefix(boardName: string): string {
     .slice(0, 4);
 }
 
+export function inferTaskStatusFromColumnId(columnId: string): TaskStatus {
+  const normalized = columnId.trim().toLowerCase();
+  if (normalized === "complete" || normalized === "done") {
+    return "done";
+  }
+  if (
+    normalized === "uat" ||
+    normalized === "test" ||
+    normalized === "review"
+  ) {
+    return "review";
+  }
+  if (normalized === "develop" || normalized === "in_progress") {
+    return "in_progress";
+  }
+  if (normalized === "plan" || normalized === "preparing") {
+    return "preparing";
+  }
+  return "todo";
+}
+
+export function createDefaultCardFields(
+  overrides: Partial<Card> &
+    Pick<Card, "id" | "title" | "createdAt" | "updatedAt">,
+): Card {
+  const type: CardType = overrides.type ?? "task";
+  const columnId = overrides.columnId ?? "backlog";
+  return {
+    id: overrides.id,
+    type,
+    columnId,
+    order: overrides.order ?? 0,
+    title: overrides.title,
+    description: overrides.description ?? "",
+    priority: overrides.priority ?? "medium",
+    tags: overrides.tags ?? [],
+    category: overrides.category ?? null,
+    linkedCardIds: overrides.linkedCardIds ?? [],
+    linkedFiles: overrides.linkedFiles ?? [],
+    checklist: overrides.checklist ?? [],
+    notes: overrides.notes ?? "",
+    ideaStatus: overrides.ideaStatus ?? "inbox",
+    explorationNotes: overrides.explorationNotes ?? "",
+    noteStatus: overrides.noteStatus ?? "active",
+    pinned: overrides.pinned ?? false,
+    favorite: overrides.favorite ?? false,
+    taskStatus: overrides.taskStatus ?? inferTaskStatusFromColumnId(columnId),
+    blocked: overrides.blocked ?? false,
+    blockerReason: overrides.blockerReason ?? null,
+    dueDate: overrides.dueDate ?? null,
+    acceptanceCriteria: overrides.acceptanceCriteria ?? "",
+    assignee: overrides.assignee ?? null,
+    createdAt: overrides.createdAt,
+    updatedAt: overrides.updatedAt,
+    archivedAt: overrides.archivedAt ?? null,
+  };
+}
+
 export function createSeedStore(
   nowIso: string = new Date().toISOString(),
 ): KanbanStoreData {
@@ -130,13 +195,15 @@ export function createSeedStore(
     name: "Product Delivery Pipeline",
     description:
       "Track ideas from Backlog through Plan, Develop, Test, UAT, Deploy, and Complete.",
+    status: "active",
     workspacePath: null,
     keyPrefix: "KBG",
     nextCardNumber: 2,
     columns: createDefaultColumns(),
     cards: [
-      {
+      createDefaultCardFields({
         id: "KBG-01",
+        type: "task",
         columnId: "backlog",
         order: 0,
         title: "Link your project workspace & customize column actions",
@@ -165,15 +232,20 @@ export function createSeedStore(
         notes: "",
         createdAt: nowIso,
         updatedAt: nowIso,
-      },
+      }),
     ],
     actionHistory: [],
+    messages: [],
+    pendingInstructions: [],
+    decisions: [],
+    agentRuns: [],
+    activityEvents: [],
     createdAt: nowIso,
     updatedAt: nowIso,
   };
 
   return {
-    version: 1,
+    version: 2,
     activeBoardId: defaultBoard.id,
     boards: [defaultBoard],
   };

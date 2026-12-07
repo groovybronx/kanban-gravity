@@ -1,12 +1,12 @@
 {
   "name": "kanban-gravity",
   "displayName": "Kanban Gravity",
-  "version": "0.1.0",
-  "description": "Side-pane and full-page Kanban pipeline board (Backlog → Plan → Develop → Test → UAT → Deploy → Complete) with stage-linked Agent prompts and Shell MCP actions.",
+  "version": "1.0.0",
+  "description": "AI Project Companion for Antigravity side-pane and full-page views: Project Overview, Kanban Board, Ideas & Notes library, Project Knowledge decisions, Conversations & Instruction Queue, and tracked Agent runs.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Kanban Gravity board in the side pane",
-    "Add a new idea to the Backlog column on my Kanban board",
-    "Review the current Plan and Develop cards on my Kanban board and suggest next steps"
+    "Open Kanban Gravity in the side pane and show me the project overview",
+    "Capture a new idea in Kanban Gravity and help me break it down into linked tasks",
+    "Check my pending Kanban Gravity instructions and active tasks, then suggest next steps"
   ]
 }
