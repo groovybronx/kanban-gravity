@@ -14,6 +14,33 @@ export type StageColor = z.infer<typeof StageColorSchema>;
 export const CardPrioritySchema = z.enum(["low", "medium", "high", "critical"]);
 export type CardPriority = z.infer<typeof CardPrioritySchema>;
 
+export const CardTypeSchema = z.enum(["idea", "note", "task"]);
+export type CardType = z.infer<typeof CardTypeSchema>;
+
+export const IdeaStatusSchema = z.enum([
+  "inbox",
+  "exploring",
+  "planned",
+  "converted",
+  "archived",
+]);
+export type IdeaStatus = z.infer<typeof IdeaStatusSchema>;
+
+export const NoteStatusSchema = z.enum(["active", "archived"]);
+export type NoteStatus = z.infer<typeof NoteStatusSchema>;
+
+export const TaskStatusSchema = z.enum([
+  "todo",
+  "preparing",
+  "in_progress",
+  "review",
+  "done",
+]);
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+export const BoardStatusSchema = z.enum(["active", "archived"]);
+export type BoardStatus = z.infer<typeof BoardStatusSchema>;
+
 export const AgentTargetSchema = z.enum(["current", "new", "context_only"]);
 export type AgentTarget = z.infer<typeof AgentTargetSchema>;
 
@@ -79,7 +106,7 @@ export const ActionRunSchema = z.object({
 });
 export type ActionRun = z.infer<typeof ActionRunSchema>;
 
-export const CardSchema = z.object({
+export const CardV1Schema = z.object({
   id: z.string().trim().min(1).max(64),
   columnId: z.string().trim().min(1).max(64),
   order: z.number().int().min(0),
@@ -93,9 +120,174 @@ export const CardSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
-export type Card = z.infer<typeof CardSchema>;
+export type CardV1 = z.infer<typeof CardV1Schema>;
 
-export const BoardSchema = z.object({
+export const CardSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  type: CardTypeSchema.default("task"),
+  columnId: z.string().trim().min(1).max(64).default("backlog"),
+  order: z.number().int().min(0).default(0),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(10000).default(""),
+  priority: CardPrioritySchema.default("medium"),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  category: z.string().trim().max(60).nullable().default(null),
+  linkedCardIds: z.array(z.string().trim().min(1).max(64)).max(50).default([]),
+  linkedFiles: z.array(z.string().trim().min(1).max(500)).max(30).default([]),
+  checklist: z.array(ChecklistItemSchema).max(50).default([]),
+  notes: z.string().max(10000).default(""),
+  // Idea-specific fields
+  ideaStatus: IdeaStatusSchema.default("inbox"),
+  explorationNotes: z.string().max(10000).default(""),
+  // Note-specific fields
+  noteStatus: NoteStatusSchema.default("active"),
+  pinned: z.boolean().default(false),
+  favorite: z.boolean().default(false),
+  // Task-specific fields
+  taskStatus: TaskStatusSchema.default("todo"),
+  blocked: z.boolean().default(false),
+  blockerReason: z.string().max(1000).nullable().default(null),
+  dueDate: z.string().datetime().nullable().default(null),
+  acceptanceCriteria: z.string().max(5000).default(""),
+  assignee: z.string().trim().max(100).nullable().default(null),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+  archivedAt: z.string().datetime().nullable().default(null),
+});
+export type Card = z.infer<typeof CardSchema>;
+export const ProjectCardSchema = CardSchema;
+export type ProjectCard = Card;
+
+export const MessageAuthorTypeSchema = z.enum(["user", "agent", "system"]);
+export type MessageAuthorType = z.infer<typeof MessageAuthorTypeSchema>;
+
+export const PrimitiveMetadataSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean(), z.null()]),
+);
+export type PrimitiveMetadata = z.infer<typeof PrimitiveMetadataSchema>;
+
+export const MessageSchema = z.object({
+  id: z.string().trim().min(1),
+  projectId: z.string().trim().min(1),
+  cardId: z.string().trim().min(1).nullable().default(null),
+  conversationId: z.string().trim().min(1),
+  authorType: MessageAuthorTypeSchema,
+  content: z.string().trim().min(1).max(20000),
+  metadata: PrimitiveMetadataSchema.optional(),
+  createdAt: z.string().datetime(),
+});
+export type Message = z.infer<typeof MessageSchema>;
+
+export const PendingInstructionStatusSchema = z.enum([
+  "queued",
+  "delivered",
+  "acknowledged",
+  "failed",
+]);
+export type PendingInstructionStatus = z.infer<
+  typeof PendingInstructionStatusSchema
+>;
+
+export const PendingInstructionSchema = z.object({
+  id: z.string().trim().min(1),
+  projectId: z.string().trim().min(1),
+  taskId: z.string().trim().min(1).nullable().default(null),
+  conversationId: z.string().trim().min(1).nullable().default(null),
+  content: z.string().trim().min(1).max(20000),
+  status: PendingInstructionStatusSchema.default("queued"),
+  createdAt: z.string().datetime(),
+  deliveredAt: z.string().datetime().nullable().default(null),
+  acknowledgedAt: z.string().datetime().nullable().default(null),
+  retryCount: z.number().int().min(0).default(0),
+  error: z.string().max(2000).nullable().default(null),
+});
+export type PendingInstruction = z.infer<typeof PendingInstructionSchema>;
+
+export const DecisionStatusSchema = z.enum([
+  "proposed",
+  "approved",
+  "rejected",
+  "superseded",
+]);
+export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
+
+export const DecisionSchema = z.object({
+  id: z.string().trim().min(1),
+  projectId: z.string().trim().min(1),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(5000).default(""),
+  rationale: z.string().max(5000).default(""),
+  status: DecisionStatusSchema.default("proposed"),
+  proposedBy: z.string().trim().min(1).max(100),
+  approvedBy: z.string().trim().max(100).nullable().default(null),
+  supersededById: z.string().trim().nullable().default(null),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type Decision = z.infer<typeof DecisionSchema>;
+
+export const AgentRunStatusSchema = z.enum([
+  "queued",
+  "running",
+  "awaiting_review",
+  "approved",
+  "failed",
+  "blocked",
+]);
+export type AgentRunStatus = z.infer<typeof AgentRunStatusSchema>;
+
+export const AgentRunSchema = z.object({
+  id: z.string().trim().min(1),
+  projectId: z.string().trim().min(1),
+  taskId: z.string().trim().min(1),
+  agentSessionId: z.string().trim().max(120).nullable().default(null),
+  status: AgentRunStatusSchema.default("queued"),
+  startedAt: z.string().datetime(),
+  completedAt: z.string().datetime().nullable().default(null),
+  summary: z.string().max(5000).default(""),
+  result: z.string().max(10000).nullable().default(null),
+  error: z.string().max(5000).nullable().default(null),
+  blockerReason: z.string().max(2000).nullable().default(null),
+  touchedFiles: z.array(z.string().trim().min(1).max(500)).max(100).default([]),
+  conversationId: z.string().trim().nullable().default(null),
+});
+export type AgentRun = z.infer<typeof AgentRunSchema>;
+
+export const ActivityEventTypeSchema = z.enum([
+  "ProjectCreated",
+  "CardCreated",
+  "CardUpdated",
+  "CardArchived",
+  "CardConverted",
+  "TaskMoved",
+  "MessageAdded",
+  "DecisionProposed",
+  "DecisionApproved",
+  "DecisionRejected",
+  "AgentRunStarted",
+  "AgentRunCompleted",
+  "AgentRunFailed",
+  "AgentRunBlocked",
+  "InstructionQueued",
+  "InstructionDelivered",
+  "InstructionAcknowledged",
+]);
+export type ActivityEventType = z.infer<typeof ActivityEventTypeSchema>;
+
+export const ActivityEventSchema = z.object({
+  id: z.string().trim().min(1),
+  projectId: z.string().trim().min(1),
+  cardId: z.string().trim().nullable().default(null),
+  eventType: ActivityEventTypeSchema,
+  actor: z.string().trim().min(1).max(100),
+  payload: PrimitiveMetadataSchema.default({}),
+  createdAt: z.string().datetime(),
+});
+export type ActivityEvent = z.infer<typeof ActivityEventSchema>;
+
+export const BoardV1Schema = z.object({
   id: z.string().trim().min(1).max(64),
   name: z.string().trim().min(1).max(120),
   description: z.string().max(1000).default(""),
@@ -103,15 +295,43 @@ export const BoardSchema = z.object({
   keyPrefix: z.string().trim().min(1).max(8).default("KBG"),
   nextCardNumber: z.number().int().min(1).default(1),
   columns: z.array(ColumnSchema).min(1),
+  cards: z.array(CardV1Schema),
+  actionHistory: z.array(ActionRunSchema).max(200).default([]),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type BoardV1 = z.infer<typeof BoardV1Schema>;
+
+export const KanbanStoreV1Schema = z.object({
+  version: z.literal(1),
+  activeBoardId: z.string().trim().min(1),
+  boards: z.array(BoardV1Schema).min(1),
+});
+export type KanbanStoreV1Data = z.infer<typeof KanbanStoreV1Schema>;
+
+export const BoardSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(1000).default(""),
+  status: BoardStatusSchema.default("active"),
+  workspacePath: z.string().trim().max(500).nullable().default(null),
+  keyPrefix: z.string().trim().min(1).max(8).default("KBG"),
+  nextCardNumber: z.number().int().min(1).default(1),
+  columns: z.array(ColumnSchema).min(1),
   cards: z.array(CardSchema),
   actionHistory: z.array(ActionRunSchema).max(200).default([]),
+  messages: z.array(MessageSchema).max(1000).default([]),
+  pendingInstructions: z.array(PendingInstructionSchema).max(500).default([]),
+  decisions: z.array(DecisionSchema).max(500).default([]),
+  agentRuns: z.array(AgentRunSchema).max(500).default([]),
+  activityEvents: z.array(ActivityEventSchema).max(1000).default([]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
 export type Board = z.infer<typeof BoardSchema>;
 
 export const KanbanStoreSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   activeBoardId: z.string().trim().min(1),
   boards: z.array(BoardSchema).min(1),
 });

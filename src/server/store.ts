@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  createDefaultCardFields,
   createDefaultColumns,
   createSeedStore,
   deriveKeyPrefix,
+  inferTaskStatusFromColumnId,
 } from "../shared/defaults.js";
 import { formatCardId } from "../shared/template.js";
 import {
@@ -12,6 +14,7 @@ import {
   BoardSchema,
   ColumnSchema,
   KanbanStoreSchema,
+  KanbanStoreV1Schema,
   type ActionRun,
   type Board,
   type BoardSummary,
@@ -20,8 +23,10 @@ import {
   type ChecklistItem,
   type Column,
   type KanbanStoreData,
+  type KanbanStoreV1Data,
   type KanbanViewPayload,
 } from "../shared/types.js";
+import type { StoreRepository } from "./repositories/StoreRepository.js";
 
 export class KanbanStoreError extends Error {
   public readonly code: string;
@@ -126,18 +131,58 @@ function normalizeCardOrders(cards: Card[], columnId: string): void {
   });
 }
 
-export class KanbanStore {
+function migrateV1ToV2(v1: KanbanStoreV1Data): KanbanStoreData {
+  return {
+    version: 2,
+    activeBoardId: v1.activeBoardId,
+    boards: v1.boards.map((board) => ({
+      ...board,
+      status: "active",
+      cards: board.cards.map((card) =>
+        createDefaultCardFields({
+          ...card,
+          type: "task",
+          taskStatus: inferTaskStatusFromColumnId(card.columnId),
+        }),
+      ),
+      messages: [],
+      pendingInstructions: [],
+      decisions: [],
+      agentRuns: [],
+      activityEvents: [],
+    })),
+  };
+}
+
+export class KanbanStore implements StoreRepository {
   private readonly dataDir: string;
   private readonly filePath: string;
+  private readonly v1BackupPath: string;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string) {
     this.dataDir = path.resolve(dataDir);
     this.filePath = path.join(this.dataDir, "boards.json");
+    this.v1BackupPath = path.join(this.dataDir, "boards.v1.bak.json");
   }
 
   public getFilePath(): string {
     return this.filePath;
+  }
+
+  public async read(): Promise<KanbanStoreData> {
+    return this.enqueue(() => this.readOrSeed());
+  }
+
+  public async update<T>(
+    mutator: (data: KanbanStoreData) => T | Promise<T>,
+  ): Promise<T> {
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const result = await mutator(data);
+      await this.writeAtomically(data);
+      return result;
+    });
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -164,6 +209,28 @@ export class KanbanStore {
         );
       }
 
+      const isV1 =
+        typeof parsedJson === "object" &&
+        parsedJson !== null &&
+        "version" in parsedJson &&
+        parsedJson.version === 1;
+
+      if (isV1) {
+        const validatedV1 = KanbanStoreV1Schema.safeParse(parsedJson);
+        if (!validatedV1.success) {
+          throw new KanbanStoreError(
+            "INVALID_SCHEMA",
+            `Kanban v1 data file "${this.filePath}" failed schema validation: ${validatedV1.error.issues
+              .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+              .join("; ")}`,
+          );
+        }
+        await this.writeBackupIfMissing(raw);
+        const migrated = migrateV1ToV2(validatedV1.data);
+        await this.writeAtomically(migrated);
+        return migrated;
+      }
+
       const validated = KanbanStoreSchema.safeParse(parsedJson);
       if (!validated.success) {
         throw new KanbanStoreError(
@@ -184,6 +251,19 @@ export class KanbanStore {
     }
   }
 
+  private async writeBackupIfMissing(rawV1Json: string): Promise<void> {
+    try {
+      await fs.access(this.v1BackupPath);
+    } catch (err) {
+      if (isErrnoException(err) && err.code === "ENOENT") {
+        await fs.mkdir(this.dataDir, { recursive: true });
+        await fs.writeFile(this.v1BackupPath, rawV1Json, "utf8");
+      } else {
+        throw err;
+      }
+    }
+  }
+
   private async writeAtomically(data: KanbanStoreData): Promise<void> {
     const validated = KanbanStoreSchema.parse(data);
     await fs.mkdir(this.dataDir, { recursive: true });
@@ -192,11 +272,15 @@ export class KanbanStore {
       `boards.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`,
     );
     const serialized = `${JSON.stringify(validated, null, 2)}\n`;
-    await fs.writeFile(tempFile, serialized, "utf8");
-    await fs.rename(tempFile, this.filePath);
+    try {
+      await fs.writeFile(tempFile, serialized, "utf8");
+      await fs.rename(tempFile, this.filePath);
+    } finally {
+      await fs.unlink(tempFile).catch(() => {});
+    }
   }
 
-  private resolveBoard(data: KanbanStoreData, boardId?: string): Board {
+  public resolveBoard(data: KanbanStoreData, boardId?: string): Board {
     const targetId = boardId ?? data.activeBoardId;
     const found = data.boards.find((board) => board.id === targetId);
     if (!found) {
@@ -445,8 +529,9 @@ export class KanbanStore {
       const cardId = formatCardId(board.keyPrefix, board.nextCardNumber);
       board.nextCardNumber += 1;
 
-      const card: Card = {
+      const card: Card = createDefaultCardFields({
         id: cardId,
+        type: "task",
         columnId: targetColumn.id,
         order: existingInColumn.length,
         title: trimmedTitle,
@@ -460,7 +545,7 @@ export class KanbanStore {
         notes: input.notes?.trim() ?? "",
         createdAt: now,
         updatedAt: now,
-      };
+      });
 
       board.cards.push(card);
       board.updatedAt = now;

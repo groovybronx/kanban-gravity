@@ -80,13 +80,13 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/shared/types.ts`, `src/shared/defaults.ts`, `src/server/store.ts`, `src/server/repositories/StoreRepository.ts` (new), `src/server/services/CardService.ts` (new), `src/server/services/ConversationService.ts` (new), `src/server/services/KnowledgeService.ts` (new), `src/server/services/AgentService.ts` (new), `src/server/services/ActivityService.ts` (new), `tests/store.test.ts`, `tests/services.test.ts` (new).
 - **Tasks:**
-  - [ ] Define `version: 2` Zod schemas (`ProjectCard` with `idea | note | task`, type-specific lifecycles, `archivedAt`, `linkedCardIds`, `Message`, `PendingInstruction`, `Decision`, `AgentRun`, `ActivityEvent`).
-  - [ ] Implement `v1 → v2` automatic migration with `boards.v1.bak.json` backup and `.tmp` cleanup in `finally`.
-  - [ ] Introduce `StoreRepository` interface and adapt `KanbanStore` to implement it.
-  - [ ] Implement `CardService`, `ConversationService`, `KnowledgeService` (+ `ContextBuilder`), `AgentService`, and `ActivityService`.
-  - [ ] Add unit tests for `v1 → v2` migration, archiving, Idea → Task conversion (idea preserved), Decision workflow (never auto-approved), `PendingInstruction` lifecycle, and `AgentRun` transitions.
+  - [x] Define `version: 2` Zod schemas (`ProjectCard` with `idea | note | task`, type-specific lifecycles, `archivedAt`, `linkedCardIds`, `Message`, `PendingInstruction`, `Decision`, `AgentRun`, `ActivityEvent`).
+  - [x] Implement `v1 → v2` automatic migration with `boards.v1.bak.json` backup and `.tmp` cleanup in `finally`.
+  - [x] Introduce `StoreRepository` interface and adapt `KanbanStore` to implement it.
+  - [x] Implement `CardService`, `ConversationService`, `KnowledgeService` (+ `ContextBuilder`), `AgentService`, and `ActivityService`.
+  - [x] Add unit tests for `v1 → v2` migration, archiving, Idea → Task conversion (idea preserved), Decision workflow (never auto-approved), `PendingInstruction` lifecycle, and `AgentRun` transitions.
 - **Validation:**
-  - [ ] `pnpm typecheck` and `pnpm test` pass with all new service & migration tests green.
+  - [x] `pnpm typecheck` and `pnpm test` pass with all new service & migration tests green.
 
 ### Step 3 (P1) — Enriched MCP Gateway & Agent Skill
 
