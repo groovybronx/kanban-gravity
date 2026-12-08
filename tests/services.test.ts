@@ -8,6 +8,7 @@ import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
 import { KanbanStore } from "../src/server/store.js";
+import { inferTaskStatusFromColumnId } from "../src/shared/defaults.js";
 
 describe("V1 Application Services", () => {
   let tempDir: string;
@@ -189,5 +190,145 @@ describe("V1 Application Services", () => {
 
     const events = await activity.listEvents(undefined, { cardId: task.id });
     expect(events.map((e) => e.eventType)).toContain("AgentRunBlocked");
+  });
+
+  it("automates stage progression across AgentRun lifecycle with guardrails", async () => {
+    expect(inferTaskStatusFromColumnId("deploy")).toBe("review");
+
+    // 1. Nominal progression: backlog -> develop -> test, with actor: "agent"
+    const { card: task } = await cards.createCard({
+      type: "task",
+      title: "Automate stage progression",
+    });
+    expect(task.columnId).toBe("backlog");
+
+    const started = await agents.startRunWithTransition({
+      taskId: task.id,
+      summary: "Starting implementation",
+    });
+    expect(started.stageTransition.moved).toBe(true);
+    expect(started.stageTransition.toColumnId).toBe("develop");
+    expect(started.stageTransition.taskStatus).toBe("in_progress");
+
+    const completed = await agents.completeRunWithTransition({
+      runId: started.run.id,
+      summary: "Implementation ready for test",
+    });
+    expect(completed.stageTransition.moved).toBe(true);
+    expect(completed.stageTransition.toColumnId).toBe("test");
+    expect(completed.stageTransition.taskStatus).toBe("review");
+
+    const events = await activity.listEvents(undefined, { cardId: task.id });
+    const movedEvents = events.filter((e) => e.eventType === "TaskMoved");
+    expect(movedEvents.length).toBeGreaterThanOrEqual(2);
+    expect(movedEvents.every((e) => e.actor === "agent")).toBe(true);
+
+    // 2. No-downgrade guard: card moved to uat must not regress to develop on follow-up run
+    await store.moveCard({ cardId: task.id, targetColumnId: "uat" });
+    const followUp = await agents.startRunWithTransition({
+      taskId: task.id,
+      summary: "Follow-up check",
+    });
+    expect(followUp.stageTransition.moved).toBe(false);
+    expect(followUp.stageTransition.skippedReason).toBe(
+      "already_at_or_beyond_target",
+    );
+    await agents.completeRunWithTransition({
+      runId: followUp.run.id,
+      summary: "Follow-up complete",
+    });
+
+    // 3. Opt-out via autoAdvance: false & failed run does not advance
+    const { card: optOutTask } = await cards.createCard({
+      type: "task",
+      title: "Opt-out task",
+    });
+    const optOutStart = await agents.startRunWithTransition({
+      taskId: optOutTask.id,
+      autoAdvance: false,
+    });
+    expect(optOutStart.stageTransition.moved).toBe(false);
+    expect(optOutStart.stageTransition.skippedReason).toBe("opted_out");
+
+    const failedComplete = await agents.completeRunWithTransition({
+      runId: optOutStart.run.id,
+      status: "failed",
+      summary: "Build failed",
+    });
+    expect(failedComplete.stageTransition.moved).toBe(false);
+    expect(failedComplete.stageTransition.skippedReason).toBe("run_failed");
+
+    // 4. Concurrent active run blocks premature advance on complete
+    const { card: concurrentTask } = await cards.createCard({
+      type: "task",
+      title: "Concurrent task",
+    });
+    const runA = await agents.startRunWithTransition({
+      taskId: concurrentTask.id,
+    });
+    const runB = await agents.startRunWithTransition({
+      taskId: concurrentTask.id,
+    });
+    const completeA = await agents.completeRunWithTransition({
+      runId: runA.run.id,
+      summary: "Part A done",
+    });
+    expect(completeA.stageTransition.moved).toBe(false);
+    expect(completeA.stageTransition.skippedReason).toBe(
+      "concurrent_active_run",
+    );
+    const completeB = await agents.completeRunWithTransition({
+      runId: runB.run.id,
+      summary: "Part B done",
+    });
+    expect(completeB.stageTransition.moved).toBe(true);
+    expect(completeB.stageTransition.toColumnId).toBe("test");
+
+    // 5. WIP limit warning & missing column no-op on custom board
+    const data = await store.read();
+    const board = store.resolveBoard(data);
+
+    await store.saveColumns(
+      board.id,
+      board.columns.map((c) =>
+        c.id === "develop" ? { ...c, wipLimit: 1 } : c,
+      ),
+    );
+    const { card: existingInDevelop } = await cards.createCard({
+      type: "task",
+      title: "Already in develop",
+      columnId: "develop",
+    });
+    expect(existingInDevelop.columnId).toBe("develop");
+
+    const { card: wipTask } = await cards.createCard({
+      type: "task",
+      title: "Exceeds WIP",
+    });
+    const wipStart = await agents.startRunWithTransition({
+      taskId: wipTask.id,
+    });
+    expect(wipStart.stageTransition.moved).toBe(true);
+    expect(wipStart.stageTransition.wipWarning).toContain("WIP limit");
+
+    await store.moveCard({
+      cardId: existingInDevelop.id,
+      targetColumnId: "complete",
+    });
+    await store.moveCard({ cardId: wipTask.id, targetColumnId: "complete" });
+
+    await store.saveColumns(
+      board.id,
+      board.columns.filter((c) => c.id !== "develop"),
+    );
+    const { card: missingColTask } = await cards.createCard({
+      type: "task",
+      title: "Missing develop column",
+    });
+    const missingStart = await agents.startRunWithTransition({
+      taskId: missingColTask.id,
+    });
+    expect(missingStart.stageTransition.moved).toBe(false);
+    expect(missingStart.stageTransition.skippedReason).toBe("missing_column");
   });
 });

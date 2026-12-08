@@ -34,7 +34,7 @@ export function createDefaultColumns(): Column[] {
         label: "Draft Plan",
         target: "current",
         promptTemplate:
-          'Draft a structured implementation plan for {{card.id}} — "{{card.title}}" (Board: {{board.name}}, Workspace: {{board.workspacePath}}).\n\nContext:\n{{card.description}}\n\nNotes:\n{{card.notes}}\n\nBreak down files to touch, risks, and verification steps.',
+          'Draft a structured implementation plan for {{card.id}} — "{{card.title}}" (Board: {{board.name}}, Workspace: {{board.workspacePath}}).\n\nContext:\n{{card.description}}\n\nNotes:\n{{card.notes}}\n\nBreak down files to touch, risks, and verification steps. Once approved, move the card to Develop (or start an agent run to advance it automatically).',
       },
     },
     {
@@ -48,7 +48,7 @@ export function createDefaultColumns(): Column[] {
         label: "Implement",
         target: "current",
         promptTemplate:
-          'Implement {{card.id}} — "{{card.title}}".\n\nRequirements:\n{{card.description}}\n\nNotes & linked files:\n{{card.notes}}\n{{card.linkedFiles}}\n\nWrite clean, strictly typed code with unit tests, then update the Kanban card progress.',
+          'Implement {{card.id}} — "{{card.title}}".\n\nRequirements:\n{{card.description}}\n\nNotes & linked files:\n{{card.notes}}\n{{card.linkedFiles}}\n\nStart an agent run (`agent_start_run`), write clean, strictly typed code with unit tests, and complete the run (`agent_complete_run`) so the card advances to Test.',
       },
     },
     {
@@ -62,7 +62,7 @@ export function createDefaultColumns(): Column[] {
         label: "Run & Fix Tests",
         target: "current",
         promptTemplate:
-          'Run the test suite and typechecks for {{card.id}} — "{{card.title}}" in {{board.workspacePath}}. Diagnose and fix any failures, then summarize verification evidence.',
+          'Run the test suite and typechecks for {{card.id}} — "{{card.title}}" in {{board.workspacePath}}. Diagnose and fix any failures, summarize verification evidence, and move the card to UAT when all checks pass.',
       },
     },
     {
@@ -76,7 +76,7 @@ export function createDefaultColumns(): Column[] {
         label: "UAT Checklist",
         target: "current",
         promptTemplate:
-          'Prepare a User Acceptance Testing (UAT) checklist for {{card.id}} — "{{card.title}}". Verify edge cases, UX polish, error handling, and acceptance criteria.',
+          'Prepare a User Acceptance Testing (UAT) checklist for {{card.id}} — "{{card.title}}". Verify edge cases, UX polish, error handling, and acceptance criteria, then offer to move the card to Deploy.',
       },
     },
     {
@@ -90,7 +90,7 @@ export function createDefaultColumns(): Column[] {
         label: "Prepare Release",
         target: "current",
         promptTemplate:
-          'Prepare deployment/release for {{card.id}} — "{{card.title}}". Run final build verification, draft concise release notes or a PR description, and list any rollout checks.',
+          'Prepare deployment/release for {{card.id}} — "{{card.title}}". Run final build verification, draft concise release notes or a PR description, and list any rollout checks. Wait for user confirmation before moving to Complete.',
       },
     },
     {
@@ -137,6 +137,7 @@ export function inferTaskStatusFromColumnId(columnId: string): TaskStatus {
   if (
     normalized === "uat" ||
     normalized === "test" ||
+    normalized === "deploy" ||
     normalized === "review"
   ) {
     return "review";

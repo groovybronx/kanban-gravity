@@ -9,6 +9,7 @@ import {
   inferTaskStatusFromColumnId,
 } from "../shared/defaults.js";
 import { formatCardId } from "../shared/template.js";
+import { moveTaskCardInBoard } from "./services/taskStageTransition.js";
 import {
   ActionRunSchema,
   BoardSchema,
@@ -82,6 +83,7 @@ export interface MoveCardInput {
   cardId: string;
   targetColumnId: string;
   targetOrder?: number;
+  actor?: string;
 }
 
 export interface RecordActionRunInput {
@@ -710,46 +712,13 @@ export class KanbanStore implements StoreRepository {
         );
       }
 
-      const previousColumnId = card.columnId;
-      const destinationCards = board.cards
-        .filter((c) => c.columnId === targetColumn.id && c.id !== card.id)
-        .sort((a, b) => a.order - b.order);
-
-      const clampedIndex =
-        input.targetOrder !== undefined
-          ? Math.max(0, Math.min(input.targetOrder, destinationCards.length))
-          : destinationCards.length;
-
-      card.columnId = targetColumn.id;
-      destinationCards.splice(clampedIndex, 0, card);
-      destinationCards.forEach((item, idx) => {
-        item.order = idx;
+      const now = new Date().toISOString();
+      moveTaskCardInBoard(board, card, targetColumn, {
+        targetOrder: input.targetOrder,
+        actor: input.actor ?? "user",
+        now,
       });
 
-      const now = new Date().toISOString();
-      if (previousColumnId !== targetColumn.id) {
-        normalizeCardOrders(board.cards, previousColumnId);
-        card.taskStatus = inferTaskStatusFromColumnId(targetColumn.id);
-        board.activityEvents.unshift({
-          id: `evt-${crypto.randomBytes(6).toString("hex")}`,
-          projectId: board.id,
-          cardId: card.id,
-          eventType: "TaskMoved",
-          actor: "user",
-          payload: {
-            fromColumnId: previousColumnId,
-            toColumnId: targetColumn.id,
-            taskStatus: card.taskStatus,
-          },
-          createdAt: now,
-        });
-        if (board.activityEvents.length > 1000) {
-          board.activityEvents.length = 1000;
-        }
-      }
-
-      card.updatedAt = now;
-      board.updatedAt = now;
       return { card, view: this.buildViewPayload(data, board) };
     });
   }
