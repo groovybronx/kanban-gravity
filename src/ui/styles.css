@@ -924,6 +924,13 @@ html[data-theme="light"] .kg-action-btn {
   padding: 7px 10px;
 }
 
+.kg-form-select.kg-btn-sm {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  line-height: 1.2;
+}
+
 .kg-input-mono {
   font-family: var(--kg-font-mono);
 }

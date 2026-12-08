@@ -1,11 +1,68 @@
-import { useMemo, useState } from "react";
-import type { Board, Decision, DecisionStatus } from "../../shared/types.js";
+import { useEffect, useMemo, useState } from "react";
+import { getDecisionGraphChain } from "../../shared/knowledgeSearch.js";
+import type {
+  Board,
+  Decision,
+  DecisionStatus,
+  KnowledgeCategory,
+} from "../../shared/types.js";
 import type { ProposeDecisionInput } from "../hooks/useKanbanApp.js";
 import { formatRelativeTime } from "../theme.js";
+
+const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = [
+  "goals",
+  "requirements",
+  "constraints",
+  "architecture",
+  "conventions",
+];
+
+function renderDecisionDiff(before: Decision, after: Decision) {
+  const beforeTags = before.tags.join(", ") || "(none)";
+  const afterTags = after.tags.join(", ") || "(none)";
+  return (
+    <div
+      key={`${before.id}->${after.id}`}
+      className="kg-muted"
+      style={{ marginTop: 8, fontSize: 12 }}
+    >
+      <div>
+        <strong>Edge:</strong> {before.id} → {after.id}
+      </div>
+      <div>
+        <strong>Title:</strong> {before.title} → {after.title}
+      </div>
+      {(before.category || after.category) && (
+        <div>
+          <strong>Category:</strong> {before.category ?? "none"} →{" "}
+          {after.category ?? "none"}
+        </div>
+      )}
+      {before.description !== after.description && (
+        <div>
+          <strong>Description:</strong> {before.description || "(empty)"} →{" "}
+          {after.description || "(empty)"}
+        </div>
+      )}
+      {before.rationale !== after.rationale && (
+        <div>
+          <strong>Rationale:</strong> {before.rationale || "(empty)"} →{" "}
+          {after.rationale || "(empty)"}
+        </div>
+      )}
+      {beforeTags !== afterTags && (
+        <div>
+          <strong>Tags:</strong> {beforeTags} → {afterTags}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export interface KnowledgePanelProps {
   board: Board;
   isMutating: boolean;
+  focusedDecisionId?: string | null;
   onSelectCard: (cardId: string) => void;
   onProposeDecision: (input: ProposeDecisionInput) => Promise<unknown>;
   onApproveDecision: (decisionId: string) => Promise<unknown>;
@@ -31,6 +88,7 @@ const DECISION_BADGE: Record<
 export function KnowledgePanel({
   board,
   isMutating,
+  focusedDecisionId,
   onSelectCard,
   onProposeDecision,
   onApproveDecision,
@@ -38,14 +96,27 @@ export function KnowledgePanel({
   onSupersedeDecision,
 }: KnowledgePanelProps) {
   const [statusFilter, setStatusFilter] = useState<DecisionFilter>("all");
+  const [categoryFilter, setCategoryFilter] = useState<
+    "all" | KnowledgeCategory
+  >("all");
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (focusedDecisionId) {
+      setStatusFilter("all");
+      setCategoryFilter("all");
+      setQuery(focusedDecisionId);
+    }
+  }, [focusedDecisionId]);
   const [showProposeForm, setShowProposeForm] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [rationale, setRationale] = useState("");
+  const [category, setCategory] = useState<"" | KnowledgeCategory>("");
   const [tagsText, setTagsText] = useState("");
   const [supersedingId, setSupersedingId] = useState<string | null>(null);
   const [replacementId, setReplacementId] = useState<string>("");
+  const [expandedChainId, setExpandedChainId] = useState<string | null>(null);
 
   const counts = useMemo(() => {
     const map: Record<DecisionFilter, number> = {
@@ -74,9 +145,17 @@ export function KnowledgePanel({
   const visibleDecisions = useMemo(() => {
     return board.decisions
       .filter((d) => statusFilter === "all" || d.status === statusFilter)
+      .filter((d) => categoryFilter === "all" || d.category === categoryFilter)
       .filter((d) => {
         if (!normalizedQuery) return true;
-        return [d.id, d.title, d.description, d.rationale, ...d.tags]
+        return [
+          d.id,
+          d.title,
+          d.description,
+          d.rationale,
+          d.category ?? "",
+          ...d.tags,
+        ]
           .join(" ")
           .toLowerCase()
           .includes(normalizedQuery);
@@ -95,7 +174,7 @@ export function KnowledgePanel({
         if (diff !== 0) return diff;
         return b.updatedAt.localeCompare(a.updatedAt);
       });
-  }, [board.decisions, statusFilter, normalizedQuery]);
+  }, [board.decisions, statusFilter, categoryFilter, normalizedQuery]);
 
   const pinnedNotes = useMemo(
     () =>
@@ -129,12 +208,14 @@ export function KnowledgePanel({
       title: trimmedTitle,
       description: description.trim(),
       rationale: rationale.trim(),
+      category: category || null,
       tags,
     });
     if (res) {
       setTitle("");
       setDescription("");
       setRationale("");
+      setCategory("");
       setTagsText("");
       setShowProposeForm(false);
     }
@@ -211,17 +292,39 @@ export function KnowledgePanel({
               />
             </div>
           </div>
-          <div className="kg-field">
-            <label className="kg-label" htmlFor="kg-dec-tags">
-              Tags (comma-separated)
-            </label>
-            <input
-              id="kg-dec-tags"
-              className="kg-input"
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
-              placeholder="architecture, persistence"
-            />
+          <div className="kg-grid-2">
+            <div className="kg-field">
+              <label className="kg-label" htmlFor="kg-dec-category">
+                Category
+              </label>
+              <select
+                id="kg-dec-category"
+                className="kg-form-select"
+                value={category}
+                onChange={(e) =>
+                  setCategory(e.target.value as "" | KnowledgeCategory)
+                }
+              >
+                <option value="">Uncategorized</option>
+                {KNOWLEDGE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="kg-field">
+              <label className="kg-label" htmlFor="kg-dec-tags">
+                Tags (comma-separated)
+              </label>
+              <input
+                id="kg-dec-tags"
+                className="kg-input"
+                value={tagsText}
+                onChange={(e) => setTagsText(e.target.value)}
+                placeholder="architecture, persistence"
+              />
+            </div>
           </div>
           <div className="kg-queue-form-actions">
             <button
@@ -249,6 +352,21 @@ export function KnowledgePanel({
             <span className="kg-tab-count">{counts[status]}</span>
           </button>
         ))}
+        <select
+          className="kg-form-select kg-btn-sm"
+          aria-label="Filter by knowledge category"
+          value={categoryFilter}
+          onChange={(e) =>
+            setCategoryFilter(e.target.value as "all" | KnowledgeCategory)
+          }
+        >
+          <option value="all">All categories</option>
+          {KNOWLEDGE_CATEGORIES.map((cat) => (
+            <option key={cat} value={cat}>
+              {cat}
+            </option>
+          ))}
+        </select>
         <input
           className="kg-input kg-filter-search"
           type="search"
@@ -285,6 +403,11 @@ export function KnowledgePanel({
                     <span className={`chip ${badge.chipClass}`}>
                       {badge.label}
                     </span>
+                    {decision.category && (
+                      <span className="chip chip-violet">
+                        {decision.category}
+                      </span>
+                    )}
                     <span className="chip chip-mono chip-slate">
                       {decision.id}
                     </span>
@@ -362,6 +485,68 @@ export function KnowledgePanel({
                     {replacement ? ` — ${replacement.title}` : ""}
                   </p>
                 )}
+
+                {(() => {
+                  const chainInfo = getDecisionGraphChain(
+                    board.decisions,
+                    decision.id,
+                  );
+                  if (chainInfo.nodes.length <= 1 && !chainInfo.hasCycle) {
+                    return null;
+                  }
+                  const isExpanded = expandedChainId === decision.id;
+                  const directIncoming = chainInfo.predecessors.filter(
+                    (p) => p.supersededById === decision.id,
+                  );
+                  return (
+                    <div style={{ marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className="kg-btn kg-btn-sm"
+                        onClick={() =>
+                          setExpandedChainId(isExpanded ? null : decision.id)
+                        }
+                      >
+                        {isExpanded
+                          ? "Hide chain & diff"
+                          : `History (${chainInfo.nodes.length}) & diff`}
+                      </button>
+                      {isExpanded && (
+                        <div
+                          className="kg-glass"
+                          style={{ marginTop: 8, padding: 10 }}
+                        >
+                          <div
+                            className="kg-card-badges"
+                            style={{ flexWrap: "wrap", gap: 6 }}
+                          >
+                            {chainInfo.nodes.map((node) => (
+                              <span
+                                key={node.id}
+                                className="chip chip-mono chip-slate"
+                              >
+                                {node.id} ({node.status})
+                                {node.supersededById
+                                  ? ` → ${node.supersededById}`
+                                  : ""}
+                              </span>
+                            ))}
+                            {chainInfo.hasCycle && (
+                              <span className="chip chip-amber">
+                                Cycle detected
+                              </span>
+                            )}
+                          </div>
+                          {directIncoming.map((prev) =>
+                            renderDecisionDiff(prev, decision),
+                          )}
+                          {replacement &&
+                            renderDecisionDiff(decision, replacement)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {isSuperseding && (
                   <div className="kg-convert-form">

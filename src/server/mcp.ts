@@ -13,6 +13,7 @@ import {
   ColumnSchema,
   DecisionStatusSchema,
   IdeaStatusSchema,
+  KnowledgeCategorySchema,
   MessageAuthorTypeSchema,
   NoteStatusSchema,
   PrimitiveMetadataSchema,
@@ -785,14 +786,19 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
       inputSchema: {
         boardId: z.string().optional(),
         taskId: z.string().optional(),
+        tokenBudget: z.number().int().positive().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
       },
     },
-    async ({ boardId, taskId }) => {
+    async ({ boardId, taskId, tokenBudget }) => {
       try {
-        const bundle = await knowledgeService.buildContext(boardId, taskId);
+        const bundle = await knowledgeService.buildContext(
+          boardId,
+          taskId,
+          tokenBudget ? { tokenBudget } : undefined,
+        );
         const summary = [
           `Context for ${bundle.project.name} (${bundle.project.id})`,
           bundle.activeTask
@@ -1212,20 +1218,38 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         boardId: z.string().optional(),
         query: z.string().optional(),
         status: DecisionStatusSchema.optional(),
+        category: KnowledgeCategorySchema.optional(),
+        tags: z.array(z.string()).optional(),
+        includeMessages: z.boolean().optional(),
+        limit: z.number().int().positive().max(100).optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
       },
     },
-    async ({ boardId, query, status }) => {
+    async ({
+      boardId,
+      query,
+      status,
+      category,
+      tags,
+      includeMessages,
+      limit,
+    }) => {
       try {
         const result = await knowledgeService.searchKnowledge(
           boardId,
           query,
           status,
+          {
+            ...(category ? { category } : {}),
+            ...(tags ? { tags } : {}),
+            ...(includeMessages !== undefined ? { includeMessages } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          },
         );
         return okJsonResult(
-          `Found ${result.decisions.length} decision(s) and ${result.notes.length} note(s).`,
+          `Found ${result.decisions.length} decision(s), ${result.notes.length} note(s), ${result.cards.length} card(s), and ${result.messages.length} message(s).`,
           { ...result },
         );
       } catch (err) {
@@ -1246,6 +1270,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         title: z.string().trim().min(1).max(200),
         description: z.string().max(5000).optional(),
         rationale: z.string().max(5000).optional(),
+        category: KnowledgeCategorySchema.optional(),
         proposedBy: z.string().min(1).default("agent"),
         tags: z.array(z.string()).optional(),
       },

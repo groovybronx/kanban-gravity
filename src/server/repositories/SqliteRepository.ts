@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createSeedStore } from "../../shared/defaults.js";
 import {
   KanbanStoreSchema,
+  KnowledgeCategorySchema,
   type ActionRun,
   type ActivityEvent,
   type AgentRun,
@@ -134,6 +135,7 @@ CREATE TABLE IF NOT EXISTS decisions (
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   rationale TEXT NOT NULL DEFAULT '',
+  category TEXT,
   status TEXT NOT NULL DEFAULT 'proposed',
   proposed_by TEXT NOT NULL,
   approved_by TEXT,
@@ -406,6 +408,22 @@ export class SqliteRepository implements StoreRepository {
 
       db.exec(SCHEMA_SQL);
 
+      db.exec("BEGIN IMMEDIATE;");
+      try {
+        const decisionColumns = db
+          .prepare("PRAGMA table_info(decisions)")
+          .all() as SqlRow[];
+        if (
+          !decisionColumns.some((col) => asString(col["name"]) === "category")
+        ) {
+          db.exec("ALTER TABLE decisions ADD COLUMN category TEXT;");
+        }
+        db.exec("COMMIT;");
+      } catch (migErr) {
+        db.exec("ROLLBACK;");
+        throw migErr;
+      }
+
       const metaRow = db
         .prepare("SELECT value FROM store_meta WHERE key = 'active_board_id'")
         .get() as SqlRow | undefined;
@@ -586,20 +604,26 @@ export class SqliteRepository implements StoreRepository {
       const decRows = db
         .prepare("SELECT * FROM decisions WHERE board_id = ? ORDER BY seq ASC")
         .all(boardId) as SqlRow[];
-      const decisions: Decision[] = decRows.map((row) => ({
-        id: asString(row["id"]),
-        projectId: boardId,
-        title: asString(row["title"]),
-        description: asString(row["description"]),
-        rationale: asString(row["rationale"]),
-        status: asString(row["status"]) as Decision["status"],
-        proposedBy: asString(row["proposed_by"]),
-        approvedBy: asNullableString(row["approved_by"]),
-        supersededById: asNullableString(row["superseded_by_id"]),
-        tags: parseJsonField<string[]>(row["tags_json"], []),
-        createdAt: asString(row["created_at"]),
-        updatedAt: asString(row["updated_at"]),
-      }));
+      const decisions: Decision[] = decRows.map((row) => {
+        const parsedCategory = KnowledgeCategorySchema.safeParse(
+          asNullableString(row["category"]),
+        );
+        return {
+          id: asString(row["id"]),
+          projectId: boardId,
+          title: asString(row["title"]),
+          description: asString(row["description"]),
+          rationale: asString(row["rationale"]),
+          category: parsedCategory.success ? parsedCategory.data : null,
+          status: asString(row["status"]) as Decision["status"],
+          proposedBy: asString(row["proposed_by"]),
+          approvedBy: asNullableString(row["approved_by"]),
+          supersededById: asNullableString(row["superseded_by_id"]),
+          tags: parseJsonField<string[]>(row["tags_json"], []),
+          createdAt: asString(row["created_at"]),
+          updatedAt: asString(row["updated_at"]),
+        };
+      });
 
       const runRows = db
         .prepare("SELECT * FROM agent_runs WHERE board_id = ? ORDER BY seq ASC")
@@ -739,8 +763,8 @@ export class SqliteRepository implements StoreRepository {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertDec = db.prepare(
-      `INSERT INTO decisions (id, board_id, title, description, rationale, status, proposed_by, approved_by, superseded_by_id, tags_json, created_at, updated_at, seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO decisions (id, board_id, title, description, rationale, category, status, proposed_by, approved_by, superseded_by_id, tags_json, created_at, updated_at, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertRun = db.prepare(
       `INSERT INTO agent_runs (id, board_id, task_id, agent_session_id, status, started_at, completed_at, summary, result, error, blocker_reason, touched_files_json, conversation_id, seq)
@@ -879,6 +903,7 @@ export class SqliteRepository implements StoreRepository {
           dec.title,
           dec.description,
           dec.rationale,
+          dec.category ?? null,
           dec.status,
           dec.proposedBy,
           dec.approvedBy,

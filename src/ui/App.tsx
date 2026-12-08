@@ -5,6 +5,7 @@ import { BoardSettingsModal, NewCardModal } from "./components/BoardModals.js";
 import { BoardTab } from "./components/BoardTab.js";
 import { CardModal } from "./components/CardModal.js";
 import { ConversationsTab } from "./components/ConversationsTab.js";
+import { GlobalSearchModal } from "./components/GlobalSearchModal.js";
 import { HistoryTab } from "./components/HistoryTab.js";
 import { IdeasNotesTab } from "./components/IdeasNotesTab.js";
 import { OverviewTab } from "./components/OverviewTab.js";
@@ -38,6 +39,12 @@ export function App() {
   >(undefined);
   const [showNewCardModal, setShowNewCardModal] = useState(false);
   const [showBoardModal, setShowBoardModal] = useState(false);
+  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [focusedDecision, setFocusedDecision] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
+  const [conversationFocusNonce, setConversationFocusNonce] = useState(0);
   const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const board = kanban.view?.board ?? null;
@@ -63,6 +70,17 @@ export function App() {
       setStageFilter("all");
     }
   }, [board, stageFilter]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowGlobalSearch((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const handleMoveDirection = async (cardId: string, direction: -1 | 1) => {
     if (!board) return;
@@ -149,6 +167,14 @@ export function App() {
               </div>
 
               <div className="kg-header-actions">
+                <button
+                  type="button"
+                  className="kg-btn kg-btn-icon"
+                  title="Search project (Cmd/Ctrl+K)"
+                  onClick={() => setShowGlobalSearch(true)}
+                >
+                  🔍
+                </button>
                 <button
                   type="button"
                   className="kg-btn kg-btn-primary"
@@ -381,6 +407,7 @@ export function App() {
               <IdeasNotesTab
                 board={board}
                 isMutating={kanban.isMutating}
+                focusedDecision={focusedDecision}
                 onSelectCard={setSelectedCardId}
                 onNewCard={() => handleOpenNewCard(undefined, "idea")}
                 onUpdateCard={kanban.updateCard}
@@ -399,6 +426,7 @@ export function App() {
                 board={board}
                 canMessage={kanban.capabilities.canMessage}
                 isMutating={kanban.isMutating}
+                focusGeneralNonce={conversationFocusNonce}
                 onSelectCard={setSelectedCardId}
                 onSendMessage={kanban.sendConversationMessage}
                 onQueueInstruction={kanban.queueInstruction}
@@ -477,6 +505,22 @@ export function App() {
               onUpdateBoard={kanban.updateBoard}
               onCreateBoard={kanban.createBoard}
               onDeleteBoard={kanban.deleteBoard}
+            />
+          )}
+
+          {showGlobalSearch && (
+            <GlobalSearchModal
+              board={board}
+              onClose={() => setShowGlobalSearch(false)}
+              onSelectCard={(cardId) => setSelectedCardId(cardId)}
+              onSelectDecision={(decisionId) => {
+                setFocusedDecision({ id: decisionId, nonce: Date.now() });
+                setActiveTab("ideas");
+              }}
+              onSelectGeneralMessage={() => {
+                setConversationFocusNonce((n) => n + 1);
+                setActiveTab("conversations");
+              }}
             />
           )}
         </>
