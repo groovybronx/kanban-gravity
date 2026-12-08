@@ -3,7 +3,7 @@
 - **Card:** `DDD-25` (`Plan`, Priority: `high`)
 - **Board:** `ddd` (`board-07902eea`)
 - **Created:** `2026-12-08`
-- **Status:** Drafted (Pending Implementation)
+- **Status:** Completed (Merged in PR #4, `c7aeb6d`)
 
 ---
 
@@ -56,34 +56,34 @@ As a result, task cards frequently remain stale in `Backlog` or `Plan` after an 
 
 ### Step 1 — Shared Status Mapping & Actor-Aware Move Logic
 
-- [ ] Update `inferTaskStatusFromColumnId` in `src/shared/defaults.ts` so `"deploy"` maps to `"review"`.
-- [ ] Extend `MoveCardInput` in `src/server/store.ts` with optional `actor?: string` (default `"user"`) and record it in `TaskMoved` activity events.
-- [ ] Extract a reusable in-transaction helper (usable by both `store.moveCard` and `AgentService`) that moves a task card, normalizes column orders, infers `taskStatus`, emits `TaskMoved` with `actor`, and reports `wipLimit` exceeded warnings.
+- [x] Update `inferTaskStatusFromColumnId` in `src/shared/defaults.ts` so `"deploy"` maps to `"review"`.
+- [x] Extend `MoveCardInput` in `src/server/store.ts` with optional `actor?: string` (default `"user"`) and record it in `TaskMoved` activity events.
+- [x] Extract a reusable in-transaction helper (usable by both `store.moveCard` and `AgentService`) that moves a task card, normalizes column orders, infers `taskStatus`, emits `TaskMoved` with `actor`, and reports `wipLimit` exceeded warnings.
 
 ### Step 2 — Automatic Stage Progression in `AgentService`
 
-- [ ] Add `autoAdvance?: boolean` (default `true`) to `StartAgentRunInput` and `CompleteAgentRunInput` in `src/server/services/AgentService.ts`.
-- [ ] On `startRun`: when `autoAdvance !== false`, advance tasks in columns ordered before `develop` (e.g., `backlog`, `plan`) to `develop` (`taskStatus: "in_progress"`), with `actor: "agent"`.
-- [ ] On `completeRun`: when `autoAdvance !== false` and `status === "awaiting_review"`, advance tasks in columns ordered before `test` (`backlog`, `plan`, `develop`) to `test` (`taskStatus: "review"`), with `actor: "agent"`. Never advance on `status === "failed"` and never target `complete`/`done`.
-- [ ] Ensure `reportBlocker` keeps the current column untouched while setting `card.blocked = true`.
-- [ ] Return structured `stageTransition` metadata (`moved`, `fromColumnId`, `toColumnId`, `reason` / `warning`) alongside `run` for MCP response formatting.
+- [x] Add `autoAdvance?: boolean` (default `true`) to `StartAgentRunInput` and `CompleteAgentRunInput` in `src/server/services/AgentService.ts`.
+- [x] On `startRun`: when `autoAdvance !== false`, advance tasks in columns ordered before `develop` (e.g., `backlog`, `plan`) to `develop` (`taskStatus: "in_progress"`), with `actor: "agent"`.
+- [x] On `completeRun`: when `autoAdvance !== false` and `status === "awaiting_review"`, advance tasks in columns ordered before `test` (`backlog`, `plan`, `develop`) to `test` (`taskStatus: "review"`), with `actor: "agent"`. Never advance on `status === "failed"` and never target `complete`/`done`.
+- [x] Ensure `reportBlocker` keeps the current column untouched while setting `card.blocked = true`.
+- [x] Return structured `stageTransition` metadata (`moved`, `fromColumnId`, `toColumnId`, `reason` / `warning`) alongside `run` for MCP response formatting.
 
 ### Step 3 — MCP Gateway Integration
 
-- [ ] Update `agent_start_run` and `agent_complete_run` schemas in `src/server/mcp.ts` to accept optional `autoAdvance?: boolean`.
-- [ ] Include stage transition details (and any WIP-limit or missing-column notices) in the MCP text output for `agent_start_run` and `agent_complete_run`.
-- [ ] Pass `actor: "agent"` from `kanban_move_card` when invoked via MCP.
+- [x] Update `agent_start_run` and `agent_complete_run` schemas in `src/server/mcp.ts` to accept optional `autoAdvance?: boolean`.
+- [x] Include stage transition details (and any WIP-limit or missing-column notices) in the MCP text output for `agent_start_run` and `agent_complete_run`.
+- [x] Pass `actor: "agent"` from `kanban_move_card` when invoked via MCP.
 
 ### Step 4 — Prompts & Workflow Skill Alignment
 
-- [ ] Update default `promptTemplate` entries in `src/shared/defaults.ts` (`Refine Idea`, `Draft Plan`, `Implement`, `Run & Fix Tests`, `UAT Checklist`, `Prepare Release`) to explicitly instruct agents on stage progression.
-- [ ] Update `plugin/skills/kanban-workflow/SKILL.md` to document automatic `AgentRun` stage progression, `autoAdvance` opt-out, and explicit `kanban_move_card` usage for manual/non-run phases (`Plan`, `UAT`, `Deploy`, `Complete`).
+- [x] Update default `promptTemplate` entries in `src/shared/defaults.ts` (`Refine Idea`, `Draft Plan`, `Implement`, `Run & Fix Tests`, `UAT Checklist`, `Prepare Release`) to explicitly instruct agents on stage progression.
+- [x] Update `plugin/skills/kanban-workflow/SKILL.md` to document automatic `AgentRun` stage progression, `autoAdvance` opt-out, and explicit `kanban_move_card` usage for manual/non-run phases (`Plan`, `UAT`, `Deploy`, `Complete`).
 
 ### Step 5 — Tests & Verification
 
-- [ ] Add unit tests for `inferTaskStatusFromColumnId("deploy")` -> `"review"`.
-- [ ] Verify existing tests in `tests/mcp.test.ts` and `tests/acceptance.test.ts` remain green.
-- [ ] Add integration tests in `tests/mcp.test.ts` covering:
+- [x] Add unit tests for `inferTaskStatusFromColumnId("deploy")` -> `"review"`.
+- [x] Verify existing tests in `tests/mcp.test.ts` and `tests/acceptance.test.ts` remain green.
+- [x] Add integration tests (implemented in `tests/services.test.ts` and `tests/acceptance.test.ts`) covering:
   - `backlog`/`plan` -> `develop` on `agent_start_run` (`actor: "agent"` in `TaskMoved`).
   - `develop` -> `test` on `agent_complete_run(status="awaiting_review")`.
   - Opt-out via `autoAdvance: false`.
@@ -91,7 +91,7 @@ As a result, task cards frequently remain stale in `Backlog` or `Plan` after an 
   - No-op with notice when target column is missing on a custom board.
   - No progression on `agent_complete_run(status="failed")` or `agent_report_blocker`.
   - WIP limit warning when target column reaches `wipLimit`.
-- [ ] Run `pnpm typecheck`, `pnpm test`, and `pnpm build` and confirm all checks pass.
+- [x] Run `pnpm typecheck`, `pnpm test`, and `pnpm build` and confirm all checks pass.
 
 ---
 
