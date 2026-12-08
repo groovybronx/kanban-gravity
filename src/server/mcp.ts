@@ -347,6 +347,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         cardId: z.string().min(1),
         targetColumnId: z.string().min(1),
         targetOrder: z.number().int().min(0).optional(),
+        actor: z.enum(["user", "agent"]).optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -1402,6 +1403,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         agentSessionId: z.string().nullable().optional(),
         conversationId: z.string().nullable().optional(),
         summary: z.string().optional(),
+        autoAdvance: z.boolean().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -1409,10 +1411,25 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
     async (args) => {
       try {
-        const run = await agentService.startRun(args);
+        const { run, stageTransition } =
+          await agentService.startRunWithTransition(args);
+        const notes: string[] = [];
+        if (stageTransition.moved) {
+          notes.push(
+            `Moved ${run.taskId} to "${stageTransition.toColumnTitle ?? stageTransition.toColumnId}" (${stageTransition.taskStatus}).`,
+          );
+        } else if (stageTransition.skippedReason === "missing_column") {
+          notes.push(
+            `Stage auto-advance skipped: target column "develop" not found on board.`,
+          );
+        }
+        if (stageTransition.wipWarning) {
+          notes.push(`Warning: ${stageTransition.wipWarning}`);
+        }
+        const suffix = notes.length > 0 ? ` ${notes.join(" ")}` : "";
         return okJsonResult(
-          `Started agent run ${run.id} for task ${run.taskId}.`,
-          { run },
+          `Started agent run ${run.id} for task ${run.taskId}.${suffix}`,
+          { run, stageTransition },
         );
       } catch (err) {
         return formatErrorResult(err);
@@ -1467,6 +1484,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         result: z.string().max(10000).nullable().optional(),
         error: z.string().max(2000).nullable().optional(),
         touchedFiles: z.array(z.string()).optional(),
+        autoAdvance: z.boolean().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -1474,10 +1492,25 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
     async (args) => {
       try {
-        const run = await agentService.completeRun(args);
+        const { run, stageTransition } =
+          await agentService.completeRunWithTransition(args);
+        const notes: string[] = [];
+        if (stageTransition.moved) {
+          notes.push(
+            `Moved ${run.taskId} to "${stageTransition.toColumnTitle ?? stageTransition.toColumnId}" (${stageTransition.taskStatus}).`,
+          );
+        } else if (stageTransition.skippedReason === "missing_column") {
+          notes.push(
+            `Stage auto-advance skipped: target column "test" not found on board.`,
+          );
+        }
+        if (stageTransition.wipWarning) {
+          notes.push(`Warning: ${stageTransition.wipWarning}`);
+        }
+        const suffix = notes.length > 0 ? ` ${notes.join(" ")}` : "";
         return okJsonResult(
-          `Completed agent run ${run.id} (status: ${run.status}).`,
-          { run },
+          `Completed agent run ${run.id} (status: ${run.status}).${suffix}`,
+          { run, stageTransition },
         );
       } catch (err) {
         return formatErrorResult(err);

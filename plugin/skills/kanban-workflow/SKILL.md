@@ -49,7 +49,8 @@ Tasks (`type: "task"`) flow through the Board pipeline stages (e.g., `Backlog` -
   - `tags`: 1–4 short lowercase labels (e.g., `["mcp", "storage"]`).
   - `linkedFiles`: Project-relative paths to affected files (e.g., `["src/server/store.ts"]`).
   - `checklist`: Actionable sub-steps (`{ id, text, done }`).
-- **Moving Tasks**: Use `kanban_move_card({ boardId?, cardId, targetColumnId, targetOrder? })` to advance a task between stages (automatically updates `taskStatus` to match the target stage).
+- **Moving Tasks**: Use `kanban_move_card({ boardId?, cardId, targetColumnId, targetOrder?, actor?: "agent" })` to advance a task between stages (automatically updates `taskStatus` to match the target stage). Pass `actor: "agent"` for agent-initiated moves.
+  - **Never** move a task to `complete` (`done`) without explicit human confirmation.
 - **Stage Actions**: Columns may have user-configured `agent_prompt` or `shell_command` actions triggered from the UI. `shell_command` execution (`kanban_run_shell_action`) and column editing (`kanban_save_columns`) are UI-only.
 
 ---
@@ -81,8 +82,9 @@ Kanban Gravity separates **project-general** threads (`conversationId: "project:
 
 Track significant implementation work on a **task** (runs cannot be started on ideas, notes, or archived cards):
 
-1. **Start**: `agent_start_run({ boardId?, taskId, agentSessionId?, conversationId?, summary? })` -> creates a `running` run.
+1. **Start**: `agent_start_run({ boardId?, taskId, agentSessionId?, conversationId?, summary?, autoAdvance? })` -> creates a `running` run and automatically advances tasks in `backlog`/`plan` to `develop` (`taskStatus: "in_progress"`), unless `autoAdvance: false` or the task is already further ahead.
 2. **Progress**: `agent_update_run({ boardId?, runId, status?, summary?, touchedFiles?, error? })` -> updates `summary`, `touchedFiles`, or status (`queued` | `running` | `blocked`).
-3. **Complete**: `agent_complete_run({ boardId?, runId, status?, summary, result?, error?, touchedFiles? })` -> transitions to `awaiting_review` (default) or `failed`.
-   - `AgentRun` status is independent of `taskStatus`: completing a run does **not** mark the task `done` or auto-approve the run. Only the user can approve a run in the UI (`Approve` / `Request changes`).
-4. **Blockers**: If stuck on missing input, credentials, or external dependencies, call `agent_report_blocker({ boardId?, runId?, taskId, blockerReason, summary? })` to flag both the task and the active run as `blocked`.
+3. **Complete**: `agent_complete_run({ boardId?, runId, status?, summary, result?, error?, touchedFiles?, autoAdvance? })` -> transitions to `awaiting_review` (default) or `failed`.
+   - When `status` is `awaiting_review`, tasks in `backlog`/`plan`/`develop` automatically advance to `test` (`taskStatus: "review"`), unless `autoAdvance: false`, another run is still active on the task, or the column is missing. Failed runs never advance the card.
+   - `AgentRun` status is independent of `taskStatus`: completing a run does **not** mark the task `done` (`complete`) or auto-approve the run. Only the user can approve a run in the UI (`Approve` / `Request changes`).
+4. **Blockers**: If stuck on missing input, credentials, or external dependencies, call `agent_report_blocker({ boardId?, runId?, taskId, blockerReason, summary? })` to flag both the task and the active run as `blocked` without advancing the column.

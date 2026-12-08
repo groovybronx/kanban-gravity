@@ -444,18 +444,19 @@ describe("Kanban Gravity V1 Acceptance Tests (A–I)", () => {
         (completed.structuredContent as { run: { status: string } }).run.status,
       ).toBe("awaiting_review");
 
-      // Task status remains independent (not auto-done)
+      // Task advances to Test (review) but remains independent of done/approved
       const taskAfterComplete = await client.callTool({
         name: "card_get",
         arguments: { cardId: taskId },
       });
-      expect(
-        (
-          taskAfterComplete.structuredContent as {
-            card: { taskStatus: string };
-          }
-        ).card.taskStatus,
-      ).toBe("todo");
+      const cardAfterComplete = (
+        taskAfterComplete.structuredContent as {
+          card: { columnId: string; taskStatus: string };
+        }
+      ).card;
+      expect(cardAfterComplete.columnId).toBe("test");
+      expect(cardAfterComplete.taskStatus).toBe("review");
+      expect(cardAfterComplete.taskStatus).not.toBe("done");
 
       const approved = await client.callTool({
         name: "agent_approve_run",

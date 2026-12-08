@@ -7,6 +7,10 @@ import type {
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../store.js";
 import type { ActivityService } from "./ActivityService.js";
+import {
+  advanceTaskStageInBoard,
+  type StageTransitionResult,
+} from "./taskStageTransition.js";
 
 export interface StartAgentRunInput {
   boardId?: string;
@@ -14,6 +18,7 @@ export interface StartAgentRunInput {
   agentSessionId?: string | null;
   conversationId?: string | null;
   summary?: string;
+  autoAdvance?: boolean;
 }
 
 export interface UpdateAgentRunInput {
@@ -33,6 +38,7 @@ export interface CompleteAgentRunInput {
   result?: string | null;
   error?: string | null;
   touchedFiles?: string[];
+  autoAdvance?: boolean;
 }
 
 export interface ReportBlockerInput {
@@ -53,6 +59,13 @@ export class AgentService {
   }
 
   public async startRun(input: StartAgentRunInput): Promise<AgentRun> {
+    const { run } = await this.startRunWithTransition(input);
+    return run;
+  }
+
+  public async startRunWithTransition(
+    input: StartAgentRunInput,
+  ): Promise<{ run: AgentRun; stageTransition: StageTransitionResult }> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const task = board.cards.find((c) => c.id === input.taskId);
@@ -116,7 +129,21 @@ export class AgentService {
         now,
       );
 
-      return run;
+      const stageTransition: StageTransitionResult =
+        input.autoAdvance === false
+          ? {
+              moved: false,
+              fromColumnId: task.columnId,
+              toColumnId: task.columnId,
+              taskStatus: task.taskStatus,
+              skippedReason: "opted_out",
+            }
+          : advanceTaskStageInBoard(board, task, "develop", {
+              actor: "agent",
+              now,
+            });
+
+      return { run, stageTransition };
     });
   }
 
@@ -164,6 +191,13 @@ export class AgentService {
   }
 
   public async completeRun(input: CompleteAgentRunInput): Promise<AgentRun> {
+    const { run } = await this.completeRunWithTransition(input);
+    return run;
+  }
+
+  public async completeRunWithTransition(
+    input: CompleteAgentRunInput,
+  ): Promise<{ run: AgentRun; stageTransition: StageTransitionResult }> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const run = board.agentRuns.find((r) => r.id === input.runId);
@@ -215,7 +249,55 @@ export class AgentService {
         now,
       );
 
-      return run;
+      const task = board.cards.find((c) => c.id === run.taskId);
+      let stageTransition: StageTransitionResult;
+      if (!task || task.type !== "task" || task.archivedAt !== null) {
+        stageTransition = {
+          moved: false,
+          fromColumnId: task?.columnId ?? "",
+          toColumnId: task?.columnId ?? "",
+          taskStatus: task?.taskStatus ?? "todo",
+          skippedReason: "opted_out",
+        };
+      } else if (input.autoAdvance === false) {
+        stageTransition = {
+          moved: false,
+          fromColumnId: task.columnId,
+          toColumnId: task.columnId,
+          taskStatus: task.taskStatus,
+          skippedReason: "opted_out",
+        };
+      } else if (targetStatus === "failed") {
+        stageTransition = {
+          moved: false,
+          fromColumnId: task.columnId,
+          toColumnId: task.columnId,
+          taskStatus: task.taskStatus,
+          skippedReason: "run_failed",
+        };
+      } else if (
+        board.agentRuns.some(
+          (r) =>
+            r.taskId === task.id &&
+            r.id !== run.id &&
+            (r.status === "running" || r.status === "queued"),
+        )
+      ) {
+        stageTransition = {
+          moved: false,
+          fromColumnId: task.columnId,
+          toColumnId: task.columnId,
+          taskStatus: task.taskStatus,
+          skippedReason: "concurrent_active_run",
+        };
+      } else {
+        stageTransition = advanceTaskStageInBoard(board, task, "test", {
+          actor: "agent",
+          now,
+        });
+      }
+
+      return { run, stageTransition };
     });
   }
 
