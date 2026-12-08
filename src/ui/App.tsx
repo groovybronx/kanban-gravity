@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AgentTarget, Card, CardType } from "../shared/types.js";
+import { computeNotificationCounts } from "../shared/notifications.js";
 import { ActionsTab } from "./components/ActionsTab.js";
+import { ActivityTimelineTab } from "./components/ActivityTimelineTab.js";
 import { BoardSettingsModal, NewCardModal } from "./components/BoardModals.js";
 import { BoardTab } from "./components/BoardTab.js";
 import { CardModal } from "./components/CardModal.js";
@@ -14,7 +16,13 @@ import { useKanbanApp } from "./hooks/useKanbanApp.js";
 import { STAGE_COLORS } from "./theme.js";
 
 type ActiveTab =
-  "overview" | "board" | "ideas" | "conversations" | "actions" | "history";
+  | "overview"
+  | "board"
+  | "ideas"
+  | "conversations"
+  | "activity"
+  | "actions"
+  | "history";
 type BoardLayout = "lanes" | "list";
 
 export function App() {
@@ -299,8 +307,7 @@ export function App() {
                 Ideas &amp; Notes{" "}
                 <span className="kg-tab-count">
                   {libraryCount +
-                    board.decisions.filter((d) => d.status === "proposed")
-                      .length}
+                    computeNotificationCounts(board).proposedDecisions}
                 </span>
               </button>
               <button
@@ -309,20 +316,72 @@ export function App() {
                 onClick={() => setActiveTab("conversations")}
               >
                 Conversations
-                {board.pendingInstructions.filter(
-                  (ins) => ins.status === "queued" || ins.status === "failed",
-                ).length > 0 && (
-                  <span className="kg-tab-count">
-                    {
-                      board.pendingInstructions.filter(
-                        (ins) =>
-                          ins.status === "queued" || ins.status === "failed",
-                      ).length
-                    }
+                {computeNotificationCounts(board).pendingInstructions > 0 && (
+                  <span className="kg-tab-count kg-badge-amber">
+                    {computeNotificationCounts(board).pendingInstructions}
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                className={`kg-tab ${activeTab === "activity" ? "active" : ""}`}
+                onClick={() => setActiveTab("activity")}
+              >
+                Activity{" "}
+                <span className="kg-tab-count">
+                  {board.activityEvents.length}
+                </span>
+              </button>
             </nav>
+            {(() => {
+              const notices = computeNotificationCounts(board);
+              if (notices.totalAttention === 0) return null;
+              const blockedTotal = notices.blockedTasks + notices.blockedRuns;
+              return (
+                <div
+                  className="kg-attention-bar"
+                  aria-label="In-app notifications"
+                >
+                  {notices.awaitingReviewRuns > 0 && (
+                    <button
+                      type="button"
+                      className="chip chip-amber kg-attention-badge"
+                      onClick={() => setActiveTab("overview")}
+                    >
+                      {notices.awaitingReviewRuns} awaiting review
+                    </button>
+                  )}
+                  {blockedTotal > 0 && (
+                    <button
+                      type="button"
+                      className="chip chip-rose kg-attention-badge"
+                      onClick={() => setActiveTab("overview")}
+                    >
+                      {blockedTotal} blocked
+                    </button>
+                  )}
+                  {notices.proposedDecisions > 0 && (
+                    <button
+                      type="button"
+                      className="chip chip-violet kg-attention-badge"
+                      onClick={() => setActiveTab("ideas")}
+                    >
+                      {notices.proposedDecisions} proposed
+                    </button>
+                  )}
+                  {notices.failedInstructions > 0 && (
+                    <button
+                      type="button"
+                      className="chip chip-rose kg-attention-badge"
+                      onClick={() => setActiveTab("conversations")}
+                    >
+                      {notices.failedInstructions} failed instruction
+                      {notices.failedInstructions === 1 ? "" : "s"}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </header>
 
           <main className="kg-main">
@@ -446,6 +505,13 @@ export function App() {
 
             {activeTab === "history" && (
               <HistoryTab board={board} onSelectCard={setSelectedCardId} />
+            )}
+
+            {activeTab === "activity" && (
+              <ActivityTimelineTab
+                board={board}
+                onSelectCard={setSelectedCardId}
+              />
             )}
           </main>
 

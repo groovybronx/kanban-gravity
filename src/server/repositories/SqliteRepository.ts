@@ -121,6 +121,8 @@ CREATE TABLE IF NOT EXISTS pending_instructions (
   delivered_at TEXT,
   acknowledged_at TEXT,
   retry_count INTEGER NOT NULL DEFAULT 0,
+  last_attempt_at TEXT,
+  next_retry_at TEXT,
   error TEXT,
   seq INTEGER NOT NULL,
   PRIMARY KEY (board_id, id),
@@ -418,6 +420,27 @@ export class SqliteRepository implements StoreRepository {
         ) {
           db.exec("ALTER TABLE decisions ADD COLUMN category TEXT;");
         }
+        const instructionColumns = db
+          .prepare("PRAGMA table_info(pending_instructions)")
+          .all() as SqlRow[];
+        if (
+          !instructionColumns.some(
+            (col) => asString(col["name"]) === "last_attempt_at",
+          )
+        ) {
+          db.exec(
+            "ALTER TABLE pending_instructions ADD COLUMN last_attempt_at TEXT;",
+          );
+        }
+        if (
+          !instructionColumns.some(
+            (col) => asString(col["name"]) === "next_retry_at",
+          )
+        ) {
+          db.exec(
+            "ALTER TABLE pending_instructions ADD COLUMN next_retry_at TEXT;",
+          );
+        }
         db.exec("COMMIT;");
       } catch (migErr) {
         db.exec("ROLLBACK;");
@@ -598,6 +621,8 @@ export class SqliteRepository implements StoreRepository {
         deliveredAt: asNullableString(row["delivered_at"]),
         acknowledgedAt: asNullableString(row["acknowledged_at"]),
         retryCount: asNumber(row["retry_count"]),
+        lastAttemptAt: asNullableString(row["last_attempt_at"]),
+        nextRetryAt: asNullableString(row["next_retry_at"]),
         error: asNullableString(row["error"]),
       }));
 
@@ -759,8 +784,8 @@ export class SqliteRepository implements StoreRepository {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertIns = db.prepare(
-      `INSERT INTO pending_instructions (id, board_id, task_id, conversation_id, content, status, created_at, delivered_at, acknowledged_at, retry_count, error, seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO pending_instructions (id, board_id, task_id, conversation_id, content, status, created_at, delivered_at, acknowledged_at, retry_count, last_attempt_at, next_retry_at, error, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertDec = db.prepare(
       `INSERT INTO decisions (id, board_id, title, description, rationale, category, status, proposed_by, approved_by, superseded_by_id, tags_json, created_at, updated_at, seq)
@@ -891,6 +916,8 @@ export class SqliteRepository implements StoreRepository {
           ins.deliveredAt,
           ins.acknowledgedAt,
           ins.retryCount,
+          ins.lastAttemptAt,
+          ins.nextRetryAt,
           ins.error,
           seq,
         );

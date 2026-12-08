@@ -1,4 +1,8 @@
 import crypto from "node:crypto";
+import {
+  type ActivityActorCategory,
+  filterActivityEvents,
+} from "../../shared/activity.js";
 import type {
   ActivityEvent,
   ActivityEventType,
@@ -63,17 +67,26 @@ export class ActivityService {
   }
 
   /**
-   * List recent `ActivityEvent` entries for a board, optionally filtered by `cardId`.
+   * List recent `ActivityEvent` entries for a board with optional filters.
    */
   public async listEvents(
     boardId?: string,
-    options?: { cardId?: string; limit?: number },
+    options?: {
+      cardId?: string;
+      actor?: string;
+      actorCategory?: ActivityActorCategory;
+      eventType?: ActivityEventType;
+      limit?: number;
+    },
   ): Promise<ActivityEvent[]> {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
-    const filtered = options?.cardId
-      ? board.activityEvents.filter((evt) => evt.cardId === options.cardId)
-      : board.activityEvents;
+    const filtered = filterActivityEvents(board.activityEvents, {
+      cardId: options?.cardId ?? "all",
+      actor: options?.actor,
+      actorCategory: options?.actorCategory ?? "all",
+      eventType: options?.eventType ?? "all",
+    });
     const limit = options?.limit ?? 100;
     return filtered.slice(0, Math.max(1, limit));
   }

@@ -167,11 +167,11 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/ui/components/ActivityTimelineTab.tsx` (new), `src/ui/hooks/useKanbanApp.ts`, `src/server/services/ActivityService.ts`.
 - **Tasks:**
-  - [ ] Build dedicated `ActivityTimelineTab.tsx` with filters by actor (`user | agent | system`), event type, and card.
-  - [ ] Add in-app notification badges for `Awaiting Review` runs, `Blocked` tasks, and `Proposed` decisions.
-  - [ ] Improve `PendingInstruction` retry/backoff and delivery diagnostics.
+  - [x] Build dedicated `ActivityTimelineTab.tsx` with filters by actor (`user | agent | system`), event type, and card.
+  - [x] Add in-app notification badges for `Awaiting Review` runs, `Blocked` tasks, and `Proposed` decisions.
+  - [x] Improve `PendingInstruction` retry/backoff and delivery diagnostics.
 - **Validation:**
-  - [ ] Activity filtering and notification state tests pass.
+  - [x] Activity filtering and notification state tests pass.
 
 ### Step P2.4 — Git Integration (Read-Only Context & Branch/Commit Linking)
 

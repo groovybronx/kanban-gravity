@@ -20,7 +20,10 @@ export interface ConversationsTabProps {
   onSelectCard: (cardId: string) => void;
   onSendMessage: (input: SendConversationMessageInput) => Promise<unknown>;
   onQueueInstruction: (input: QueueInstructionInput) => Promise<unknown>;
-  onRetryInstruction: (instructionId: string) => Promise<unknown>;
+  onRetryInstruction: (
+    instructionId: string,
+    options?: { force?: boolean },
+  ) => Promise<unknown>;
   onAcknowledgeInstruction: (instructionId: string) => Promise<unknown>;
 }
 
@@ -544,16 +547,29 @@ export function ConversationsTab({
                       )}
                     </div>
                     <div className="kg-card-moves">
-                      {(ins.status === "queued" || ins.status === "failed") && (
-                        <button
-                          type="button"
-                          className="kg-btn kg-btn-sm"
-                          disabled={isMutating}
-                          onClick={() => onRetryInstruction(ins.id)}
-                        >
-                          Retry delivery
-                        </button>
-                      )}
+                      {(ins.status === "queued" || ins.status === "failed") &&
+                        (() => {
+                          const cooldownActive = Boolean(
+                            ins.nextRetryAt &&
+                            Date.parse(ins.nextRetryAt) > Date.now(),
+                          );
+                          return (
+                            <button
+                              type="button"
+                              className="kg-btn kg-btn-sm"
+                              disabled={isMutating}
+                              onClick={() =>
+                                onRetryInstruction(ins.id, {
+                                  force: cooldownActive,
+                                })
+                              }
+                            >
+                              {cooldownActive
+                                ? "Force retry"
+                                : "Retry delivery"}
+                            </button>
+                          );
+                        })()}
                       {(ins.status === "queued" ||
                         ins.status === "delivered") && (
                         <button
@@ -573,6 +589,19 @@ export function ConversationsTab({
                   )}
                   <div className="kg-instruction-meta kg-muted">
                     <span>Created {formatRelativeTime(ins.createdAt)}</span>
+                    {ins.lastAttemptAt && (
+                      <span>
+                        · Last attempt {formatRelativeTime(ins.lastAttemptAt)}
+                      </span>
+                    )}
+                    {ins.nextRetryAt && (
+                      <span>
+                        · Next retry{" "}
+                        {Date.parse(ins.nextRetryAt) > Date.now()
+                          ? formatRelativeTime(ins.nextRetryAt)
+                          : "ready"}
+                      </span>
+                    )}
                     {ins.deliveredAt && (
                       <span>
                         · Delivered {formatRelativeTime(ins.deliveredAt)}

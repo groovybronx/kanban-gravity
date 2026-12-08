@@ -11,6 +11,23 @@ import type { ActivityService } from "./ActivityService.js";
 
 const MAX_MESSAGES = 1000;
 const MAX_PENDING_INSTRUCTIONS = 500;
+const INSTRUCTION_BASE_RETRY_MS = 30_000;
+const INSTRUCTION_MAX_RETRY_MS = 15 * 60_000;
+
+/**
+ * Compute the next retry timestamp using capped exponential backoff.
+ */
+export function computeInstructionNextRetryAt(
+  retryCount: number,
+  nowMs: number,
+): string {
+  const exponent = Math.max(0, retryCount - 1);
+  const delayMs = Math.min(
+    INSTRUCTION_BASE_RETRY_MS * Math.pow(2, exponent),
+    INSTRUCTION_MAX_RETRY_MS,
+  );
+  return new Date(nowMs + delayMs).toISOString();
+}
 
 export interface AddMessageInput {
   boardId?: string;
@@ -149,6 +166,8 @@ export class ConversationService {
         deliveredAt: null,
         acknowledgedAt: null,
         retryCount: 0,
+        lastAttemptAt: null,
+        nextRetryAt: null,
         error: null,
       };
 
@@ -214,6 +233,8 @@ export class ConversationService {
       const now = new Date().toISOString();
       ins.status = "delivered";
       ins.deliveredAt = now;
+      ins.lastAttemptAt = now;
+      ins.nextRetryAt = null;
       ins.error = null;
       board.updatedAt = now;
 
@@ -257,6 +278,10 @@ export class ConversationService {
       if (!ins.deliveredAt) {
         ins.deliveredAt = now;
       }
+      if (!ins.lastAttemptAt) {
+        ins.lastAttemptAt = now;
+      }
+      ins.nextRetryAt = null;
       ins.error = null;
       board.updatedAt = now;
 
@@ -300,8 +325,29 @@ export class ConversationService {
       const now = new Date().toISOString();
       ins.status = "failed";
       ins.retryCount += 1;
+      ins.lastAttemptAt = now;
+      ins.nextRetryAt = computeInstructionNextRetryAt(
+        ins.retryCount,
+        Date.parse(now),
+      );
       ins.error = (error.trim() || "Delivery failed").slice(0, 2000);
       board.updatedAt = now;
+
+      this.activity.appendEvent(
+        board,
+        {
+          cardId: ins.taskId,
+          eventType: "InstructionFailed",
+          actor: "bridge",
+          payload: {
+            instructionId: ins.id,
+            retryCount: ins.retryCount,
+            nextRetryAt: ins.nextRetryAt,
+          },
+        },
+        now,
+      );
+
       return ins;
     });
   }
