@@ -62,7 +62,7 @@ export function CardItem({
     <article
       draggable={Boolean(onDragStart)}
       onDragStart={onDragStart ? (e) => onDragStart(e, card.id) : undefined}
-      className="kg-card"
+      className="kg-card kg-card-tinted"
       style={cardStyle}
       onClick={() => onSelect(card.id)}
     >
