@@ -1536,7 +1536,11 @@ html[data-theme="light"] .kg-link-btn {
 
 /* --- DDD-09: Attention Badges & Activity Timeline --- */
 .kg-badge-amber {
-  color: #fbbf24;
+  color: #fbcb58;
+}
+
+html[data-theme="light"] .kg-badge-amber {
+  color: #b45309;
 }
 
 .kg-attention-bar {
@@ -1577,4 +1581,11 @@ html[data-theme="light"] .kg-link-btn {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.kg-timeline-payload-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

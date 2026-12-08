@@ -53,6 +53,7 @@ export function App() {
     nonce: number;
   } | null>(null);
   const [conversationFocusNonce, setConversationFocusNonce] = useState(0);
+  const [knowledgeFocusNonce, setKnowledgeFocusNonce] = useState(0);
   const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const board = kanban.view?.board ?? null;
@@ -336,7 +337,6 @@ export function App() {
             {(() => {
               const notices = computeNotificationCounts(board);
               if (notices.totalAttention === 0) return null;
-              const blockedTotal = notices.blockedTasks + notices.blockedRuns;
               return (
                 <div
                   className="kg-attention-bar"
@@ -351,32 +351,38 @@ export function App() {
                       {notices.awaitingReviewRuns} awaiting review
                     </button>
                   )}
-                  {blockedTotal > 0 && (
+                  {notices.blockedTotal > 0 && (
                     <button
                       type="button"
                       className="chip chip-rose kg-attention-badge"
                       onClick={() => setActiveTab("overview")}
                     >
-                      {blockedTotal} blocked
+                      {notices.blockedTotal} blocked
                     </button>
                   )}
                   {notices.proposedDecisions > 0 && (
                     <button
                       type="button"
                       className="chip chip-violet kg-attention-badge"
-                      onClick={() => setActiveTab("ideas")}
+                      onClick={() => {
+                        setActiveTab("ideas");
+                        setKnowledgeFocusNonce((n) => n + 1);
+                      }}
                     >
                       {notices.proposedDecisions} proposed
                     </button>
                   )}
-                  {notices.failedInstructions > 0 && (
+                  {notices.pendingInstructions > 0 && (
                     <button
                       type="button"
-                      className="chip chip-rose kg-attention-badge"
+                      className={`chip ${notices.failedInstructions > 0 ? "chip-rose" : "chip-amber"} kg-attention-badge`}
                       onClick={() => setActiveTab("conversations")}
                     >
-                      {notices.failedInstructions} failed instruction
-                      {notices.failedInstructions === 1 ? "" : "s"}
+                      {notices.pendingInstructions} pending instruction
+                      {notices.pendingInstructions === 1 ? "" : "s"}
+                      {notices.failedInstructions > 0
+                        ? ` (${notices.failedInstructions} failed)`
+                        : ""}
                     </button>
                   )}
                 </div>
@@ -467,6 +473,7 @@ export function App() {
                 board={board}
                 isMutating={kanban.isMutating}
                 focusedDecision={focusedDecision}
+                focusKnowledgeNonce={knowledgeFocusNonce}
                 onSelectCard={setSelectedCardId}
                 onNewCard={() => handleOpenNewCard(undefined, "idea")}
                 onUpdateCard={kanban.updateCard}
@@ -509,6 +516,7 @@ export function App() {
 
             {activeTab === "activity" && (
               <ActivityTimelineTab
+                key={board.id}
                 board={board}
                 onSelectCard={setSelectedCardId}
               />

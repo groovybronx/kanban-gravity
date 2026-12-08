@@ -8,7 +8,10 @@ import {
   classifyActivityActor,
   filterActivityEvents,
 } from "../src/shared/activity.js";
-import { computeNotificationCounts } from "../src/shared/notifications.js";
+import {
+  computeNotificationCounts,
+  getActiveBlockedRuns,
+} from "../src/shared/notifications.js";
 import type { ActivityEvent, Board } from "../src/shared/types.js";
 
 describe("Activity filtering & Notification state", () => {
@@ -27,7 +30,7 @@ describe("Activity filtering & Notification state", () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it("classifies actors into user, agent, and system categories", () => {
+  it("classifies actors into user, agent, and system categories (including AgentRun events with custom session IDs)", () => {
     expect(classifyActivityActor("system")).toBe("system");
     expect(classifyActivityActor("bridge")).toBe("system");
     expect(classifyActivityActor("")).toBe("system");
@@ -36,9 +39,16 @@ describe("Activity filtering & Notification state", () => {
     expect(classifyActivityActor("mcp")).toBe("agent");
     expect(classifyActivityActor("david")).toBe("user");
     expect(classifyActivityActor("user")).toBe("user");
+    // Custom session IDs on AgentRun* events must still classify as agent
+    expect(classifyActivityActor("conv-abc-123", "AgentRunStarted")).toBe(
+      "agent",
+    );
+    expect(classifyActivityActor("session-xyz", "AgentRunBlocked")).toBe(
+      "agent",
+    );
   });
 
-  it("filters ActivityEvent records by actorCategory, eventType, cardId, and search", () => {
+  it("filters ActivityEvent records by actorCategory, eventType, cardScope/cardId, and search without sentinel collisions", () => {
     const events: ActivityEvent[] = [
       {
         id: "evt-1",
@@ -54,7 +64,7 @@ describe("Activity filtering & Notification state", () => {
         projectId: "board-1",
         cardId: "KBG-1",
         eventType: "AgentRunCompleted",
-        actor: "agent",
+        actor: "custom-session-id",
         payload: { summary: "Implemented tests" },
         createdAt: "2026-12-09T00:01:00.000Z",
       },
@@ -67,11 +77,29 @@ describe("Activity filtering & Notification state", () => {
         payload: { instructionId: "ins-1" },
         createdAt: "2026-12-09T00:02:00.000Z",
       },
+      {
+        id: "evt-4",
+        projectId: "board-1",
+        cardId: "all",
+        eventType: "CardCreated",
+        actor: "david",
+        payload: {},
+        createdAt: "2026-12-09T00:03:00.000Z",
+      },
+      {
+        id: "evt-5",
+        projectId: "board-1",
+        cardId: "__none__",
+        eventType: "CardCreated",
+        actor: "david",
+        payload: {},
+        createdAt: "2026-12-09T00:04:00.000Z",
+      },
     ];
 
     expect(
       filterActivityEvents(events, { actorCategory: "user" }).map((e) => e.id),
-    ).toEqual(["evt-1"]);
+    ).toEqual(["evt-1", "evt-4", "evt-5"]);
     expect(
       filterActivityEvents(events, { actorCategory: "agent" }).map((e) => e.id),
     ).toEqual(["evt-2"]);
@@ -86,11 +114,27 @@ describe("Activity filtering & Notification state", () => {
       ),
     ).toEqual(["evt-2"]);
     expect(
-      filterActivityEvents(events, { cardId: "KBG-1" }).map((e) => e.id),
+      filterActivityEvents(events, { cardScope: "card", cardId: "KBG-1" }).map(
+        (e) => e.id,
+      ),
     ).toEqual(["evt-1", "evt-2"]);
     expect(
-      filterActivityEvents(events, { cardId: "__none__" }).map((e) => e.id),
+      filterActivityEvents(events, { cardScope: "project_wide" }).map(
+        (e) => e.id,
+      ),
     ).toEqual(["evt-3"]);
+    // Literal IDs "all" and "__none__" match exact cards without colliding with filter modes
+    expect(
+      filterActivityEvents(events, { cardScope: "card", cardId: "all" }).map(
+        (e) => e.id,
+      ),
+    ).toEqual(["evt-4"]);
+    expect(
+      filterActivityEvents(events, {
+        cardScope: "card",
+        cardId: "__none__",
+      }).map((e) => e.id),
+    ).toEqual(["evt-5"]);
     expect(
       filterActivityEvents(events, { search: "implemented" }).map((e) => e.id),
     ).toEqual(["evt-2"]);
@@ -106,12 +150,17 @@ describe("Activity filtering & Notification state", () => {
     await activity.recordEvent({
       cardId: "KBG-1",
       eventType: "AgentRunStarted",
-      actor: "agent",
+      actor: "session-999",
     });
     await activity.recordEvent({
       cardId: null,
       eventType: "InstructionDelivered",
       actor: "bridge",
+    });
+    await activity.recordEvent({
+      cardId: "all",
+      eventType: "CardUpdated",
+      actor: "user",
     });
 
     const agentEvents = await activity.listEvents(undefined, {
@@ -126,9 +175,15 @@ describe("Activity filtering & Notification state", () => {
     });
     expect(systemEvents).toHaveLength(1);
     expect(systemEvents[0]?.actor).toBe("bridge");
+
+    const exactAllCardEvents = await activity.listEvents(undefined, {
+      cardId: "all",
+    });
+    expect(exactAllCardEvents).toHaveLength(1);
+    expect(exactAllCardEvents[0]?.cardId).toBe("all");
   });
 
-  it("computes notification counts for awaiting review, blocked, proposed, and pending instructions", async () => {
+  it("computes deduplicated notification counts across blocked tasks/runs, awaiting review, proposed decisions, and instructions", async () => {
     const data = await repo.read();
     const board = data.boards[0] as Board;
 
@@ -192,6 +247,64 @@ describe("Activity filtering & Notification state", () => {
         createdAt: now,
         updatedAt: now,
       },
+      {
+        id: "KBG-903",
+        type: "task",
+        columnId: "develop",
+        order: 2,
+        title: "Unblocked task with historical blocked run",
+        description: "",
+        priority: "medium",
+        tags: [],
+        category: null,
+        linkedFiles: [],
+        linkedCardIds: [],
+        checklist: [],
+        notes: "",
+        ideaStatus: "inbox",
+        explorationNotes: "",
+        noteStatus: "active",
+        pinned: false,
+        favorite: false,
+        taskStatus: "in_progress",
+        blocked: false,
+        blockerReason: null,
+        dueDate: null,
+        assignee: null,
+        acceptanceCriteria: "",
+        archivedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "KBG-904",
+        type: "task",
+        columnId: "develop",
+        order: 3,
+        title: "Task with run blocked via status update without blockerReason",
+        description: "",
+        priority: "medium",
+        tags: [],
+        category: null,
+        linkedFiles: [],
+        linkedCardIds: [],
+        checklist: [],
+        notes: "",
+        ideaStatus: "inbox",
+        explorationNotes: "",
+        noteStatus: "active",
+        pinned: false,
+        favorite: false,
+        taskStatus: "in_progress",
+        blocked: false,
+        blockerReason: null,
+        dueDate: null,
+        assignee: null,
+        acceptanceCriteria: "",
+        archivedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
     );
 
     board.agentRuns.push(
@@ -217,11 +330,41 @@ describe("Activity filtering & Notification state", () => {
         agentSessionId: null,
         status: "blocked",
         startedAt: now,
-        completedAt: null,
-        summary: "Blocked run",
+        completedAt: now,
+        summary: "Blocked run on KBG-901 (deduplicated with KBG-901)",
         result: null,
         error: null,
         blockerReason: "Missing env",
+        touchedFiles: [],
+        conversationId: null,
+      },
+      {
+        id: "run-3",
+        projectId: board.id,
+        taskId: "KBG-903",
+        agentSessionId: null,
+        status: "blocked",
+        startedAt: now,
+        completedAt: now,
+        summary: "Historical blocked run whose task was unblocked",
+        result: null,
+        error: null,
+        blockerReason: "Resolved earlier",
+        touchedFiles: [],
+        conversationId: null,
+      },
+      {
+        id: "run-4",
+        projectId: board.id,
+        taskId: "KBG-904",
+        agentSessionId: null,
+        status: "blocked",
+        startedAt: now,
+        completedAt: null,
+        summary: "Blocked via updateRun without blockerReason",
+        result: null,
+        error: null,
+        blockerReason: null,
         touchedFiles: [],
         conversationId: null,
       },
@@ -293,15 +436,21 @@ describe("Activity filtering & Notification state", () => {
       },
     );
 
+    expect(getActiveBlockedRuns(board).map((r) => r.id)).toEqual([
+      "run-2",
+      "run-4",
+    ]);
+
     const counts = computeNotificationCounts(board);
     expect(counts).toEqual({
       awaitingReviewRuns: 1,
       blockedTasks: 1,
-      blockedRuns: 1,
+      blockedRuns: 2,
+      blockedTotal: 2, // distinct tasks: KBG-901 and KBG-904
       proposedDecisions: 1,
       pendingInstructions: 2,
       failedInstructions: 1,
-      totalAttention: 6,
+      totalAttention: 6, // 1 awaiting + 2 blockedTotal + 1 proposed + 2 instructions
     });
   });
 });

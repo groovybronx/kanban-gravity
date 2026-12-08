@@ -9,6 +9,7 @@ import {
   computeInstructionNextRetryAt,
   ConversationService,
 } from "../src/server/services/ConversationService.js";
+import { formatRetryCooldown } from "../src/ui/theme.js";
 
 describe("PendingInstruction retry/backoff & SQLite migration", () => {
   let tempDir: string;
@@ -41,6 +42,26 @@ describe("PendingInstruction retry/backoff & SQLite migration", () => {
     expect(computeInstructionNextRetryAt(10, baseMs)).toBe(
       "2026-12-09T00:15:00.000Z",
     );
+  });
+
+  it("formats future and expired retry deadlines accurately", () => {
+    const nowMs = Date.parse("2026-12-09T00:00:00.000Z");
+    expect(formatRetryCooldown("2026-12-09T00:00:25.000Z", nowMs)).toEqual({
+      isCoolingDown: true,
+      label: "Retry available in 25s",
+    });
+    expect(formatRetryCooldown("2026-12-09T00:02:05.000Z", nowMs)).toEqual({
+      isCoolingDown: true,
+      label: "Retry available in 2m 5s",
+    });
+    expect(formatRetryCooldown("2026-12-08T23:59:59.000Z", nowMs)).toEqual({
+      isCoolingDown: false,
+      label: "Retry available",
+    });
+    expect(formatRetryCooldown(null, nowMs)).toEqual({
+      isCoolingDown: false,
+      label: "Retry available",
+    });
   });
 
   it("records lastAttemptAt, nextRetryAt, and InstructionFailed event on failInstruction, then resets on delivery/ack", async () => {

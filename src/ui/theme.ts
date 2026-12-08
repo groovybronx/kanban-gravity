@@ -118,3 +118,33 @@ export function formatRelativeTime(isoDate: string): string {
   const days = Math.floor(hrs / 24);
   return `${days}d ago`;
 }
+
+export interface RetryCooldownDisplay {
+  isCoolingDown: boolean;
+  label: string;
+}
+
+/**
+ * Format an instruction's `nextRetryAt` deadline into an explicit manual-retry diagnostic.
+ */
+export function formatRetryCooldown(
+  nextRetryAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): RetryCooldownDisplay {
+  if (!nextRetryAt) {
+    return { isCoolingDown: false, label: "Retry available" };
+  }
+  const targetMs = Date.parse(nextRetryAt);
+  if (Number.isNaN(targetMs) || targetMs <= nowMs) {
+    return { isCoolingDown: false, label: "Retry available" };
+  }
+  const remainingSec = Math.ceil((targetMs - nowMs) / 1000);
+  const duration =
+    remainingSec < 60
+      ? `${remainingSec}s`
+      : `${Math.floor(remainingSec / 60)}m ${remainingSec % 60}s`;
+  return {
+    isCoolingDown: true,
+    label: `Retry available in ${duration}`,
+  };
+}

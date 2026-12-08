@@ -82,7 +82,8 @@ export class ActivityService {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
     const filtered = filterActivityEvents(board.activityEvents, {
-      cardId: options?.cardId ?? "all",
+      cardScope: options?.cardId !== undefined ? "card" : "all",
+      cardId: options?.cardId,
       actor: options?.actor,
       actorCategory: options?.actorCategory ?? "all",
       eventType: options?.eventType ?? "all",

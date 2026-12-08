@@ -831,7 +831,7 @@ export function useKanbanApp() {
       ) {
         pushToast(
           "Retry cooldown active",
-          `Next automatic retry at ${new Date(instruction.nextRetryAt).toLocaleTimeString()}.`,
+          `Retry available at ${new Date(instruction.nextRetryAt).toLocaleTimeString()} (use Force retry to override).`,
           "amber",
         );
         return null;

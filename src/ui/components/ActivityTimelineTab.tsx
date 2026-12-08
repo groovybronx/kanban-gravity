@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   type ActivityActorCategory,
+  type ActivityCardScope,
   classifyActivityActor,
   filterActivityEvents,
 } from "../../shared/activity.js";
@@ -26,6 +27,26 @@ const ACTOR_CATEGORIES: Array<{
   { value: "system", label: "System" },
 ];
 
+const SELECT_ALL_CARDS = "mode:all";
+const SELECT_PROJECT_WIDE = "mode:project_wide";
+const CARD_VALUE_PREFIX = "card:";
+
+function parseCardSelection(value: string): {
+  cardScope: ActivityCardScope;
+  cardId?: string;
+} {
+  if (value === SELECT_PROJECT_WIDE) {
+    return { cardScope: "project_wide" };
+  }
+  if (value.startsWith(CARD_VALUE_PREFIX)) {
+    return {
+      cardScope: "card",
+      cardId: value.slice(CARD_VALUE_PREFIX.length),
+    };
+  }
+  return { cardScope: "all" };
+}
+
 function actorChipClass(category: ActivityActorCategory): string {
   switch (category) {
     case "user":
@@ -45,7 +66,7 @@ export function ActivityTimelineTab({
     ActivityActorCategory | "all"
   >("all");
   const [eventType, setEventType] = useState<ActivityEventType | "all">("all");
-  const [cardId, setCardId] = useState<string | "all">("all");
+  const [cardSelection, setCardSelection] = useState<string>(SELECT_ALL_CARDS);
   const [search, setSearch] = useState("");
 
   const cardById = useMemo(() => {
@@ -56,27 +77,53 @@ export function ActivityTimelineTab({
     return map;
   }, [board.cards]);
 
+  const cardOptions = useMemo(() => {
+    const options: Array<{ id: string; label: string }> = board.cards.map(
+      (card) => ({
+        id: card.id,
+        label: `${card.id} — ${card.title}`,
+      }),
+    );
+    const seen = new Set(options.map((opt) => opt.id));
+    for (const evt of board.activityEvents) {
+      if (evt.cardId && !seen.has(evt.cardId)) {
+        seen.add(evt.cardId);
+        options.push({
+          id: evt.cardId,
+          label: `${evt.cardId} (deleted)`,
+        });
+      }
+    }
+    return options;
+  }, [board.cards, board.activityEvents]);
+
+  const parsedCardFilter = useMemo(
+    () => parseCardSelection(cardSelection),
+    [cardSelection],
+  );
+
   const filteredEvents = useMemo(
     () =>
       filterActivityEvents(board.activityEvents, {
         actorCategory,
         eventType,
-        cardId,
+        cardScope: parsedCardFilter.cardScope,
+        cardId: parsedCardFilter.cardId,
         search,
       }),
-    [board.activityEvents, actorCategory, eventType, cardId, search],
+    [board.activityEvents, actorCategory, eventType, parsedCardFilter, search],
   );
 
   const hasActiveFilter =
     actorCategory !== "all" ||
     eventType !== "all" ||
-    cardId !== "all" ||
+    cardSelection !== SELECT_ALL_CARDS ||
     search.trim().length > 0;
 
   const resetFilters = () => {
     setActorCategory("all");
     setEventType("all");
-    setCardId("all");
+    setCardSelection(SELECT_ALL_CARDS);
     setSearch("");
   };
 
@@ -140,14 +187,14 @@ export function ActivityTimelineTab({
           <select
             aria-label="Filter by card"
             className="kg-input kg-input-sm"
-            value={cardId}
-            onChange={(e) => setCardId(e.target.value)}
+            value={cardSelection}
+            onChange={(e) => setCardSelection(e.target.value)}
           >
-            <option value="all">All cards</option>
-            <option value="__none__">Project-wide (no card)</option>
-            {board.cards.map((card) => (
-              <option key={card.id} value={card.id}>
-                {card.id} — {card.title}
+            <option value={SELECT_ALL_CARDS}>All cards</option>
+            <option value={SELECT_PROJECT_WIDE}>Project-wide (no card)</option>
+            {cardOptions.map((opt) => (
+              <option key={opt.id} value={`${CARD_VALUE_PREFIX}${opt.id}`}>
+                {opt.label}
               </option>
             ))}
           </select>
@@ -172,7 +219,7 @@ export function ActivityTimelineTab({
       ) : (
         <div className="kg-section">
           {filteredEvents.map((evt) => {
-            const category = classifyActivityActor(evt.actor);
+            const category = classifyActivityActor(evt.actor, evt.eventType);
             const cardTitle = evt.cardId ? cardById.get(evt.cardId) : undefined;
             const payloadEntries = Object.entries(evt.payload);
 
@@ -186,17 +233,20 @@ export function ActivityTimelineTab({
                     <span className="chip chip-mono chip-teal">
                       {evt.eventType}
                     </span>
-                    {evt.cardId && (
-                      <button
-                        type="button"
-                        disabled={!cardTitle}
-                        className="kg-link-btn"
-                        onClick={() => cardTitle && onSelectCard(evt.cardId!)}
-                      >
-                        {evt.cardId}
-                        {cardTitle ? `: ${cardTitle}` : ""}
-                      </button>
-                    )}
+                    {evt.cardId &&
+                      (cardTitle !== undefined ? (
+                        <button
+                          type="button"
+                          className="kg-link-btn"
+                          onClick={() => onSelectCard(evt.cardId!)}
+                        >
+                          {evt.cardId}: {cardTitle}
+                        </button>
+                      ) : (
+                        <span className="chip chip-mono chip-slate">
+                          {evt.cardId} (deleted)
+                        </span>
+                      ))}
                   </div>
                   <span className="kg-section-meta">
                     {formatRelativeTime(evt.createdAt)}
@@ -206,7 +256,10 @@ export function ActivityTimelineTab({
                 {payloadEntries.length > 0 && (
                   <div className="kg-timeline-payload kg-muted">
                     {payloadEntries.map(([key, value]) => (
-                      <span key={key} className="chip chip-mono chip-slate">
+                      <span
+                        key={key}
+                        className="chip chip-mono chip-slate kg-timeline-payload-chip"
+                      >
                         {key}: {String(value)}
                       </span>
                     ))}

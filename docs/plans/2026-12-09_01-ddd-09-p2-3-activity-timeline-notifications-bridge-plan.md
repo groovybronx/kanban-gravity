@@ -20,45 +20,45 @@
 ### Backend, Schemas & Persistence
 
 - `src/shared/types.ts`
-  - [ ] Extend `PendingInstructionSchema` with `lastAttemptAt: z.string().datetime().nullable().default(null)` and `nextRetryAt: z.string().datetime().nullable().default(null)`.
-  - [ ] Add `"InstructionFailed"` to `ActivityEventTypeSchema`.
+  - [x] Extend `PendingInstructionSchema` with `lastAttemptAt: z.string().datetime().nullable().default(null)` and `nextRetryAt: z.string().datetime().nullable().default(null)`.
+  - [x] Add `"InstructionFailed"` to `ActivityEventTypeSchema`.
 - `src/server/repositories/SqliteRepository.ts`
-  - [ ] Add `last_attempt_at TEXT` and `next_retry_at TEXT` to the `pending_instructions` table DDL.
-  - [ ] Add idempotent `PRAGMA table_info(pending_instructions)` + `ALTER TABLE` migration for existing `kanban.db` databases.
-  - [ ] Update `readBoard` and `writeBoard` to read and persist the new columns.
+  - [x] Add `last_attempt_at TEXT` and `next_retry_at TEXT` to the `pending_instructions` table DDL.
+  - [x] Add idempotent `PRAGMA table_info(pending_instructions)` + `ALTER TABLE` migration for existing `kanban.db` databases.
+  - [x] Update `readBoard` and `writeBoard` to read and persist the new columns.
 - `src/server/services/ActivityService.ts`
-  - [ ] Extend `listEvents(boardId, options)` with optional `actor`, `actorCategory` (`"user" | "agent" | "system"`), and `eventType` filters while preserving backward compatibility.
+  - [x] Extend `listEvents(boardId, options)` with optional `actor`, `actorCategory` (`"user" | "agent" | "system"`), and `eventType` filters while preserving backward compatibility.
 - `src/server/services/ConversationService.ts`
-  - [ ] In `failInstruction`: set `lastAttemptAt = now`, compute `nextRetryAt` using capped exponential backoff (e.g., `min(30s * 2^(retryCount - 1), 15min)`), and append an `InstructionFailed` activity event.
-  - [ ] In `markDelivered` and `acknowledgeInstruction`: clear `nextRetryAt = null` (and update `lastAttemptAt` when relevant).
+  - [x] In `failInstruction`: set `lastAttemptAt = now`, compute `nextRetryAt` using capped exponential backoff (`min(30s * 2^(retryCount - 1), 15min)`), and append an `InstructionFailed` activity event.
+  - [x] In `markDelivered` and `acknowledgeInstruction`: clear `nextRetryAt = null` (and update `lastAttemptAt` when relevant).
 - `src/server/mcp.ts`
-  - [ ] Keep existing `instruction_*` tool contracts backward-compatible and ensure new `PendingInstruction` fields serialize cleanly.
+  - [x] Keep existing `instruction_*` tool contracts backward-compatible and ensure new `PendingInstruction` fields serialize cleanly.
 
 ### Frontend & Pure Helpers
 
-- `src/ui/utils/activityFilters.ts` _(new)_
-  - [ ] Implement deterministic `classifyActivityActor(actor): "user" | "agent" | "system"` (`"system"` / `"bridge"` → `"system"`, `"agent"` → `"agent"`, others → `"user"`) and multi-criteria event filtering (`actorCategory`, `eventType`, `cardId`).
-- `src/ui/utils/notifications.ts` _(new)_
-  - [ ] Implement pure `computeNotificationCounts(board)` returning `{ awaitingReviewRuns, blockedTasks, blockedRuns, proposedDecisions, pendingInstructions, totalAttention }`.
+- `src/shared/activity.ts` _(new)_
+  - [x] Implement deterministic `classifyActivityActor(actor): "user" | "agent" | "system"` (`"system"` / `"bridge"` → `"system"`, `"agent"` / `"mcp"` → `"agent"`, others → `"user"`) and multi-criteria event filtering (`actorCategory`, `eventType`, `cardId`, `search`).
+- `src/shared/notifications.ts` _(new)_
+  - [x] Implement pure `computeNotificationCounts(board)` returning `{ awaitingReviewRuns, blockedTasks, blockedRuns, proposedDecisions, pendingInstructions, failedInstructions, totalAttention }`.
 - `src/ui/components/ActivityTimelineTab.tsx` _(new)_
-  - [ ] Build filter bar (`all | user | agent | system`, `eventType`, `cardId`, reset) and chronological event list with relative timestamps, payload summary, and `onSelectCard` navigation.
+  - [x] Build filter bar (`all | user | agent | system`, `eventType`, `cardId`, `search`, reset) and chronological event list with relative timestamps, payload summary, and `onSelectCard` navigation.
 - `src/ui/App.tsx`
-  - [ ] Extend `ActiveTab` with `"activity"` and add the navigation tab/button for `ActivityTimelineTab`.
-  - [ ] Render in-app notification badges (`Awaiting Review`, `Blocked`, `Proposed`) using `computeNotificationCounts(board)`.
+  - [x] Extend `ActiveTab` with `"activity"` and add the navigation tab/button for `ActivityTimelineTab`.
+  - [x] Render in-app notification badges (`Awaiting Review`, `Blocked`, `Proposed`) using `computeNotificationCounts(board)`.
 - `src/ui/hooks/useKanbanApp.ts` & `src/ui/components/ConversationsTab.tsx`
-  - [ ] Respect `nextRetryAt` cooldown during bridge delivery retries while allowing explicit manual force-retry.
-  - [ ] Display delivery diagnostics on instruction cards (`retryCount`, `lastAttemptAt`, `nextRetryAt` countdown/ready state, and `error`).
+  - [x] Respect `nextRetryAt` cooldown during bridge delivery retries while allowing explicit manual force-retry.
+  - [x] Display delivery diagnostics on instruction cards (`retryCount`, `lastAttemptAt`, `nextRetryAt` countdown/ready state, and `error`).
 - `src/ui/styles.css`
-  - [ ] Add styles for timeline filter controls, attention notification badges, and instruction diagnostic metadata.
+  - [x] Add styles for timeline filter controls, attention notification badges, and instruction diagnostic metadata.
 
 ### Tests & Documentation
 
 - `tests/activityAndNotifications.test.ts` _(new)_
-  - [ ] Unit tests for `ActivityService.listEvents` filters, `classifyActivityActor`, `filterActivityEvents`, and `computeNotificationCounts`.
+  - [x] Unit tests for `ActivityService.listEvents` filters, `classifyActivityActor`, `filterActivityEvents`, and `computeNotificationCounts`.
 - `tests/pendingInstructionBackoff.test.ts` _(new)_
-  - [ ] Unit tests for `failInstruction` backoff calculation, `markDelivered`/`acknowledgeInstruction` reset, `InstructionFailed` activity logging, and SQLite `pending_instructions` migration.
+  - [x] Unit tests for `failInstruction` backoff calculation, `markDelivered`/`acknowledgeInstruction` reset, `InstructionFailed` activity logging, and SQLite `pending_instructions` migration.
 - `docs/plans/2026-12-07_01-implementation-plan-v1-p2-p3.md`
-  - [ ] Check off `Step P2.3` tasks and validation once all checks pass.
+  - [x] Check off `Step P2.3` tasks and validation once all checks pass.
 
 ---
 

@@ -1,3 +1,7 @@
+import {
+  getActiveBlockedRuns,
+  getActiveBlockedTasks,
+} from "../../shared/notifications.js";
 import type {
   ActivityEvent,
   AgentRun,
@@ -60,13 +64,11 @@ export function OverviewTab({
   const progressPct =
     tasks.length === 0 ? 0 : Math.round((doneCount / tasks.length) * 100);
 
-  const blockedTasks = tasks.filter((c) => c.blocked);
+  const blockedTasks = getActiveBlockedTasks(board);
   const activeRuns = board.agentRuns
     .filter((r) => ACTIVE_RUN_STATUSES.includes(r.status))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  const blockedRuns = board.agentRuns.filter(
-    (r) => r.status === "blocked" && r.blockerReason !== null,
-  );
+  const blockedRuns = getActiveBlockedRuns(board);
 
   const recentNotes = board.cards
     .filter((c) => c.type === "note" && c.archivedAt === null)
@@ -198,7 +200,9 @@ export function OverviewTab({
                         {run.taskId}
                       </span>
                       <span>Agent run blocked</span>
-                      <span className="kg-muted">{run.blockerReason}</span>
+                      <span className="kg-muted">
+                        {run.blockerReason ?? "No reason given"}
+                      </span>
                     </button>
                   </li>
                 );

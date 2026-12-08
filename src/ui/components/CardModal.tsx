@@ -20,7 +20,13 @@ import type {
   SendConversationMessageInput,
   UpdateCardInput,
 } from "../hooks/useKanbanApp.js";
-import { formatRelativeTime, PRIORITY_TOKENS, STAGE_COLORS } from "../theme.js";
+import { useDeadlineClock } from "../hooks/useDeadlineClock.js";
+import {
+  formatRelativeTime,
+  formatRetryCooldown,
+  PRIORITY_TOKENS,
+  STAGE_COLORS,
+} from "../theme.js";
 
 const AGENT_RUN_BADGE: Record<
   AgentRunStatus,
@@ -68,7 +74,10 @@ export interface CardModalProps {
   onDeleteCard: (cardId: string) => Promise<unknown>;
   onLinkCards: (sourceCardId: string, targetCardId: string) => Promise<unknown>;
   onSendMessage: (input: SendConversationMessageInput) => Promise<unknown>;
-  onRetryInstruction: (instructionId: string) => Promise<unknown>;
+  onRetryInstruction: (
+    instructionId: string,
+    options?: { force?: boolean },
+  ) => Promise<unknown>;
   onApproveAgentRun: (runId: string) => Promise<unknown>;
   onRequestAgentRunChanges: (input: RequestRunChangesInput) => Promise<unknown>;
   onRunAction: (card: Card) => void;
@@ -167,6 +176,12 @@ export function CardModal({
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [board.pendingInstructions, card.id],
   );
+
+  const retryDeadlines = useMemo(
+    () => cardInstructions.map((ins) => ins.nextRetryAt),
+    [cardInstructions],
+  );
+  const nowMs = useDeadlineClock(retryDeadlines);
 
   const agentRuns = useMemo(
     () =>
@@ -843,6 +858,7 @@ export function CardModal({
               <div className="kg-list" style={{ marginTop: 6 }}>
                 {cardInstructions.slice(0, 4).map((ins) => {
                   const badge = INSTRUCTION_BADGE[ins.status];
+                  const cooldown = formatRetryCooldown(ins.nextRetryAt, nowMs);
                   return (
                     <div key={ins.id} className="kg-glass kg-instruction-mini">
                       <span className={`chip ${badge.chipClass}`}>
@@ -850,16 +866,31 @@ export function CardModal({
                       </span>
                       <span className="kg-instruction-mini-text">
                         {ins.content}
+                        {ins.nextRetryAt ? ` (${cooldown.label})` : ""}
                       </span>
                       {(ins.status === "queued" || ins.status === "failed") && (
-                        <button
-                          type="button"
-                          className="kg-btn kg-btn-sm"
-                          disabled={isMutating}
-                          onClick={() => void onRetryInstruction(ins.id)}
-                        >
-                          Retry
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-sm"
+                            disabled={isMutating}
+                            onClick={() => void onRetryInstruction(ins.id)}
+                          >
+                            Retry
+                          </button>
+                          {cooldown.isCoolingDown && (
+                            <button
+                              type="button"
+                              className="kg-btn kg-btn-sm"
+                              disabled={isMutating}
+                              onClick={() =>
+                                void onRetryInstruction(ins.id, { force: true })
+                              }
+                            >
+                              Force retry
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   );
