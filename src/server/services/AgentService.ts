@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type {
   AgentRun,
   AgentRunStatus,
+  Board,
   ProjectCard,
 } from "../../shared/types.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
@@ -47,6 +48,50 @@ export interface ReportBlockerInput {
   taskId: string;
   blockerReason: string;
   summary?: string;
+}
+
+const MAX_CARD_LINKED_FILES = 30;
+const MAX_LINKED_FILE_LENGTH = 500;
+
+/**
+ * Appends any paths from `run.touchedFiles` that are missing from the target
+ * card's `linkedFiles`, preserving existing entries and respecting schema bounds.
+ */
+function syncTouchedFilesToCard(
+  board: Board,
+  run: AgentRun,
+  now: string,
+): void {
+  if (run.touchedFiles.length === 0) {
+    return;
+  }
+  const card = board.cards.find((c) => c.id === run.taskId);
+  if (!card || card.archivedAt !== null) {
+    return;
+  }
+
+  const existing = new Set(card.linkedFiles);
+  let changed = false;
+  for (const rawPath of run.touchedFiles) {
+    if (card.linkedFiles.length >= MAX_CARD_LINKED_FILES) {
+      break;
+    }
+    const filePath = rawPath.trim();
+    if (
+      !filePath ||
+      filePath.length > MAX_LINKED_FILE_LENGTH ||
+      existing.has(filePath)
+    ) {
+      continue;
+    }
+    existing.add(filePath);
+    card.linkedFiles.push(filePath);
+    changed = true;
+  }
+
+  if (changed) {
+    card.updatedAt = now;
+  }
 }
 
 export class AgentService {
@@ -176,6 +221,7 @@ export class AgentService {
       if (input.summary !== undefined) {
         run.summary = input.summary.trim();
       }
+      const now = new Date().toISOString();
       if (input.touchedFiles !== undefined) {
         run.touchedFiles = input.touchedFiles
           .map((f) => f.trim())
@@ -185,7 +231,8 @@ export class AgentService {
         run.error = input.error;
       }
 
-      board.updatedAt = new Date().toISOString();
+      syncTouchedFilesToCard(board, run, now);
+      board.updatedAt = now;
       return run;
     });
   }
@@ -235,6 +282,7 @@ export class AgentService {
           .filter(Boolean);
       }
 
+      syncTouchedFilesToCard(board, run, now);
       board.updatedAt = now;
 
       this.activity.appendEvent(

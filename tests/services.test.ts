@@ -331,4 +331,64 @@ describe("V1 Application Services", () => {
     expect(missingStart.stageTransition.moved).toBe(false);
     expect(missingStart.stageTransition.skippedReason).toBe("missing_column");
   });
+
+  it("syncs AgentRun touchedFiles into card linkedFiles when missing", async () => {
+    const { card: task } = await cards.createCard({
+      type: "task",
+      title: "Sync touched files",
+      linkedFiles: ["src/existing.ts"],
+    });
+
+    const run = await agents.startRun({
+      taskId: task.id,
+      summary: "Working on feature",
+    });
+
+    // Incremental updateRun adds missing files and deduplicates against existing
+    await agents.updateRun({
+      runId: run.id,
+      touchedFiles: ["src/existing.ts", "src/new-a.ts", "  src/new-a.ts  "],
+    });
+
+    let { card: updated } = await cards.getCard(undefined, task.id);
+    expect(updated.linkedFiles).toEqual(["src/existing.ts", "src/new-a.ts"]);
+
+    // completeRun appends any remaining new files without removing earlier ones
+    await agents.completeRun({
+      runId: run.id,
+      summary: "Finished feature",
+      touchedFiles: ["src/new-a.ts", "src/new-b.ts"],
+    });
+
+    ({ card: updated } = await cards.getCard(undefined, task.id));
+    expect(updated.linkedFiles).toEqual([
+      "src/existing.ts",
+      "src/new-a.ts",
+      "src/new-b.ts",
+    ]);
+
+    // Respects the 30-file schema cap on card.linkedFiles
+    const { card: cappedTask } = await cards.createCard({
+      type: "task",
+      title: "Capped linked files",
+      linkedFiles: Array.from({ length: 28 }, (_, i) => `src/file-${i}.ts`),
+    });
+    const cappedRun = await agents.startRun({ taskId: cappedTask.id });
+    await agents.completeRun({
+      runId: cappedRun.id,
+      summary: "Touched many files",
+      touchedFiles: [
+        "src/extra-1.ts",
+        "src/extra-2.ts",
+        "src/extra-3.ts",
+        "src/extra-4.ts",
+      ],
+    });
+    const { card: cappedCard } = await cards.getCard(undefined, cappedTask.id);
+    expect(cappedCard.linkedFiles).toHaveLength(30);
+    expect(cappedCard.linkedFiles.slice(-2)).toEqual([
+      "src/extra-1.ts",
+      "src/extra-2.ts",
+    ]);
+  });
 });
