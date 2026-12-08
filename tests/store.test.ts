@@ -202,4 +202,92 @@ describe("KanbanStore", () => {
     const backupRaw = await fs.readFile(backupPath, "utf8");
     expect(JSON.parse(backupRaw).version).toBe(1);
   });
+
+  it("auto-updates cards and emits activity after triggered actions", async () => {
+    const store = new KanbanStore(tempDir);
+    const { card: task, view } = await store.createCard({
+      title: "Run lint check",
+      columnId: "backlog",
+    });
+    const boardId = view.activeBoardId;
+    expect(task.taskStatus).toBe("todo");
+
+    const dispatched = await store.recordActionRun({
+      boardId,
+      cardId: task.id,
+      columnId: "backlog",
+      columnTitle: "Backlog",
+      actionKind: "agent_prompt",
+      actionLabel: "Refine Idea",
+      status: "dispatched",
+      summary: "Sent to active conversation",
+    });
+    const taskAfterDispatch = dispatched.view.board.cards.find(
+      (c) => c.id === task.id,
+    );
+    expect(taskAfterDispatch?.taskStatus).toBe("preparing");
+    expect(dispatched.view.board.activityEvents[0]?.eventType).toBe(
+      "CardUpdated",
+    );
+
+    const failedShell = await store.recordActionRun({
+      boardId,
+      cardId: task.id,
+      columnId: "test",
+      columnTitle: "Test",
+      actionKind: "shell_command",
+      actionLabel: "Run Tests",
+      status: "failed",
+      summary: "exit 1 · pnpm test",
+      exitCode: 1,
+    });
+    const taskAfterFail = failedShell.view.board.cards.find(
+      (c) => c.id === task.id,
+    );
+    expect(taskAfterFail?.blocked).toBe(true);
+    expect(taskAfterFail?.blockerReason).toContain("Run Tests failed:");
+
+    const passedShell = await store.recordActionRun({
+      boardId,
+      cardId: task.id,
+      columnId: "test",
+      columnTitle: "Test",
+      actionKind: "shell_command",
+      actionLabel: "Run Tests",
+      status: "success",
+      summary: "exit 0 · pnpm test",
+      exitCode: 0,
+    });
+    const taskAfterPass = passedShell.view.board.cards.find(
+      (c) => c.id === task.id,
+    );
+    expect(taskAfterPass?.blocked).toBe(false);
+    expect(taskAfterPass?.blockerReason).toBeNull();
+
+    const { card: idea } = await store.createCard({
+      title: "New plugin idea",
+      columnId: "backlog",
+    });
+    await store.update((data) => {
+      const b = store.resolveBoard(data, boardId);
+      const c = b.cards.find((item) => item.id === idea.id);
+      if (c) c.type = "idea";
+    });
+    expect(idea.ideaStatus).toBe("inbox");
+
+    const ideaDispatch = await store.recordActionRun({
+      boardId,
+      cardId: idea.id,
+      columnId: "backlog",
+      columnTitle: "Backlog",
+      actionKind: "agent_prompt",
+      actionLabel: "Refine Idea",
+      status: "dispatched",
+      summary: "Sent to active conversation",
+    });
+    const ideaAfterDispatch = ideaDispatch.view.board.cards.find(
+      (c) => c.id === idea.id,
+    );
+    expect(ideaAfterDispatch?.ideaStatus).toBe("exploring");
+  });
 });

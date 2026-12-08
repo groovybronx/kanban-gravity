@@ -758,7 +758,8 @@ export class KanbanStore implements StoreRepository {
   ): Promise<{ run: ActionRun; view: KanbanViewPayload }> {
     return this.update((data) => {
       const board = this.resolveBoard(data, input.boardId);
-      if (!board.cards.some((c) => c.id === input.cardId)) {
+      const card = board.cards.find((c) => c.id === input.cardId);
+      if (!card) {
         throw new KanbanStoreError(
           "CARD_NOT_FOUND",
           `Card "${input.cardId}" not found in board "${board.name}".`,
@@ -791,6 +792,52 @@ export class KanbanStore implements StoreRepository {
       if (board.actionHistory.length > MAX_ACTION_HISTORY) {
         board.actionHistory = board.actionHistory.slice(0, MAX_ACTION_HISTORY);
       }
+
+      if (card.archivedAt === null) {
+        if (card.type === "idea" && card.ideaStatus === "inbox") {
+          card.ideaStatus = "exploring";
+        } else if (card.type === "task") {
+          if (input.status === "dispatched" && card.taskStatus === "todo") {
+            card.taskStatus = "preparing";
+          } else if (input.actionKind === "shell_command") {
+            const failurePrefix = `${input.actionLabel} failed:`;
+            if (input.status === "failed") {
+              card.blocked = true;
+              card.blockerReason = `${failurePrefix} ${input.summary}`.slice(
+                0,
+                1000,
+              );
+            } else if (
+              input.status === "success" &&
+              card.blocked &&
+              card.blockerReason?.startsWith(failurePrefix)
+            ) {
+              card.blocked = false;
+              card.blockerReason = null;
+            }
+          }
+        }
+        card.updatedAt = now;
+      }
+
+      board.activityEvents.unshift({
+        id: `evt-${crypto.randomBytes(6).toString("hex")}`,
+        projectId: board.id,
+        cardId: card.id,
+        eventType: "CardUpdated",
+        actor: input.actionKind === "agent_prompt" ? "user" : "system",
+        payload: {
+          actionId: run.id,
+          actionKind: input.actionKind,
+          actionLabel: input.actionLabel,
+          status: input.status,
+        },
+        createdAt: now,
+      });
+      if (board.activityEvents.length > 1000) {
+        board.activityEvents.length = 1000;
+      }
+
       board.updatedAt = now;
       return { run, view: this.buildViewPayload(data, board) };
     });
