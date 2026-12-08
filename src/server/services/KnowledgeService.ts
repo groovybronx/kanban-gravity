@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import type {
   ActivityEvent,
   AgentRun,
+  Board,
   Decision,
   DecisionStatus,
+  KnowledgeCategory,
   Message,
   PendingInstruction,
   ProjectCard,
@@ -17,8 +19,27 @@ export interface ProposeDecisionInput {
   title: string;
   description?: string;
   rationale?: string;
+  category?: KnowledgeCategory | null;
   proposedBy: string;
   tags?: string[];
+}
+
+export interface SearchKnowledgeOptions {
+  category?: KnowledgeCategory;
+  tags?: string[];
+  includeMessages?: boolean;
+  limit?: number;
+}
+
+export interface SearchKnowledgeResult {
+  decisions: Decision[];
+  notes: ProjectCard[];
+  cards: ProjectCard[];
+  messages: Message[];
+}
+
+export interface BuildContextOptions {
+  tokenBudget?: number;
 }
 
 export interface ProjectContextBundle {
@@ -36,6 +57,81 @@ export interface ProjectContextBundle {
   pendingInstructions: PendingInstruction[];
   activeAgentRuns: AgentRun[];
   recentActivity: ActivityEvent[];
+  tokenEstimate?: number;
+  truncated?: boolean;
+}
+
+function tokenizeQuery(query: string): string[] {
+  return Array.from(
+    new Set(
+      query
+        .toLowerCase()
+        .split(/[\s,;:/\\|]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0),
+    ),
+  );
+}
+
+function scoreWeightedFields(
+  tokens: string[],
+  fields: Array<{ text: string; weight: number }>,
+): number {
+  if (tokens.length === 0) {
+    return 1;
+  }
+  let totalScore = 0;
+  let matchedTokenCount = 0;
+  for (const token of tokens) {
+    let tokenScore = 0;
+    for (const field of fields) {
+      const lower = field.text.toLowerCase();
+      if (lower.includes(token)) {
+        tokenScore += field.weight;
+      }
+    }
+    if (tokenScore > 0) {
+      matchedTokenCount += 1;
+      totalScore += tokenScore;
+    }
+  }
+  if (matchedTokenCount === 0) {
+    return 0;
+  }
+  const coverageBonus = matchedTokenCount === tokens.length ? 2 : 0;
+  return totalScore + coverageBonus;
+}
+
+function estimateTokens(value: unknown): number {
+  return Math.ceil(JSON.stringify(value).length / 4);
+}
+
+function scoreContextRelevance(
+  tags: string[],
+  category: string | null,
+  activeTags: Set<string>,
+  activeCategory: string | null,
+  boosted: boolean,
+  updatedAt: string,
+): number {
+  let score = boosted ? 5 : 0;
+  for (const tag of tags) {
+    if (activeTags.has(tag.toLowerCase())) {
+      score += 10;
+    }
+  }
+  if (
+    activeCategory &&
+    category &&
+    category.toLowerCase() === activeCategory.toLowerCase()
+  ) {
+    score += 3;
+  }
+  const timestamp = Date.parse(updatedAt);
+  if (!Number.isNaN(timestamp)) {
+    score += timestamp / 1e15;
+  }
+  return score;
 }
 
 export class KnowledgeService {
@@ -69,6 +165,7 @@ export class KnowledgeService {
         title: trimmedTitle,
         description: input.description?.trim() ?? "",
         rationale: input.rationale?.trim() ?? "",
+        category: input.category ?? null,
         status: "proposed",
         proposedBy: input.proposedBy.trim() || "agent",
         approvedBy: null,
@@ -220,6 +317,23 @@ export class KnowledgeService {
         );
       }
 
+      const visited = new Set<string>([replacement.id]);
+      let cursorId: string | null = replacement.supersededById;
+      while (cursorId) {
+        if (cursorId === decision.id) {
+          throw new KanbanStoreError(
+            "INVALID_STATE",
+            `Superseding decision "${decision.id}" with "${replacement.id}" would create a cycle.`,
+          );
+        }
+        if (visited.has(cursorId)) {
+          break;
+        }
+        visited.add(cursorId);
+        const nextDecision = board.decisions.find((d) => d.id === cursorId);
+        cursorId = nextDecision?.supersededById ?? null;
+      }
+
       const now = new Date().toISOString();
       decision.status = "superseded";
       decision.supersededById = replacement.id;
@@ -229,42 +343,152 @@ export class KnowledgeService {
     });
   }
 
+  /**
+   * Return the cycle-safe superseding chain for a decision, ordered from
+   * earliest predecessor to latest replacement.
+   */
+  public getDecisionChain(board: Board, decisionId: string): Decision[] {
+    const byId = new Map(board.decisions.map((d) => [d.id, d]));
+    const target = byId.get(decisionId);
+    if (!target) {
+      return [];
+    }
+
+    const predecessors: Decision[] = [];
+    const backVisited = new Set<string>([target.id]);
+    let currentBack: Decision | undefined = target;
+    while (currentBack) {
+      const prev = board.decisions.find(
+        (d) => d.supersededById === currentBack?.id && !backVisited.has(d.id),
+      );
+      if (!prev) {
+        break;
+      }
+      backVisited.add(prev.id);
+      predecessors.unshift(prev);
+      currentBack = prev;
+    }
+
+    const successors: Decision[] = [];
+    const forwardVisited = new Set<string>([target.id]);
+    let nextId: string | null = target.supersededById;
+    while (nextId && !forwardVisited.has(nextId)) {
+      forwardVisited.add(nextId);
+      const nextDec = byId.get(nextId);
+      if (!nextDec) {
+        break;
+      }
+      successors.push(nextDec);
+      nextId = nextDec.supersededById;
+    }
+
+    return [...predecessors, target, ...successors];
+  }
+
   public async searchKnowledge(
     boardId?: string,
     query?: string,
     status?: DecisionStatus,
-  ): Promise<{ decisions: Decision[]; notes: ProjectCard[] }> {
+    options?: SearchKnowledgeOptions,
+  ): Promise<SearchKnowledgeResult> {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
-    const q = query?.trim().toLowerCase() ?? "";
+    const tokens = tokenizeQuery(query ?? "");
+    const requiredTags = (options?.tags ?? [])
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    const categoryFilter = options?.category ?? null;
+    const limit = options?.limit;
 
-    const decisions = board.decisions.filter((d) => {
-      if (status && d.status !== status) {
-        return false;
-      }
-      if (!q) {
+    const hasRequiredTags = (itemTags: string[]): boolean => {
+      if (requiredTags.length === 0) {
         return true;
       }
-      return [d.title, d.description, d.rationale, ...d.tags]
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
-    });
+      const normalized = new Set(itemTags.map((t) => t.toLowerCase()));
+      return requiredTags.every((req) => normalized.has(req));
+    };
 
-    const notes = board.cards.filter((c) => {
-      if (c.type !== "note" || c.archivedAt !== null) {
-        return false;
-      }
-      if (!q) {
-        return true;
-      }
-      return [c.title, c.description, c.notes, ...c.tags]
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
-    });
+    const scoredDecisions = board.decisions
+      .filter((d) => {
+        if (status && d.status !== status) {
+          return false;
+        }
+        if (categoryFilter && d.category !== categoryFilter) {
+          return false;
+        }
+        return hasRequiredTags(d.tags);
+      })
+      .map((d) => ({
+        item: d,
+        score: scoreWeightedFields(tokens, [
+          { text: d.tags.join(" "), weight: 5 },
+          { text: d.title, weight: 4 },
+          { text: d.category ?? "", weight: 3 },
+          { text: d.description, weight: 2 },
+          { text: d.rationale, weight: 2 },
+        ]),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort(
+        (a, b) =>
+          b.score - a.score || b.item.updatedAt.localeCompare(a.item.updatedAt),
+      )
+      .map((entry) => entry.item);
 
-    return { decisions, notes };
+    const scoredCards = board.cards
+      .filter((c) => {
+        if (c.archivedAt !== null) {
+          return false;
+        }
+        if (categoryFilter && c.category !== categoryFilter) {
+          return false;
+        }
+        return hasRequiredTags(c.tags);
+      })
+      .map((c) => ({
+        item: c,
+        score: scoreWeightedFields(tokens, [
+          { text: c.tags.join(" "), weight: 5 },
+          { text: c.title, weight: 4 },
+          { text: c.category ?? "", weight: 3 },
+          { text: c.description, weight: 2 },
+          { text: c.notes, weight: 1.5 },
+          { text: c.explorationNotes, weight: 1 },
+        ]),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort(
+        (a, b) =>
+          b.score - a.score || b.item.updatedAt.localeCompare(a.item.updatedAt),
+      )
+      .map((entry) => entry.item);
+
+    const notes = scoredCards.filter((c) => c.type === "note");
+
+    const scoredMessages = options?.includeMessages
+      ? board.messages
+          .map((m) => ({
+            item: m,
+            score: scoreWeightedFields(tokens, [
+              { text: m.content, weight: 2 },
+              { text: m.authorType, weight: 0.5 },
+            ]),
+          }))
+          .filter((entry) => entry.score > 0)
+          .sort(
+            (a, b) =>
+              b.score - a.score ||
+              b.item.createdAt.localeCompare(a.item.createdAt),
+          )
+          .map((entry) => entry.item)
+      : [];
+
+    return {
+      decisions: limit ? scoredDecisions.slice(0, limit) : scoredDecisions,
+      notes: limit ? notes.slice(0, limit) : notes,
+      cards: limit ? scoredCards.slice(0, limit) : scoredCards,
+      messages: limit ? scoredMessages.slice(0, limit) : scoredMessages,
+    };
   }
 
   /**
@@ -274,6 +498,7 @@ export class KnowledgeService {
   public async buildContext(
     boardId?: string,
     taskId?: string,
+    options?: BuildContextOptions,
   ): Promise<ProjectContextBundle> {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
@@ -289,16 +514,57 @@ export class KnowledgeService {
       );
     }
 
-    const linkedIdSet = new Set(activeTask?.linkedCardIds ?? []);
-    const linkedCards = board.cards.filter(
-      (c) => linkedIdSet.has(c.id) && c.archivedAt === null,
+    const activeTags = new Set(
+      (activeTask?.tags ?? []).map((t) => t.toLowerCase()),
     );
+    const activeCategory = activeTask?.category ?? null;
+    const linkedIdSet = new Set(activeTask?.linkedCardIds ?? []);
 
-    const approvedDecisions = board.decisions
+    const allLinkedCards = board.cards
+      .filter((c) => linkedIdSet.has(c.id) && c.archivedAt === null)
+      .sort(
+        (a, b) =>
+          scoreContextRelevance(
+            b.tags,
+            b.category,
+            activeTags,
+            activeCategory,
+            b.pinned || b.favorite,
+            b.updatedAt,
+          ) -
+          scoreContextRelevance(
+            a.tags,
+            a.category,
+            activeTags,
+            activeCategory,
+            a.pinned || a.favorite,
+            a.updatedAt,
+          ),
+      );
+
+    const allApprovedDecisions = board.decisions
       .filter((d) => d.status === "approved")
-      .slice(0, 15);
+      .sort(
+        (a, b) =>
+          scoreContextRelevance(
+            b.tags,
+            b.category,
+            activeTags,
+            activeCategory,
+            false,
+            b.updatedAt,
+          ) -
+          scoreContextRelevance(
+            a.tags,
+            a.category,
+            activeTags,
+            activeCategory,
+            false,
+            a.updatedAt,
+          ),
+      );
 
-    const pinnedNotes = board.cards
+    const allPinnedNotes = board.cards
       .filter(
         (c) =>
           c.type === "note" &&
@@ -306,9 +572,27 @@ export class KnowledgeService {
           (c.pinned || c.favorite) &&
           !linkedIdSet.has(c.id),
       )
-      .slice(0, 10);
+      .sort(
+        (a, b) =>
+          scoreContextRelevance(
+            b.tags,
+            b.category,
+            activeTags,
+            activeCategory,
+            true,
+            b.updatedAt,
+          ) -
+          scoreContextRelevance(
+            a.tags,
+            a.category,
+            activeTags,
+            activeCategory,
+            true,
+            a.updatedAt,
+          ),
+      );
 
-    const recentMessages = (
+    const allRecentMessages = (
       activeTask
         ? board.messages.filter(
             (m) => m.cardId === activeTask.id || m.cardId === null,
@@ -324,7 +608,7 @@ export class KnowledgeService {
         (!activeTask || ins.taskId === null || ins.taskId === activeTask.id),
     );
 
-    const activeAgentRuns = board.agentRuns.filter(
+    const allActiveAgentRuns = board.agentRuns.filter(
       (run) =>
         (run.status === "queued" ||
           run.status === "running" ||
@@ -333,19 +617,69 @@ export class KnowledgeService {
         (!activeTask || run.taskId === activeTask.id),
     );
 
-    const recentActivity = (
+    const allRecentActivity = (
       activeTask
         ? board.activityEvents.filter((evt) => evt.cardId === activeTask.id)
         : board.activityEvents
     ).slice(0, 15);
 
+    const project = {
+      id: board.id,
+      name: board.name,
+      description: board.description,
+      workspacePath: board.workspacePath,
+    };
+
+    const budget = options?.tokenBudget;
+    if (!budget) {
+      const bundle: ProjectContextBundle = {
+        project,
+        activeTask,
+        linkedCards: allLinkedCards,
+        approvedDecisions: allApprovedDecisions.slice(0, 15),
+        pinnedNotes: allPinnedNotes.slice(0, 10),
+        recentMessages: allRecentMessages,
+        pendingInstructions,
+        activeAgentRuns: allActiveAgentRuns,
+        recentActivity: allRecentActivity,
+      };
+      bundle.tokenEstimate = estimateTokens(bundle);
+      bundle.truncated = false;
+      return bundle;
+    }
+
+    let usedTokens = estimateTokens({
+      project,
+      activeTask,
+      pendingInstructions,
+    });
+    let truncated = false;
+
+    const takeWithinBudget = <T>(items: T[]): T[] => {
+      const selected: T[] = [];
+      for (const item of items) {
+        const cost = estimateTokens(item);
+        if (usedTokens + cost <= budget) {
+          usedTokens += cost;
+          selected.push(item);
+        } else {
+          truncated = true;
+        }
+      }
+      return selected;
+    };
+
+    const linkedCards = takeWithinBudget(allLinkedCards);
+    const pinnedNotes = takeWithinBudget(allPinnedNotes.slice(0, 10));
+    const approvedDecisions = takeWithinBudget(
+      allApprovedDecisions.slice(0, 15),
+    );
+    const activeAgentRuns = takeWithinBudget(allActiveAgentRuns);
+    const recentMessages = takeWithinBudget(allRecentMessages);
+    const recentActivity = takeWithinBudget(allRecentActivity);
+
     return {
-      project: {
-        id: board.id,
-        name: board.name,
-        description: board.description,
-        workspacePath: board.workspacePath,
-      },
+      project,
       activeTask,
       linkedCards,
       approvedDecisions,
@@ -354,6 +688,8 @@ export class KnowledgeService {
       pendingInstructions,
       activeAgentRuns,
       recentActivity,
+      tokenEstimate: usedTokens,
+      truncated,
     };
   }
 }

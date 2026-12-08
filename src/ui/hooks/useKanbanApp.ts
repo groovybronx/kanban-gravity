@@ -16,6 +16,7 @@ import {
   type Column,
   type IdeaStatus,
   type KanbanViewPayload,
+  type KnowledgeCategory,
   type NoteStatus,
   type PendingInstruction,
   type StageColor,
@@ -76,6 +77,7 @@ export interface ProposeDecisionInput {
   title: string;
   description?: string;
   rationale?: string;
+  category?: KnowledgeCategory | null;
   tags?: string[];
 }
 
@@ -884,6 +886,7 @@ export function useKanbanApp() {
         title: input.title,
         description: input.description ?? "",
         rationale: input.rationale ?? "",
+        ...(input.category ? { category: input.category } : {}),
         proposedBy: "user",
         tags: input.tags ?? [],
       });

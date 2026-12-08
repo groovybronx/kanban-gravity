@@ -156,12 +156,12 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/server/services/KnowledgeService.ts`, `src/ui/components/KnowledgePanel.tsx`, `src/server/mcp.ts`.
 - **Tasks:**
-  - [ ] Add structured knowledge categories (`goals`, `requirements`, `constraints`, `architecture`, `conventions`).
-  - [ ] Support decision superseding chains (`supersededById`) with diff/history view.
-  - [ ] Enhance `ContextBuilder` with token-budget ranking (prioritizing pinned notes, approved decisions, and directly linked cards).
-  - [ ] Add unified global search across cards, notes, decisions, and messages (`knowledge_search` + UI command bar).
+  - [x] Add structured knowledge categories (`goals`, `requirements`, `constraints`, `architecture`, `conventions`).
+  - [x] Support decision superseding chains (`supersededById`) with diff/history view.
+  - [x] Enhance `ContextBuilder` with token-budget ranking (prioritizing pinned notes, approved decisions, and directly linked cards).
+  - [x] Add unified global search across cards, notes, decisions, and messages (`knowledge_search` + UI command bar).
 - **Validation:**
-  - [ ] Unit tests for `ContextBuilder` budget/ranking and global search queries pass.
+  - [x] Unit tests for `ContextBuilder` budget/ranking and global search queries pass.
 
 ### Step P2.3 — Richer Agent Bridge, Notifications & Full Activity Timeline
 

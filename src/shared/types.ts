@@ -204,6 +204,15 @@ export const PendingInstructionSchema = z.object({
 });
 export type PendingInstruction = z.infer<typeof PendingInstructionSchema>;
 
+export const KnowledgeCategorySchema = z.enum([
+  "goals",
+  "requirements",
+  "constraints",
+  "architecture",
+  "conventions",
+]);
+export type KnowledgeCategory = z.infer<typeof KnowledgeCategorySchema>;
+
 export const DecisionStatusSchema = z.enum([
   "proposed",
   "approved",
@@ -218,6 +227,7 @@ export const DecisionSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().max(5000).default(""),
   rationale: z.string().max(5000).default(""),
+  category: KnowledgeCategorySchema.nullable().default(null),
   status: DecisionStatusSchema.default("proposed"),
   proposedBy: z.string().trim().min(1).max(100),
   approvedBy: z.string().trim().max(100).nullable().default(null),
