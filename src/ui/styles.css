@@ -1533,3 +1533,59 @@ html[data-theme="light"] .kg-link-btn {
 .kg-decision-superseded {
   opacity: 0.72;
 }
+
+/* --- DDD-09: Attention Badges & Activity Timeline --- */
+.kg-badge-amber {
+  color: #fbcb58;
+}
+
+html[data-theme="light"] .kg-badge-amber {
+  color: #b45309;
+}
+
+.kg-attention-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 16px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.kg-attention-badge {
+  cursor: pointer;
+  border: none;
+  font-size: 11px;
+}
+
+.kg-timeline-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.kg-timeline-selects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.kg-timeline-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.kg-timeline-payload {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kg-timeline-payload-chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

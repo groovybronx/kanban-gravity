@@ -14,6 +14,7 @@ export interface IdeasNotesTabProps {
   board: Board;
   isMutating: boolean;
   focusedDecision?: { id: string; nonce: number } | null;
+  focusKnowledgeNonce?: number;
   onSelectCard: (cardId: string) => void;
   onNewCard: () => void;
   onUpdateCard: (input: UpdateCardInput) => Promise<unknown>;
@@ -69,6 +70,7 @@ export function IdeasNotesTab({
   board,
   isMutating,
   focusedDecision,
+  focusKnowledgeNonce = 0,
   onSelectCard,
   onNewCard,
   onUpdateCard,
@@ -80,14 +82,14 @@ export function IdeasNotesTab({
   onSupersedeDecision,
 }: IdeasNotesTabProps) {
   const [view, setView] = useState<LibraryView>(() =>
-    focusedDecision ? "knowledge" : "inbox",
+    focusedDecision || focusKnowledgeNonce > 0 ? "knowledge" : "inbox",
   );
 
   useEffect(() => {
-    if (focusedDecision) {
+    if (focusedDecision || focusKnowledgeNonce > 0) {
       setView("knowledge");
     }
-  }, [focusedDecision]);
+  }, [focusedDecision, focusKnowledgeNonce]);
   const [query, setQuery] = useState("");
   const [tagFilter, setTagFilter] = useState("all");
   const [pinnedOnly, setPinnedOnly] = useState(false);

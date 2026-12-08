@@ -818,12 +818,24 @@ export function useKanbanApp() {
   );
 
   const retryInstruction = useCallback(
-    async (instructionId: string) => {
+    async (instructionId: string, options?: { force?: boolean }) => {
       if (!app || !view) return null;
       const instruction = view.board.pendingInstructions.find(
         (ins) => ins.id === instructionId,
       );
       if (!instruction) return null;
+      if (
+        !options?.force &&
+        instruction.nextRetryAt &&
+        Date.parse(instruction.nextRetryAt) > Date.now()
+      ) {
+        pushToast(
+          "Retry cooldown active",
+          `Retry available at ${new Date(instruction.nextRetryAt).toLocaleTimeString()} (use Force retry to override).`,
+          "amber",
+        );
+        return null;
+      }
       setIsMutating(true);
       try {
         if (!capabilities.canMessage) {

@@ -10,7 +10,8 @@ import type {
   QueueInstructionInput,
   SendConversationMessageInput,
 } from "../hooks/useKanbanApp.js";
-import { formatRelativeTime } from "../theme.js";
+import { useDeadlineClock } from "../hooks/useDeadlineClock.js";
+import { formatRelativeTime, formatRetryCooldown } from "../theme.js";
 
 export interface ConversationsTabProps {
   board: Board;
@@ -20,7 +21,10 @@ export interface ConversationsTabProps {
   onSelectCard: (cardId: string) => void;
   onSendMessage: (input: SendConversationMessageInput) => Promise<unknown>;
   onQueueInstruction: (input: QueueInstructionInput) => Promise<unknown>;
-  onRetryInstruction: (instructionId: string) => Promise<unknown>;
+  onRetryInstruction: (
+    instructionId: string,
+    options?: { force?: boolean },
+  ) => Promise<unknown>;
   onAcknowledgeInstruction: (instructionId: string) => Promise<unknown>;
 }
 
@@ -183,6 +187,12 @@ export function ConversationsTab({
           );
     return [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [board.pendingInstructions, instructionFilter]);
+
+  const retryDeadlines = useMemo(
+    () => filteredInstructions.map((ins) => ins.nextRetryAt),
+    [filteredInstructions],
+  );
+  const nowMs = useDeadlineClock(retryDeadlines);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -518,6 +528,7 @@ export function ConversationsTab({
             {filteredInstructions.map((ins: PendingInstruction) => {
               const badge = INSTRUCTION_BADGE[ins.status];
               const linkedCard = ins.taskId ? cardById.get(ins.taskId) : null;
+              const cooldown = formatRetryCooldown(ins.nextRetryAt, nowMs);
               return (
                 <article key={ins.id} className="kg-glass kg-instruction-card">
                   <div className="kg-card-top">
@@ -545,14 +556,28 @@ export function ConversationsTab({
                     </div>
                     <div className="kg-card-moves">
                       {(ins.status === "queued" || ins.status === "failed") && (
-                        <button
-                          type="button"
-                          className="kg-btn kg-btn-sm"
-                          disabled={isMutating}
-                          onClick={() => onRetryInstruction(ins.id)}
-                        >
-                          Retry delivery
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-sm"
+                            disabled={isMutating}
+                            onClick={() => onRetryInstruction(ins.id)}
+                          >
+                            Retry delivery
+                          </button>
+                          {cooldown.isCoolingDown && (
+                            <button
+                              type="button"
+                              className="kg-btn kg-btn-sm"
+                              disabled={isMutating}
+                              onClick={() =>
+                                onRetryInstruction(ins.id, { force: true })
+                              }
+                            >
+                              Force retry
+                            </button>
+                          )}
+                        </>
                       )}
                       {(ins.status === "queued" ||
                         ins.status === "delivered") && (
@@ -573,6 +598,12 @@ export function ConversationsTab({
                   )}
                   <div className="kg-instruction-meta kg-muted">
                     <span>Created {formatRelativeTime(ins.createdAt)}</span>
+                    {ins.lastAttemptAt && (
+                      <span>
+                        · Last attempt {formatRelativeTime(ins.lastAttemptAt)}
+                      </span>
+                    )}
+                    {ins.nextRetryAt && <span>· {cooldown.label}</span>}
                     {ins.deliveredAt && (
                       <span>
                         · Delivered {formatRelativeTime(ins.deliveredAt)}

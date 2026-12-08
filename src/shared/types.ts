@@ -200,6 +200,8 @@ export const PendingInstructionSchema = z.object({
   deliveredAt: z.string().datetime().nullable().default(null),
   acknowledgedAt: z.string().datetime().nullable().default(null),
   retryCount: z.number().int().min(0).default(0),
+  lastAttemptAt: z.string().datetime().nullable().default(null),
+  nextRetryAt: z.string().datetime().nullable().default(null),
   error: z.string().max(2000).nullable().default(null),
 });
 export type PendingInstruction = z.infer<typeof PendingInstructionSchema>;
@@ -283,6 +285,7 @@ export const ActivityEventTypeSchema = z.enum([
   "InstructionQueued",
   "InstructionDelivered",
   "InstructionAcknowledged",
+  "InstructionFailed",
 ]);
 export type ActivityEventType = z.infer<typeof ActivityEventTypeSchema>;
 
