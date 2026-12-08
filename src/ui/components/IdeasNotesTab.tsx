@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Board, Card, CardPriority } from "../../shared/types.js";
 import type {
   ConvertIdeaInput,
@@ -13,6 +13,7 @@ type LibraryView = "inbox" | "all" | "idea" | "note" | "knowledge";
 export interface IdeasNotesTabProps {
   board: Board;
   isMutating: boolean;
+  focusedDecision?: { id: string; nonce: number } | null;
   onSelectCard: (cardId: string) => void;
   onNewCard: () => void;
   onUpdateCard: (input: UpdateCardInput) => Promise<unknown>;
@@ -67,6 +68,7 @@ interface ConvertDraft {
 export function IdeasNotesTab({
   board,
   isMutating,
+  focusedDecision,
   onSelectCard,
   onNewCard,
   onUpdateCard,
@@ -77,7 +79,15 @@ export function IdeasNotesTab({
   onRejectDecision,
   onSupersedeDecision,
 }: IdeasNotesTabProps) {
-  const [view, setView] = useState<LibraryView>("inbox");
+  const [view, setView] = useState<LibraryView>(() =>
+    focusedDecision ? "knowledge" : "inbox",
+  );
+
+  useEffect(() => {
+    if (focusedDecision) {
+      setView("knowledge");
+    }
+  }, [focusedDecision]);
   const [query, setQuery] = useState("");
   const [tagFilter, setTagFilter] = useState("all");
   const [pinnedOnly, setPinnedOnly] = useState(false);
@@ -168,6 +178,7 @@ export function IdeasNotesTab({
         <KnowledgePanel
           board={board}
           isMutating={isMutating}
+          focusedDecisionId={focusedDecision?.id ?? null}
           onSelectCard={onSelectCard}
           onProposeDecision={onProposeDecision}
           onApproveDecision={onApproveDecision}

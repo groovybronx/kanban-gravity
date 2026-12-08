@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { getDecisionGraphChain } from "../../shared/knowledgeSearch.js";
 import type {
   Board,
   Decision,
@@ -16,44 +17,52 @@ const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = [
   "conventions",
 ];
 
-function getDecisionChain(
-  decisionById: Map<string, Decision>,
-  allDecisions: Decision[],
-  decisionId: string,
-): Decision[] {
-  const target = decisionById.get(decisionId);
-  if (!target) return [];
-
-  const predecessors: Decision[] = [];
-  const backVisited = new Set<string>([target.id]);
-  let curr: Decision | undefined = target;
-  while (curr) {
-    const prev = allDecisions.find(
-      (d) => d.supersededById === curr?.id && !backVisited.has(d.id),
-    );
-    if (!prev) break;
-    backVisited.add(prev.id);
-    predecessors.unshift(prev);
-    curr = prev;
-  }
-
-  const successors: Decision[] = [];
-  const forwardVisited = new Set<string>([target.id]);
-  let nextId: string | null = target.supersededById;
-  while (nextId && !forwardVisited.has(nextId)) {
-    forwardVisited.add(nextId);
-    const next = decisionById.get(nextId);
-    if (!next) break;
-    successors.push(next);
-    nextId = next.supersededById;
-  }
-
-  return [...predecessors, target, ...successors];
+function renderDecisionDiff(before: Decision, after: Decision) {
+  const beforeTags = before.tags.join(", ") || "(none)";
+  const afterTags = after.tags.join(", ") || "(none)";
+  return (
+    <div
+      key={`${before.id}->${after.id}`}
+      className="kg-muted"
+      style={{ marginTop: 8, fontSize: 12 }}
+    >
+      <div>
+        <strong>Edge:</strong> {before.id} → {after.id}
+      </div>
+      <div>
+        <strong>Title:</strong> {before.title} → {after.title}
+      </div>
+      {(before.category || after.category) && (
+        <div>
+          <strong>Category:</strong> {before.category ?? "none"} →{" "}
+          {after.category ?? "none"}
+        </div>
+      )}
+      {before.description !== after.description && (
+        <div>
+          <strong>Description:</strong> {before.description || "(empty)"} →{" "}
+          {after.description || "(empty)"}
+        </div>
+      )}
+      {before.rationale !== after.rationale && (
+        <div>
+          <strong>Rationale:</strong> {before.rationale || "(empty)"} →{" "}
+          {after.rationale || "(empty)"}
+        </div>
+      )}
+      {beforeTags !== afterTags && (
+        <div>
+          <strong>Tags:</strong> {beforeTags} → {afterTags}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export interface KnowledgePanelProps {
   board: Board;
   isMutating: boolean;
+  focusedDecisionId?: string | null;
   onSelectCard: (cardId: string) => void;
   onProposeDecision: (input: ProposeDecisionInput) => Promise<unknown>;
   onApproveDecision: (decisionId: string) => Promise<unknown>;
@@ -79,6 +88,7 @@ const DECISION_BADGE: Record<
 export function KnowledgePanel({
   board,
   isMutating,
+  focusedDecisionId,
   onSelectCard,
   onProposeDecision,
   onApproveDecision,
@@ -90,6 +100,14 @@ export function KnowledgePanel({
     "all" | KnowledgeCategory
   >("all");
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (focusedDecisionId) {
+      setStatusFilter("all");
+      setCategoryFilter("all");
+      setQuery(focusedDecisionId);
+    }
+  }, [focusedDecisionId]);
   const [showProposeForm, setShowProposeForm] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -156,7 +174,7 @@ export function KnowledgePanel({
         if (diff !== 0) return diff;
         return b.updatedAt.localeCompare(a.updatedAt);
       });
-  }, [board.decisions, statusFilter, normalizedQuery]);
+  }, [board.decisions, statusFilter, categoryFilter, normalizedQuery]);
 
   const pinnedNotes = useMemo(
     () =>
@@ -469,13 +487,17 @@ export function KnowledgePanel({
                 )}
 
                 {(() => {
-                  const chain = getDecisionChain(
-                    decisionById,
+                  const chainInfo = getDecisionGraphChain(
                     board.decisions,
                     decision.id,
                   );
-                  if (chain.length <= 1) return null;
+                  if (chainInfo.nodes.length <= 1 && !chainInfo.hasCycle) {
+                    return null;
+                  }
                   const isExpanded = expandedChainId === decision.id;
+                  const directIncoming = chainInfo.predecessors.filter(
+                    (p) => p.supersededById === decision.id,
+                  );
                   return (
                     <div style={{ marginTop: 6 }}>
                       <button
@@ -487,7 +509,7 @@ export function KnowledgePanel({
                       >
                         {isExpanded
                           ? "Hide chain & diff"
-                          : `Chain (${chain.length}) & diff`}
+                          : `History (${chainInfo.nodes.length}) & diff`}
                       </button>
                       {isExpanded && (
                         <div
@@ -498,40 +520,28 @@ export function KnowledgePanel({
                             className="kg-card-badges"
                             style={{ flexWrap: "wrap", gap: 6 }}
                           >
-                            {chain.map((node, idx) => (
+                            {chainInfo.nodes.map((node) => (
                               <span
                                 key={node.id}
                                 className="chip chip-mono chip-slate"
                               >
-                                {idx > 0 ? "→ " : ""}
                                 {node.id} ({node.status})
+                                {node.supersededById
+                                  ? ` → ${node.supersededById}`
+                                  : ""}
                               </span>
                             ))}
+                            {chainInfo.hasCycle && (
+                              <span className="chip chip-amber">
+                                Cycle detected
+                              </span>
+                            )}
                           </div>
-                          {replacement && (
-                            <div
-                              className="kg-muted"
-                              style={{ marginTop: 8, fontSize: 12 }}
-                            >
-                              <div>
-                                <strong>Title:</strong> {decision.title} →{" "}
-                                {replacement.title}
-                              </div>
-                              {(decision.category || replacement.category) && (
-                                <div>
-                                  <strong>Category:</strong>{" "}
-                                  {decision.category ?? "none"} →{" "}
-                                  {replacement.category ?? "none"}
-                                </div>
-                              )}
-                              {decision.rationale !== replacement.rationale && (
-                                <div>
-                                  <strong>Rationale updated:</strong>{" "}
-                                  {replacement.rationale || "(empty)"}
-                                </div>
-                              )}
-                            </div>
+                          {directIncoming.map((prev) =>
+                            renderDecisionDiff(prev, decision),
                           )}
+                          {replacement &&
+                            renderDecisionDiff(decision, replacement)}
                         </div>
                       )}
                     </div>

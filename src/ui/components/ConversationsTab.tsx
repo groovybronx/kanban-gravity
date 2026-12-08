@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   Board,
   Card,
@@ -16,6 +16,7 @@ export interface ConversationsTabProps {
   board: Board;
   canMessage: boolean;
   isMutating: boolean;
+  focusGeneralNonce?: number;
   onSelectCard: (cardId: string) => void;
   onSendMessage: (input: SendConversationMessageInput) => Promise<unknown>;
   onQueueInstruction: (input: QueueInstructionInput) => Promise<unknown>;
@@ -50,6 +51,7 @@ export function ConversationsTab({
   board,
   canMessage,
   isMutating,
+  focusGeneralNonce = 0,
   onSelectCard,
   onSendMessage,
   onQueueInstruction,
@@ -58,6 +60,12 @@ export function ConversationsTab({
 }: ConversationsTabProps) {
   const [selectedThreadKey, setSelectedThreadKey] =
     useState<string>(GENERAL_THREAD_KEY);
+
+  useEffect(() => {
+    if (focusGeneralNonce > 0) {
+      setSelectedThreadKey(GENERAL_THREAD_KEY);
+    }
+  }, [focusGeneralNonce]);
   const [composerText, setComposerText] = useState("");
   const [dispatchToAgent, setDispatchToAgent] = useState(true);
   const [instructionFilter, setInstructionFilter] =

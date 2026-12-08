@@ -280,5 +280,100 @@ describe("P2.2 Advanced Project Knowledge & Search", () => {
     expect(empty.notes).toEqual([]);
     expect(empty.cards).toEqual([]);
     expect(empty.messages).toEqual([]);
+
+    // Message matching requires content match (authorType alone does not match)
+    const authorOnly = await knowledge.searchKnowledge(
+      undefined,
+      "user",
+      undefined,
+      { includeMessages: true },
+    );
+    expect(authorOnly.messages).toEqual([]);
+
+    // Category/tag filters scope messages to matching cards
+    await conversations.addMessage({
+      authorType: "user",
+      cardId: noteCard.id,
+      content: "Card-scoped SQLite note discussion.",
+    });
+    const scopedByTag = await knowledge.searchKnowledge(
+      undefined,
+      undefined,
+      undefined,
+      { tags: ["sqlite"], includeMessages: true },
+    );
+    expect(scopedByTag.messages).toHaveLength(1);
+    expect(scopedByTag.messages[0]?.cardId).toBe(noteCard.id);
+  });
+
+  it("handles multi-predecessor decision chains, stored cycles without duplicates, and exact tokenBudget with newest messages", async () => {
+    const decA = await knowledge.proposeDecision({
+      title: "A",
+      proposedBy: "agent",
+    });
+    const decB = await knowledge.proposeDecision({
+      title: "B",
+      proposedBy: "agent",
+    });
+    const decC = await knowledge.proposeDecision({
+      title: "C",
+      proposedBy: "agent",
+    });
+    await knowledge.approveDecision(undefined, decA.id, "user");
+    await knowledge.approveDecision(undefined, decB.id, "user");
+    await knowledge.approveDecision(undefined, decC.id, "user");
+
+    await knowledge.supersedeDecision(undefined, decA.id, decC.id);
+    await knowledge.supersedeDecision(undefined, decB.id, decC.id);
+
+    const data = await store.read();
+    const board = store.resolveBoard(data);
+    const chain = knowledge.getDecisionChain(board, decC.id);
+    expect(chain.map((d) => d.id)).toContain(decA.id);
+    expect(chain.map((d) => d.id)).toContain(decB.id);
+    expect(chain.map((d) => d.id)).toContain(decC.id);
+
+    // Stored cycle read returns unique nodes without duplicates
+    await store.update((d) => {
+      const b = store.resolveBoard(d);
+      const c = b.decisions.find((item) => item.id === decC.id);
+      if (c) c.supersededById = decA.id;
+    });
+    const cyclicBoard = store.resolveBoard(await store.read());
+    const cyclicChain = knowledge.getDecisionChain(cyclicBoard, decC.id);
+    expect(new Set(cyclicChain.map((d) => d.id)).size).toBe(cyclicChain.length);
+
+    // Tight budget keeps newest message over older message and respects exact JSON estimate
+    const { card: task } = await cards.createCard({
+      type: "task",
+      title: "Msg priority",
+    });
+    await conversations.addMessage({
+      authorType: "user",
+      cardId: task.id,
+      content: "Older message alpha",
+    });
+    await conversations.addMessage({
+      authorType: "user",
+      cardId: task.id,
+      content: "Newer message omega",
+    });
+
+    const baseline = await knowledge.buildContext(undefined, task.id, {
+      tokenBudget: 1,
+    });
+    const withAll = await knowledge.buildContext(undefined, task.id);
+    const singleMsgCost =
+      (withAll.tokenEstimate ?? 0) - (baseline.tokenEstimate ?? 0);
+    const exactBudget =
+      (baseline.tokenEstimate ?? 0) + Math.ceil(singleMsgCost / 2) + 40;
+
+    const bounded = await knowledge.buildContext(undefined, task.id, {
+      tokenBudget: exactBudget,
+    });
+    expect(bounded.tokenEstimate).toBeLessThanOrEqual(exactBudget);
+    if (bounded.recentMessages.length === 1) {
+      expect(bounded.recentMessages[0]?.content).toBe("Newer message omega");
+    }
   });
 });

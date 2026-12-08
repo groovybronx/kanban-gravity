@@ -1,72 +1,44 @@
 import { useMemo, useState } from "react";
-import type { Board, Card, Decision, Message } from "../../shared/types.js";
+import { searchBoardKnowledge } from "../../shared/knowledgeSearch.js";
+import type { Board } from "../../shared/types.js";
 
 export interface GlobalSearchModalProps {
   board: Board;
   onClose: () => void;
   onSelectCard: (cardId: string) => void;
-  onNavigateTab: (tab: "ideas" | "conversations") => void;
-}
-
-function matchesTerms(terms: string[], haystack: string): boolean {
-  if (terms.length === 0) return true;
-  const lower = haystack.toLowerCase();
-  return terms.every((term) => lower.includes(term));
+  onSelectDecision: (decisionId: string) => void;
+  onSelectGeneralMessage: () => void;
 }
 
 export function GlobalSearchModal({
   board,
   onClose,
   onSelectCard,
-  onNavigateTab,
+  onSelectDecision,
+  onSelectGeneralMessage,
 }: GlobalSearchModalProps) {
   const [query, setQuery] = useState("");
-  const terms = useMemo(
-    () => query.trim().toLowerCase().split(/\s+/).filter(Boolean),
-    [query],
+  const [expandedOrphanMsgId, setExpandedOrphanMsgId] = useState<string | null>(
+    null,
+  );
+
+  const cardIdSet = useMemo(
+    () => new Set(board.cards.map((c) => c.id)),
+    [board.cards],
   );
 
   const results = useMemo(() => {
-    const cards: Card[] = board.cards
-      .filter((c) => c.archivedAt === null)
-      .filter((c) =>
-        matchesTerms(
-          terms,
-          [
-            c.id,
-            c.title,
-            c.description,
-            c.notes,
-            c.category ?? "",
-            ...c.tags.map((t) => `#${t} ${t}`),
-          ].join(" "),
-        ),
-      )
-      .slice(0, 8);
-
-    const decisions: Decision[] = board.decisions
-      .filter((d) =>
-        matchesTerms(
-          terms,
-          [
-            d.id,
-            d.title,
-            d.description,
-            d.rationale,
-            d.category ?? "",
-            ...d.tags.map((t) => `#${t} ${t}`),
-          ].join(" "),
-        ),
-      )
-      .slice(0, 6);
-
-    const messages: Message[] = board.messages
-      .filter((m) => matchesTerms(terms, `${m.content} ${m.authorType}`))
-      .slice(-6)
-      .reverse();
-
-    return { cards, decisions, messages };
-  }, [board.cards, board.decisions, board.messages, terms]);
+    const matched = searchBoardKnowledge(board, {
+      query,
+      includeMessages: true,
+      limit: 20,
+    });
+    return {
+      cards: matched.cards.slice(0, 8),
+      decisions: matched.decisions.slice(0, 6),
+      messages: matched.messages.slice(0, 6),
+    };
+  }, [board, query]);
 
   const totalCount =
     results.cards.length + results.decisions.length + results.messages.length;
@@ -148,7 +120,7 @@ export function GlobalSearchModal({
                   className="kg-card"
                   style={{ textAlign: "left", width: "100%" }}
                   onClick={() => {
-                    onNavigateTab("ideas");
+                    onSelectDecision(dec.id);
                     onClose();
                   }}
                 >
@@ -169,31 +141,61 @@ export function GlobalSearchModal({
                 </button>
               ))}
 
-              {results.messages.map((msg) => (
-                <button
-                  key={msg.id}
-                  type="button"
-                  className="kg-card"
-                  style={{ textAlign: "left", width: "100%" }}
-                  onClick={() => {
-                    if (msg.cardId) {
-                      onSelectCard(msg.cardId);
-                    } else {
-                      onNavigateTab("conversations");
-                    }
-                    onClose();
-                  }}
-                >
-                  <div className="kg-card-top">
-                    <div className="kg-card-badges">
-                      <span className="chip chip-amber">
-                        message · {msg.authorType}
-                      </span>
+              {results.messages.map((msg) => {
+                const hasValidCard =
+                  msg.cardId !== null && cardIdSet.has(msg.cardId);
+                const isOrphan = msg.cardId !== null && !hasValidCard;
+                const isExpanded = expandedOrphanMsgId === msg.id;
+
+                return (
+                  <button
+                    key={msg.id}
+                    type="button"
+                    className="kg-card"
+                    style={{ textAlign: "left", width: "100%" }}
+                    onClick={() => {
+                      if (hasValidCard && msg.cardId) {
+                        onSelectCard(msg.cardId);
+                        onClose();
+                      } else if (isOrphan) {
+                        setExpandedOrphanMsgId(isExpanded ? null : msg.id);
+                      } else {
+                        onSelectGeneralMessage();
+                        onClose();
+                      }
+                    }}
+                  >
+                    <div className="kg-card-top">
+                      <div className="kg-card-badges">
+                        <span className="chip chip-amber">
+                          message · {msg.authorType}
+                        </span>
+                        {isOrphan ? (
+                          <span className="chip chip-slate">
+                            deleted card ({msg.cardId})
+                          </span>
+                        ) : msg.cardId ? (
+                          <span className="chip chip-mono chip-slate">
+                            {msg.cardId}
+                          </span>
+                        ) : (
+                          <span className="chip chip-slate">General</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="kg-card-desc">{msg.content}</div>
-                </button>
-              ))}
+                    <div
+                      className="kg-card-desc"
+                      style={
+                        isExpanded
+                          ? { whiteSpace: "pre-wrap", WebkitLineClamp: "unset" }
+                          : undefined
+                      }
+                    >
+                      {msg.content}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

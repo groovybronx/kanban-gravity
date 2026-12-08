@@ -408,13 +408,20 @@ export class SqliteRepository implements StoreRepository {
 
       db.exec(SCHEMA_SQL);
 
-      const decisionColumns = db
-        .prepare("PRAGMA table_info(decisions)")
-        .all() as SqlRow[];
-      if (
-        !decisionColumns.some((col) => asString(col["name"]) === "category")
-      ) {
-        db.exec("ALTER TABLE decisions ADD COLUMN category TEXT;");
+      db.exec("BEGIN IMMEDIATE;");
+      try {
+        const decisionColumns = db
+          .prepare("PRAGMA table_info(decisions)")
+          .all() as SqlRow[];
+        if (
+          !decisionColumns.some((col) => asString(col["name"]) === "category")
+        ) {
+          db.exec("ALTER TABLE decisions ADD COLUMN category TEXT;");
+        }
+        db.exec("COMMIT;");
+      } catch (migErr) {
+        db.exec("ROLLBACK;");
+        throw migErr;
       }
 
       const metaRow = db

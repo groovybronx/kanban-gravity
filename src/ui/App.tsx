@@ -40,6 +40,11 @@ export function App() {
   const [showNewCardModal, setShowNewCardModal] = useState(false);
   const [showBoardModal, setShowBoardModal] = useState(false);
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [focusedDecision, setFocusedDecision] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
+  const [conversationFocusNonce, setConversationFocusNonce] = useState(0);
   const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const board = kanban.view?.board ?? null;
@@ -402,6 +407,7 @@ export function App() {
               <IdeasNotesTab
                 board={board}
                 isMutating={kanban.isMutating}
+                focusedDecision={focusedDecision}
                 onSelectCard={setSelectedCardId}
                 onNewCard={() => handleOpenNewCard(undefined, "idea")}
                 onUpdateCard={kanban.updateCard}
@@ -420,6 +426,7 @@ export function App() {
                 board={board}
                 canMessage={kanban.capabilities.canMessage}
                 isMutating={kanban.isMutating}
+                focusGeneralNonce={conversationFocusNonce}
                 onSelectCard={setSelectedCardId}
                 onSendMessage={kanban.sendConversationMessage}
                 onQueueInstruction={kanban.queueInstruction}
@@ -506,7 +513,14 @@ export function App() {
               board={board}
               onClose={() => setShowGlobalSearch(false)}
               onSelectCard={(cardId) => setSelectedCardId(cardId)}
-              onNavigateTab={(tab) => setActiveTab(tab)}
+              onSelectDecision={(decisionId) => {
+                setFocusedDecision({ id: decisionId, nonce: Date.now() });
+                setActiveTab("ideas");
+              }}
+              onSelectGeneralMessage={() => {
+                setConversationFocusNonce((n) => n + 1);
+                setActiveTab("conversations");
+              }}
             />
           )}
         </>
