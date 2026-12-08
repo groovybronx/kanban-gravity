@@ -556,6 +556,24 @@ html[data-theme="light"] .kg-filter-pill.active {
   background: var(--kg-surface-hover);
 }
 
+.kg-card-tinted {
+  background: color-mix(in srgb, var(--accent-color) 10%, var(--kg-surface));
+  border-color: color-mix(in srgb, var(--accent-color) 24%, var(--kg-border));
+}
+
+.kg-card-tinted:hover {
+  background: color-mix(
+    in srgb,
+    var(--accent-color) 16%,
+    var(--kg-surface-hover)
+  );
+  border-color: color-mix(
+    in srgb,
+    var(--accent-color) 40%,
+    var(--kg-border-strong)
+  );
+}
+
 .kg-card-top {
   display: flex;
   align-items: center;
