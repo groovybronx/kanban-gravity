@@ -65,7 +65,61 @@ export function useConversationsAndKnowledge(host: McpHostContext) {
     pushToast,
     executeToolCall,
     runBoardMutation,
+    mutateAndRefresh,
   } = host;
+
+  const notifyDeliveryResult = useCallback(
+    (
+      delivery: "delivered" | "queued" | "failed",
+      context: "message" | "instruction" | "retry",
+      instructionId?: string,
+    ) => {
+      if (delivery === "delivered") {
+        if (context === "message") {
+          pushToast(
+            "Message sent & delivered",
+            "Waiting for agent acknowledgement.",
+            "teal",
+          );
+        } else {
+          pushToast("Instruction delivered", instructionId ?? "", "teal");
+        }
+        return;
+      }
+      if (delivery === "queued") {
+        pushToast(
+          context === "message"
+            ? "Message saved & queued"
+            : "Instruction queued",
+          "Agent unavailable — instruction queued for MCP fetch.",
+          "amber",
+        );
+        return;
+      }
+      if (context === "retry") {
+        pushToast("Retry failed", instructionId ?? "", "amber");
+      } else {
+        pushToast(
+          "Delivery failed",
+          context === "message"
+            ? "Instruction marked failed; you can retry from the queue."
+            : "Instruction saved as failed; retry when agent is ready.",
+          "amber",
+        );
+      }
+    },
+    [pushToast],
+  );
+
+  const refreshBoardIfCurrent = useCallback(
+    (targetBoardId: string) =>
+      runBoardMutation(
+        "kanban_get_board",
+        { boardId: targetBoardId },
+        { expectedBoardId: targetBoardId },
+      ),
+    [runBoardMutation],
+  );
 
   const attemptInstructionDelivery = useCallback(
     async (
@@ -165,43 +219,22 @@ export function useConversationsAndKnowledge(host: McpHostContext) {
             const delivery = await attemptInstructionDelivery(
               parsed.data.instruction,
             );
-            if (delivery === "delivered") {
-              pushToast(
-                "Message sent & delivered",
-                "Waiting for agent acknowledgement.",
-                "teal",
-              );
-            } else if (delivery === "queued") {
-              pushToast(
-                "Message saved & queued",
-                "Agent unavailable — instruction queued for MCP fetch.",
-                "amber",
-              );
-            } else {
-              pushToast(
-                "Delivery failed",
-                "Instruction marked failed; you can retry from the queue.",
-                "amber",
-              );
-            }
+            notifyDeliveryResult(delivery, "message");
           }
         }
       } else {
         pushToast("Message saved", conversationId, "slate");
       }
 
-      return runBoardMutation(
-        "kanban_get_board",
-        { boardId: targetBoardId },
-        { expectedBoardId: targetBoardId },
-      );
+      return refreshBoardIfCurrent(targetBoardId);
     },
     [
       view,
       executeToolCall,
       attemptInstructionDelivery,
+      notifyDeliveryResult,
       pushToast,
-      runBoardMutation,
+      refreshBoardIfCurrent,
     ],
   );
 
@@ -234,25 +267,11 @@ export function useConversationsAndKnowledge(host: McpHostContext) {
         const delivery = await attemptInstructionDelivery(
           parsed.data.instruction,
         );
-        if (delivery === "delivered") {
-          pushToast(
-            "Instruction delivered",
-            parsed.data.instruction.id,
-            "teal",
-          );
-        } else if (delivery === "failed") {
-          pushToast(
-            "Delivery failed",
-            "Instruction saved as failed; retry when agent is ready.",
-            "amber",
-          );
-        } else {
-          pushToast(
-            "Instruction queued",
-            "Agent unavailable — queued for MCP fetch.",
-            "amber",
-          );
-        }
+        notifyDeliveryResult(
+          delivery,
+          "instruction",
+          parsed.data.instruction.id,
+        );
       } else {
         pushToast(
           "Instruction queued",
@@ -261,18 +280,15 @@ export function useConversationsAndKnowledge(host: McpHostContext) {
         );
       }
 
-      return runBoardMutation(
-        "kanban_get_board",
-        { boardId: targetBoardId },
-        { expectedBoardId: targetBoardId },
-      );
+      return refreshBoardIfCurrent(targetBoardId);
     },
     [
       view,
       executeToolCall,
       attemptInstructionDelivery,
+      notifyDeliveryResult,
       pushToast,
-      runBoardMutation,
+      refreshBoardIfCurrent,
     ],
   );
 
@@ -305,53 +321,38 @@ export function useConversationsAndKnowledge(host: McpHostContext) {
         return null;
       }
       const delivery = await attemptInstructionDelivery(instruction);
-      if (delivery === "delivered") {
-        pushToast("Instruction delivered", instruction.id, "teal");
-      } else {
-        pushToast("Retry failed", instruction.id, "amber");
-      }
-      return runBoardMutation(
-        "kanban_get_board",
-        { boardId: targetBoardId },
-        { expectedBoardId: targetBoardId },
-      );
+      notifyDeliveryResult(delivery, "retry", instruction.id);
+      return refreshBoardIfCurrent(targetBoardId);
     },
     [
       view,
       capabilities.canMessage,
       attemptInstructionDelivery,
+      notifyDeliveryResult,
       pushToast,
-      runBoardMutation,
+      refreshBoardIfCurrent,
     ],
   );
 
   const acknowledgeInstruction = useCallback(
-    async (instructionId: string) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (instructionId: string) =>
+      mutateAndRefresh(
         "instruction_acknowledge",
+        { instructionId, actor: "user" },
         {
-          boardId: view.activeBoardId,
-          instructionId,
-          actor: "user",
+          title: "Instruction acknowledged",
+          detail: instructionId,
+          tone: "emerald",
         },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Instruction acknowledged", instructionId, "emerald");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+      ),
+    [mutateAndRefresh],
   );
 
   const proposeDecision = useCallback(
-    async (input: ProposeDecisionInput) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (input: ProposeDecisionInput) =>
+      mutateAndRefresh(
         "knowledge_propose_decision",
         {
-          boardId: view.activeBoardId,
           title: input.title,
           description: input.description ?? "",
           rationale: input.rationale ?? "",
@@ -359,120 +360,69 @@ export function useConversationsAndKnowledge(host: McpHostContext) {
           proposedBy: "user",
           tags: input.tags ?? [],
         },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Decision proposed", input.title, "violet");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+        { title: "Decision proposed", detail: input.title, tone: "violet" },
+      ),
+    [mutateAndRefresh],
   );
 
   const approveDecision = useCallback(
-    async (decisionId: string) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (decisionId: string) =>
+      mutateAndRefresh(
         "knowledge_approve_decision",
-        {
-          boardId: view.activeBoardId,
-          decisionId,
-          approvedBy: "user",
-        },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Decision approved", decisionId, "emerald");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+        { decisionId, approvedBy: "user" },
+        { title: "Decision approved", detail: decisionId, tone: "emerald" },
+      ),
+    [mutateAndRefresh],
   );
 
   const rejectDecision = useCallback(
-    async (decisionId: string) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (decisionId: string) =>
+      mutateAndRefresh(
         "knowledge_reject_decision",
-        {
-          boardId: view.activeBoardId,
-          decisionId,
-          rejectedBy: "user",
-        },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Decision rejected", decisionId, "amber");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+        { decisionId, rejectedBy: "user" },
+        { title: "Decision rejected", detail: decisionId, tone: "amber" },
+      ),
+    [mutateAndRefresh],
   );
 
   const supersedeDecision = useCallback(
-    async (decisionId: string, supersededById: string) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (decisionId: string, supersededById: string) =>
+      mutateAndRefresh(
         "knowledge_supersede_decision",
+        { decisionId, supersededById },
         {
-          boardId: view.activeBoardId,
-          decisionId,
-          supersededById,
+          title: "Decision superseded",
+          detail: `${decisionId} → ${supersededById}`,
+          tone: "slate",
         },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast(
-          "Decision superseded",
-          `${decisionId} → ${supersededById}`,
-          "slate",
-        );
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+      ),
+    [mutateAndRefresh],
   );
 
   const approveAgentRun = useCallback(
-    async (runId: string) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (runId: string) =>
+      mutateAndRefresh(
         "agent_approve_run",
-        {
-          boardId: view.activeBoardId,
-          runId,
-        },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Agent run approved", runId, "emerald");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+        { runId },
+        { title: "Agent run approved", detail: runId, tone: "emerald" },
+      ),
+    [mutateAndRefresh],
   );
 
   const failAgentRun = useCallback(
-    async (runId: string, reason = "Cancelled by user") => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (runId: string, reason = "Cancelled by user") =>
+      mutateAndRefresh(
         "agent_complete_run",
         {
-          boardId: view.activeBoardId,
           runId,
           status: "failed",
           summary: reason,
           error: reason,
           autoAdvance: false,
         },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Agent run closed", runId, "amber");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+        { title: "Agent run closed", detail: runId, tone: "amber" },
+      ),
+    [mutateAndRefresh],
   );
 
   const requestAgentRunChanges = useCallback(
