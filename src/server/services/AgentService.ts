@@ -34,6 +34,7 @@ export interface UpdateAgentRunInput {
   summary?: string;
   touchedFiles?: string[];
   error?: string | null;
+  blockerReason?: string | null;
   gitBranch?: string | null;
   gitCommitSha?: string | null;
 }
@@ -421,13 +422,18 @@ export class AgentService {
           `AgentRun "${input.runId}" not found.`,
         );
       }
-      if (run.status === "approved" || run.status === "failed") {
+      if (
+        run.status === "awaiting_review" ||
+        run.status === "approved" ||
+        run.status === "failed"
+      ) {
         throw new KanbanStoreError(
           "INVALID_STATE",
-          `AgentRun "${run.id}" is already terminal ("${run.status}") and cannot be updated.`,
+          `AgentRun "${run.id}" cannot be updated from status "${run.status}".`,
         );
       }
 
+      const previousStatus = run.status;
       if (input.status !== undefined) {
         if (input.status === "approved") {
           throw new KanbanStoreError(
@@ -454,6 +460,55 @@ export class AgentService {
       }
       if (input.gitCommitSha !== undefined) {
         run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
+      }
+
+      const taskCard = board.cards.find((c) => c.id === run.taskId);
+      if (run.status === "blocked") {
+        if (input.blockerReason !== undefined) {
+          run.blockerReason = input.blockerReason?.trim() || null;
+        } else if (previousStatus !== "blocked" || input.error !== undefined) {
+          run.blockerReason =
+            run.blockerReason?.trim() ||
+            input.error?.trim() ||
+            run.error?.trim() ||
+            null;
+        }
+        if (taskCard) {
+          taskCard.blocked = true;
+          taskCard.blockerReason = run.blockerReason;
+          taskCard.updatedAt = now;
+        }
+        if (previousStatus !== "blocked") {
+          this.activity.appendEvent(
+            board,
+            {
+              cardId: run.taskId,
+              eventType: "AgentRunBlocked",
+              actor: run.agentSessionId ?? "agent",
+              payload: {
+                runId: run.id,
+                blockerReason: run.blockerReason,
+              },
+            },
+            now,
+          );
+        }
+      } else if (previousStatus === "blocked") {
+        run.blockerReason = null;
+        run.completedAt = null;
+        const hasOtherBlockedRun = board.agentRuns.some(
+          (r) =>
+            r.id !== run.id &&
+            r.taskId === run.taskId &&
+            r.status === "blocked",
+        );
+        if (!hasOtherBlockedRun && taskCard) {
+          taskCard.blocked = false;
+          taskCard.blockerReason = null;
+          taskCard.updatedAt = now;
+        }
+      } else if (input.blockerReason !== undefined) {
+        run.blockerReason = input.blockerReason?.trim() || null;
       }
 
       syncTouchedFilesToCard(board, run, now);
@@ -490,6 +545,7 @@ export class AgentService {
       if (
         run.status === "approved" ||
         run.status === "failed" ||
+        (run.status === "blocked" && targetStatus !== "failed") ||
         (run.status === "awaiting_review" && targetStatus !== "failed")
       ) {
         throw new KanbanStoreError(
@@ -634,6 +690,16 @@ export class AgentService {
         run.completedAt = now;
       }
       board.updatedAt = now;
+      this.activity.appendEvent(
+        board,
+        {
+          cardId: run.taskId,
+          eventType: "AgentRunApproved",
+          actor: "user",
+          payload: { runId: run.id },
+        },
+        now,
+      );
       return run;
     });
   }
