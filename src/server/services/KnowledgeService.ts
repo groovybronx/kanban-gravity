@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { normalizeStringList } from "../../shared/defaults.js";
 import {
   getDecisionGraphChain,
   searchBoardKnowledge,
@@ -184,7 +185,7 @@ export class KnowledgeService {
         proposedBy: input.proposedBy.trim() || "agent",
         approvedBy: null,
         supersededById: null,
-        tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
+        tags: normalizeStringList(input.tags ?? []),
         createdAt: now,
         updatedAt: now,
       };

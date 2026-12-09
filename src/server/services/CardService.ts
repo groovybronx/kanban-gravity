@@ -2,12 +2,15 @@ import crypto from "node:crypto";
 import {
   inferTaskStatusFromColumn,
   normalizeCardOrders,
+  normalizeStringList,
   sortColumns,
 } from "../../shared/defaults.js";
+import { getActiveTasks } from "../../shared/notifications.js";
 import { buildViewPayload, createDefaultCardFields } from "../seedDefaults.js";
 import { formatCardId } from "../../shared/template.js";
 import {
   ActionRunSchema,
+  MAX_ACTION_HISTORY,
   type ActionRun,
   type Board,
   type CardPriority,
@@ -125,8 +128,6 @@ export interface RecordActionRunInput {
   conversationId?: string | null;
 }
 
-const MAX_ACTION_HISTORY = 200;
-
 export class CardService {
   private readonly repo: StoreRepository;
   private readonly activity: ActivityService;
@@ -175,10 +176,7 @@ export class CardService {
       const cardId = formatCardId(board.keyPrefix, board.nextCardNumber);
       board.nextCardNumber += 1;
 
-      const existingInColumn = board.cards.filter(
-        (c) =>
-          c.type === "task" && c.columnId === targetColumn.id && !c.archivedAt,
-      );
+      const existingInColumn = getActiveTasks(board, targetColumn.id);
 
       const card = createDefaultCardFields({
         id: cardId,
@@ -188,12 +186,10 @@ export class CardService {
         title: trimmedTitle,
         description: (input.content ?? input.description ?? "").trim(),
         priority: input.priority ?? "medium",
-        tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
+        tags: normalizeStringList(input.tags ?? []),
         category: input.category?.trim() || null,
         linkedFiles: sanitizeLinkedFiles(input.linkedFiles ?? []).files,
-        linkedCardIds: (input.linkedCardIds ?? [])
-          .map((id) => id.trim())
-          .filter(Boolean),
+        linkedCardIds: normalizeStringList(input.linkedCardIds ?? []),
         checklist: input.checklist ?? [],
         notes: input.notes?.trim() ?? "",
         pinned: input.pinned ?? false,
@@ -250,15 +246,13 @@ export class CardService {
         card.priority = input.priority;
       }
       if (input.tags !== undefined) {
-        card.tags = input.tags.map((t) => t.trim()).filter(Boolean);
+        card.tags = normalizeStringList(input.tags);
       }
       if (input.category !== undefined) {
         card.category = input.category?.trim() || null;
       }
       if (input.linkedFiles !== undefined) {
-        card.linkedFiles = input.linkedFiles
-          .map((f) => f.trim())
-          .filter(Boolean);
+        card.linkedFiles = normalizeStringList(input.linkedFiles);
       }
       if (input.checklist !== undefined) {
         card.checklist = input.checklist;
@@ -627,12 +621,7 @@ export class CardService {
         const taskId = formatCardId(board.keyPrefix, board.nextCardNumber);
         board.nextCardNumber += 1;
 
-        const existingInColumn = board.cards.filter(
-          (c) =>
-            c.type === "task" &&
-            c.columnId === targetColumn.id &&
-            !c.archivedAt,
-        );
+        const existingInColumn = getActiveTasks(board, targetColumn.id);
 
         const task = createDefaultCardFields({
           id: taskId,
@@ -644,7 +633,7 @@ export class CardService {
           priority: spec.priority ?? idea.priority,
           tags:
             spec.tags !== undefined
-              ? spec.tags.map((t) => t.trim()).filter(Boolean)
+              ? normalizeStringList(spec.tags)
               : [...idea.tags],
           linkedCardIds: [idea.id],
           linkedFiles: [...idea.linkedFiles],

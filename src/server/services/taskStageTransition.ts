@@ -1,10 +1,13 @@
 import {
+  DONE_COLUMN_TOKENS,
   inferColumnRole,
   inferTaskStatusFromColumn,
   normalizeCardOrders,
   normalizeRoleToken,
+  STAGE_COLUMN_ALIASES,
   sortColumns,
 } from "../../shared/defaults.js";
+import { isActiveTask } from "../../shared/notifications.js";
 import type {
   Board,
   Card,
@@ -91,9 +94,7 @@ export function moveTaskCardInBoard(
 
   let wipWarning: string | undefined;
   if (moved && targetColumn.wipLimit !== null) {
-    const activeCount = destinationCards.filter(
-      (c) => c.type === "task" && c.archivedAt === null,
-    ).length;
+    const activeCount = destinationCards.filter(isActiveTask).length;
     if (activeCount > targetColumn.wipLimit) {
       wipWarning = `Column "${targetColumn.title}" has exceeded its WIP limit (${activeCount}/${targetColumn.wipLimit}).`;
     }
@@ -110,27 +111,6 @@ export function moveTaskCardInBoard(
     wipWarning,
   };
 }
-
-const STAGE_COLUMN_ALIASES: Record<string, readonly string[]> = {
-  develop: [
-    "develop",
-    "in-progress",
-    "doing",
-    "dev",
-    "development",
-    "implement",
-    "implementation",
-  ],
-  test: [
-    "test",
-    "qa",
-    "review",
-    "testing",
-    "verify",
-    "verification",
-    "code-review",
-  ],
-};
 
 const STAGE_TARGET_ROLES: Record<string, ColumnRole> = {
   develop: "active",
@@ -280,7 +260,7 @@ export function advanceTaskStageInBoard(
   },
 ): StageTransitionResult {
   const normalizedTarget = normalizeRoleToken(targetColumnId);
-  if (normalizedTarget === "complete" || normalizedTarget === "done") {
+  if (DONE_COLUMN_TOKENS.includes(normalizedTarget)) {
     return noTransitionResult(card, "opted_out");
   }
 

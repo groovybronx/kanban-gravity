@@ -8,6 +8,7 @@ import type {
   PendingInstruction,
 } from "../shared/types.js";
 import {
+  getActiveTasks,
   isActiveAgentRun,
   isPendingInstruction,
 } from "../shared/notifications.js";
@@ -322,9 +323,7 @@ export function formatGitStatusText(status: GitWorkspaceStatus): string {
 /** Format a concise board overview summary for MCP tool text output. */
 export function formatBoardSummaryText(view: KanbanViewPayload): string {
   const { board } = view;
-  const activeTasks = board.cards.filter(
-    (card) => card.type === "task" && card.archivedAt === null,
-  );
+  const activeTasks = getActiveTasks(board);
   const counts = board.columns.map((col) => {
     const count = activeTasks.filter((card) => card.columnId === col.id).length;
     return `${col.title}: ${count}`;

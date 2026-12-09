@@ -1,13 +1,12 @@
 import crypto from "node:crypto";
-import type {
-  ActivityEvent,
-  ActivityEventType,
-  Board,
-  PrimitiveMetadata,
+import {
+  MAX_ACTIVITY_EVENTS,
+  type ActivityEvent,
+  type ActivityEventType,
+  type Board,
+  type PrimitiveMetadata,
 } from "../../shared/types.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
-
-const MAX_ACTIVITY_EVENTS = 1000;
 
 export interface RecordEventInput {
   boardId?: string;

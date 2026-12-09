@@ -1,9 +1,14 @@
 import crypto from "node:crypto";
-import type {
-  AgentRun,
-  AgentRunStatus,
-  Board,
-  ProjectCard,
+import { normalizeStringList } from "../../shared/defaults.js";
+import { isActiveTask } from "../../shared/notifications.js";
+import {
+  MAX_AGENT_RUNS,
+  MAX_RUN_BRANCH_LENGTH,
+  MAX_RUN_SHA_LENGTH,
+  type AgentRun,
+  type AgentRunStatus,
+  type Board,
+  type ProjectCard,
 } from "../../shared/types.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../storageUtils.js";
@@ -67,8 +72,6 @@ export interface ReportBlockerInput {
   summary?: string;
 }
 
-const MAX_AGENT_RUNS = 500;
-
 function pruneAgentRuns(board: Board): void {
   if (board.agentRuns.length <= MAX_AGENT_RUNS) {
     return;
@@ -122,9 +125,6 @@ function syncTouchedFilesToCard(
     card.updatedAt = now;
   }
 }
-
-const MAX_RUN_BRANCH_LENGTH = 200;
-const MAX_RUN_SHA_LENGTH = 64;
 
 function normalizeBranchForRun(
   branch: string | null | undefined,
@@ -483,9 +483,7 @@ export class AgentService {
       }
       const now = new Date().toISOString();
       if (input.touchedFiles !== undefined) {
-        run.touchedFiles = input.touchedFiles
-          .map((f) => f.trim())
-          .filter(Boolean);
+        run.touchedFiles = normalizeStringList(input.touchedFiles);
       }
       if (input.error !== undefined) {
         run.error = input.error;
@@ -587,9 +585,7 @@ export class AgentService {
         run.error = input.error;
       }
       if (input.touchedFiles !== undefined) {
-        run.touchedFiles = input.touchedFiles
-          .map((f) => f.trim())
-          .filter(Boolean);
+        run.touchedFiles = normalizeStringList(input.touchedFiles);
       }
       applyGitHeadSnapshot(board, run, gitHead, input);
 
@@ -611,7 +607,7 @@ export class AgentService {
 
       const task = board.cards.find((c) => c.id === run.taskId);
       let stageTransition: StageTransitionResult;
-      if (!task || task.type !== "task" || task.archivedAt !== null) {
+      if (!task || !isActiveTask(task)) {
         stageTransition = {
           moved: false,
           fromColumnId: task?.columnId ?? "",
@@ -683,7 +679,7 @@ export class AgentService {
 
       const task = board.cards.find((c) => c.id === run.taskId);
       let stageTransition: StageTransitionResult | undefined;
-      if (task && task.type === "task" && task.archivedAt === null) {
+      if (task && isActiveTask(task)) {
         stageTransition = advanceTaskToNextStageInBoard(board, task, {
           actor: "user",
           now,

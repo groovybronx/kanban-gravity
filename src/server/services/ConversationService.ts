@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
-import type {
-  Board,
-  Message,
-  MessageAuthorType,
-  PendingInstruction,
-  PrimitiveMetadata,
+import {
+  MAX_MESSAGES,
+  MAX_PENDING_INSTRUCTIONS,
+  type Board,
+  type Message,
+  type MessageAuthorType,
+  type PendingInstruction,
+  type PrimitiveMetadata,
 } from "../../shared/types.js";
 import { isPendingInstruction } from "../../shared/notifications.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
@@ -12,8 +14,6 @@ import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 import { findCardOrThrow } from "./cardDomainHelpers.js";
 
-const MAX_MESSAGES = 1000;
-const MAX_PENDING_INSTRUCTIONS = 500;
 const INSTRUCTION_BASE_RETRY_MS = 30_000;
 const INSTRUCTION_MAX_RETRY_MS = 15 * 60_000;
 
