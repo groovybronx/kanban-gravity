@@ -215,8 +215,14 @@ export class ConversationService {
   ): Promise<PendingInstruction[]> {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
+    // Agent pickup: uncertain sends must not be handed to the model automatically.
     return board.pendingInstructions.filter((ins) =>
-      isPendingInstruction(ins, { includeDelivered, includeFailed: true }),
+      isPendingInstruction(ins, {
+        includeDelivered,
+        includeFailed: true,
+        includeSending: false,
+        includeDeliveryUnknown: false,
+      }),
     );
   }
 

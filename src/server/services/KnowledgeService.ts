@@ -399,7 +399,10 @@ export class KnowledgeService {
 
     const pendingInstructions = board.pendingInstructions.filter(
       (ins) =>
-        isPendingInstruction(ins) &&
+        isPendingInstruction(ins, {
+          includeSending: false,
+          includeDeliveryUnknown: false,
+        }) &&
         (!activeTask || ins.taskId === null || ins.taskId === activeTask.id),
     );
 
