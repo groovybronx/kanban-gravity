@@ -15,6 +15,14 @@ Beyond a classic Kanban board, V1 brings together:
 
 ## 1. Installation & Launching
 
+### Prerequisites
+
+- **Node.js `>= 22.13.0`** (required for built-in `node:sqlite` without experimental flags)
+- **pnpm**
+- **Antigravity IDE**
+
+If the launcher (`plugin/bin/kanban-server`) detects an older Node.js runtime, it refuses to start before initializing the server and prints the detected version, the required `22.13.0` minimum, and remediation instructions.
+
 ### Build & Install
 
 ```bash

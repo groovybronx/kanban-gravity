@@ -250,7 +250,9 @@ export type Message = z.infer<typeof MessageSchema>;
 
 export const PendingInstructionStatusSchema = z.enum([
   "queued",
+  "sending",
   "delivered",
+  "delivery_unknown",
   "acknowledged",
   "failed",
 ]);
@@ -359,7 +361,9 @@ export const ActivityEventTypeSchema = z.enum([
   "AgentRunBlocked",
   "AgentRunApproved",
   "InstructionQueued",
+  "InstructionSending",
   "InstructionDelivered",
+  "InstructionDeliveryUnknown",
   "InstructionAcknowledged",
   "InstructionFailed",
 ]);

@@ -273,7 +273,7 @@ describe("V1 Application Services", () => {
     expect(failedComplete.stageTransition.moved).toBe(false);
     expect(failedComplete.stageTransition.skippedReason).toBe("run_failed");
 
-    // 4. Concurrent active run blocks premature advance on complete
+    // 4. Duplicate startRunWithTransition without runId reuses the active run instead of creating a second one
     const { card: concurrentTask } = await cards.createCard({
       type: "task",
       title: "Concurrent task",
@@ -284,20 +284,14 @@ describe("V1 Application Services", () => {
     const runB = await agents.startRunWithTransition({
       taskId: concurrentTask.id,
     });
+    expect(runB.run.id).toBe(runA.run.id);
+    expect(runB.alreadyActive).toBe(true);
     const completeA = await agents.completeRunWithTransition({
       runId: runA.run.id,
       summary: "Part A done",
     });
-    expect(completeA.stageTransition.moved).toBe(false);
-    expect(completeA.stageTransition.skippedReason).toBe(
-      "concurrent_active_run",
-    );
-    const completeB = await agents.completeRunWithTransition({
-      runId: runB.run.id,
-      summary: "Part B done",
-    });
-    expect(completeB.stageTransition.moved).toBe(true);
-    expect(completeB.stageTransition.toColumnId).toBe("test");
+    expect(completeA.stageTransition.moved).toBe(true);
+    expect(completeA.stageTransition.toColumnId).toBe("test");
 
     // 5. WIP limit warning & missing column no-op on custom board
     const data = await store.read();
@@ -409,7 +403,7 @@ describe("V1 Application Services", () => {
     ]);
   });
 
-  it("enforces bidirectional AgentRun <-> Card.blocked sync and multi-run guard", async () => {
+  it("enforces bidirectional AgentRun <-> Card.blocked sync and blocks new runs while blocked", async () => {
     const { card: task } = await cards.createCard({
       type: "task",
       title: "Bidirectional blocked sync",
@@ -418,10 +412,6 @@ describe("V1 Application Services", () => {
     const { run: run1 } = await agents.startRunWithTransition({
       taskId: task.id,
       summary: "Run 1",
-    });
-    const { run: run2 } = await agents.startRunWithTransition({
-      taskId: task.id,
-      summary: "Run 2",
     });
 
     const blockedRun1 = await agents.updateRun({
@@ -435,27 +425,17 @@ describe("V1 Application Services", () => {
     expect(card.blocked).toBe(true);
     expect(card.blockerReason).toBe("Need API key");
 
-    const blockedRun2 = await agents.updateRun({
-      runId: run2.id,
-      status: "blocked",
-      error: "Missing fixture",
-    });
-    expect(blockedRun2.blockerReason).toBe("Missing fixture");
+    // Starting a new run without runId while blocked is rejected
+    await expect(
+      agents.startRunWithTransition({ taskId: task.id }),
+    ).rejects.toMatchObject({ code: "INVALID_STATE" });
 
-    // Unblocking run1 must NOT clear card.blocked while run2 is still blocked
+    // Unblocking run1 clears card.blocked and card.blockerReason
     const unblockedRun1 = await agents.updateRun({
       runId: run1.id,
       status: "running",
     });
     expect(unblockedRun1.blockerReason).toBeNull();
-    ({ card } = await cards.getCard(undefined, task.id));
-    expect(card.blocked).toBe(true);
-
-    // Unblocking run2 clears card.blocked and card.blockerReason
-    await agents.updateRun({
-      runId: run2.id,
-      status: "queued",
-    });
     ({ card } = await cards.getCard(undefined, task.id));
     expect(card.blocked).toBe(false);
     expect(card.blockerReason).toBeNull();

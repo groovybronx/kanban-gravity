@@ -161,11 +161,42 @@ export function registerConversationTools(
 
   registerAppTool(
     server,
+    "instruction_mark_sending",
+    {
+      title: "Mark instruction sending",
+      description:
+        "Transition a queued, failed, or explicitly confirmed delivery_unknown instruction to sending before host dispatch (UI-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        instructionId: z.string().min(1),
+        allowResendUnknown: z.boolean().optional(),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    withErrorHandling(
+      async ({ boardId, instructionId, allowResendUnknown }) => {
+        const instruction = await conversationService.markSending(
+          boardId,
+          instructionId,
+          { allowResendUnknown },
+        );
+        return okJsonResult(
+          `Marked instruction ${instruction.id} as sending.`,
+          { instruction },
+        );
+      },
+    ),
+  );
+
+  registerAppTool(
+    server,
     "instruction_mark_delivered",
     {
       title: "Mark instruction delivered",
       description:
-        "Mark a queued or failed pending instruction as delivered to the agent bridge (UI-only).",
+        "Mark a pending instruction as accepted by the host bridge (UI-only). Does not confirm agent receipt.",
       inputSchema: {
         boardId: z.string().optional(),
         instructionId: z.string().min(1),
@@ -181,6 +212,35 @@ export function registerConversationTools(
       );
       return okJsonResult(
         `Marked instruction ${instruction.id} as delivered.`,
+        { instruction },
+      );
+    }),
+  );
+
+  registerAppTool(
+    server,
+    "instruction_mark_delivery_unknown",
+    {
+      title: "Mark instruction delivery uncertain",
+      description:
+        "Record an uncertain delivery outcome when host transmission may have succeeded but confirmation or persistence failed (UI-only).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        instructionId: z.string().min(1),
+        error: z.string().trim().min(1).max(2000),
+      },
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    withErrorHandling(async ({ boardId, instructionId, error }) => {
+      const instruction = await conversationService.markDeliveryUnknown(
+        boardId,
+        instructionId,
+        error,
+      );
+      return okJsonResult(
+        `Marked instruction ${instruction.id} as delivery_unknown.`,
         { instruction },
       );
     }),

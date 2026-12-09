@@ -122,29 +122,35 @@ function isTerminalColumn(col: Column): boolean {
 }
 
 /**
- * Resolve a target column by exact `col.id` match first (preserving standard
- * 7-column boards), then by normalized `id`/`title` aliases, then by explicit
- * `Column.role` on custom boards. Never resolves to `role === "done"`.
+ * Resolve a target column while treating explicit `Column.role` as the source of truth:
+ * a column whose explicit `role` contradicts `targetRole` is never selected by ID or alias.
+ * Legacy columns without an explicit `role` fall back to exact ID, aliases, and inferred role.
+ * Never resolves to `role === "done"`.
  */
 function resolveTargetColumn(
   columns: Column[],
   targetColumnId: string,
 ): Column | undefined {
-  const exact = columns.find(
-    (col) => col.id === targetColumnId && !isTerminalColumn(col),
+  const normalizedTarget = normalizeRoleToken(targetColumnId);
+  const targetRole = STAGE_TARGET_ROLES[normalizedTarget];
+  const sorted = sortColumns(columns.filter((col) => !isTerminalColumn(col)));
+
+  const isCompatibleWithTargetRole = (col: Column): boolean =>
+    !targetRole || !col.role || col.role === targetRole;
+
+  const exact = sorted.find(
+    (col) => col.id === targetColumnId && isCompatibleWithTargetRole(col),
   );
   if (exact) {
     return exact;
   }
 
-  const normalizedTarget = normalizeRoleToken(targetColumnId);
   const aliases = STAGE_COLUMN_ALIASES[normalizedTarget];
-  const sorted = sortColumns(columns.filter((col) => !isTerminalColumn(col)));
-
   if (aliases) {
+    const compatible = sorted.filter(isCompatibleWithTargetRole);
     const byAlias =
-      sorted.find((col) => aliases.includes(normalizeRoleToken(col.id))) ??
-      sorted.find((col) => aliases.includes(normalizeRoleToken(col.title)));
+      compatible.find((col) => aliases.includes(normalizeRoleToken(col.id))) ??
+      compatible.find((col) => aliases.includes(normalizeRoleToken(col.title)));
     if (byAlias) {
       return byAlias;
     }
@@ -152,17 +158,29 @@ function resolveTargetColumn(
 
   const byToken = sorted.find(
     (col) =>
-      normalizeRoleToken(col.id) === normalizedTarget ||
-      normalizeRoleToken(col.title) === normalizedTarget,
+      isCompatibleWithTargetRole(col) &&
+      (normalizeRoleToken(col.id) === normalizedTarget ||
+        normalizeRoleToken(col.title) === normalizedTarget),
   );
   if (byToken) {
     return byToken;
   }
 
-  const targetRole = STAGE_TARGET_ROLES[normalizedTarget];
   if (targetRole) {
+    const byExplicitRole = sorted.find(
+      (col) =>
+        col.role === targetRole &&
+        (targetRole !== "active" ||
+          (normalizeRoleToken(col.id) !== "plan" &&
+            normalizeRoleToken(col.title) !== "plan")),
+    );
+    if (byExplicitRole) {
+      return byExplicitRole;
+    }
+
     return sorted.find(
       (col) =>
+        !col.role &&
         inferColumnRole(col) === targetRole &&
         (targetRole !== "active" ||
           (normalizeRoleToken(col.id) !== "plan" &&

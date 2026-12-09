@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { AGENT_RUN_CONCURRENCY_EXCLUSIVE_STATUSES } from "../../shared/agentRunState.js";
 import { inferColumnRole } from "../../shared/defaults.js";
 import { createSeedStore } from "../seedDefaults.js";
 import {
@@ -29,7 +30,7 @@ import type {
   StoreRepository,
 } from "./StoreRepository.js";
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS store_meta (
@@ -412,6 +413,30 @@ export class SqliteRepository implements StoreRepository {
         } catch {
           // Ignore rollback error if transaction was not active.
         }
+        const message = err instanceof Error ? err.message : String(err);
+        if (
+          message.includes("UNIQUE constraint failed") &&
+          message.includes("agent_runs")
+        ) {
+          console.error(
+            JSON.stringify({
+              event: "sqlite_unique_constraint_conflict",
+              table: "agent_runs",
+            }),
+          );
+          throw new KanbanStoreError(
+            "INVALID_STATE",
+            "Only one active AgentRun is allowed per task.",
+          );
+        }
+        if (!(err instanceof KanbanStoreError)) {
+          console.error(
+            JSON.stringify({
+              event: "sqlite_transaction_failed",
+              error: message.slice(0, 300),
+            }),
+          );
+        }
         throw err;
       }
     });
@@ -548,7 +573,7 @@ export class SqliteRepository implements StoreRepository {
       if (dbExisted) {
         db.exec("BEGIN IMMEDIATE;");
         try {
-          this.runSchemaMigrations(db);
+          this.runSchemaMigrations(db, currentVersion);
           if (currentVersion < CURRENT_SCHEMA_VERSION) {
             db.prepare(
               "INSERT OR REPLACE INTO store_meta (key, value) VALUES ('schema_version', ?)",
@@ -563,6 +588,8 @@ export class SqliteRepository implements StoreRepository {
           }
           throw migErr;
         }
+      } else {
+        this.ensureActiveAgentRunUniqueIndex(db);
       }
 
       const metaRow = db
@@ -601,6 +628,8 @@ export class SqliteRepository implements StoreRepository {
         }
       }
 
+      this.recoverInterruptedOperations(db);
+
       this.db = db;
       this.initialized = true;
       return db;
@@ -627,7 +656,127 @@ export class SqliteRepository implements StoreRepository {
     }
   }
 
-  private runSchemaMigrations(db: DatabaseSync): void {
+  /**
+   * Idempotent startup recovery (Plan 13 Addendum C):
+   * - Transitions instructions left in `sending` to `delivery_unknown` (never auto-resends).
+   * - Flags active `queued`/`running` AgentRuns whose task card is missing or archived as `blocked`.
+   */
+  private recoverInterruptedOperations(db: DatabaseSync): void {
+    const stuckSending = db
+      .prepare(
+        "SELECT board_id, id, task_id, retry_count FROM pending_instructions WHERE status = 'sending'",
+      )
+      .all() as SqlRow[];
+    const orphanedRuns = db
+      .prepare(
+        `SELECT ar.board_id, ar.id, ar.task_id
+         FROM agent_runs ar
+         LEFT JOIN cards c ON c.board_id = ar.board_id AND c.id = ar.task_id
+         WHERE ar.status IN ('queued', 'running')
+           AND (c.id IS NULL OR c.type != 'task' OR c.archived_at IS NOT NULL)`,
+      )
+      .all() as SqlRow[];
+
+    if (stuckSending.length === 0 && orphanedRuns.length === 0) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      const markUnknown = db.prepare(
+        `UPDATE pending_instructions
+         SET status = 'delivery_unknown',
+             next_retry_at = NULL,
+             error = COALESCE(error, 'Server restarted while instruction was in sending state.')
+         WHERE board_id = ? AND id = ? AND status = 'sending'`,
+      );
+      const insertEvent = db.prepare(
+        `INSERT INTO activity_events (id, board_id, card_id, event_type, actor, payload_json, created_at, seq)
+         VALUES (?, ?, ?, ?, 'system', ?, ?, COALESCE((SELECT MAX(seq) + 1 FROM activity_events WHERE board_id = ?), 0))`,
+      );
+
+      for (const row of stuckSending) {
+        const boardId = asString(row["board_id"]);
+        const insId = asString(row["id"]);
+        const taskId = asNullableString(row["task_id"]);
+        const res = markUnknown.run(boardId, insId);
+        if (Number(res.changes ?? 0) > 0) {
+          insertEvent.run(
+            `evt-rec-${globalThis.crypto.randomUUID().slice(0, 12)}`,
+            boardId,
+            taskId,
+            "InstructionDeliveryUnknown",
+            JSON.stringify({
+              instructionId: insId,
+              recoveredFrom: "sending",
+              reason: "startup_recovery",
+            }),
+            now,
+            boardId,
+          );
+        }
+      }
+
+      const blockOrphanRun = db.prepare(
+        `UPDATE agent_runs
+         SET status = 'blocked',
+             blocker_reason = COALESCE(blocker_reason, 'Task missing or archived during startup recovery.')
+         WHERE board_id = ? AND id = ? AND status IN ('queued', 'running')`,
+      );
+      for (const row of orphanedRuns) {
+        const boardId = asString(row["board_id"]);
+        const runId = asString(row["id"]);
+        const taskId = asString(row["task_id"]);
+        const res = blockOrphanRun.run(boardId, runId);
+        if (Number(res.changes ?? 0) > 0) {
+          insertEvent.run(
+            `evt-rec-${globalThis.crypto.randomUUID().slice(0, 12)}`,
+            boardId,
+            taskId,
+            "AgentRunBlocked",
+            JSON.stringify({
+              runId,
+              blockerReason:
+                "Task missing or archived during startup recovery.",
+              reason: "startup_recovery",
+            }),
+            now,
+            boardId,
+          );
+        }
+      }
+
+      db.exec("COMMIT;");
+      console.warn(
+        JSON.stringify({
+          event: "startup_recovery_completed",
+          recoveredSendingInstructions: stuckSending.length,
+          recoveredOrphanedRuns: orphanedRuns.length,
+        }),
+      );
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // Ignore rollback error.
+      }
+      throw err;
+    }
+  }
+
+  private ensureActiveAgentRunUniqueIndex(db: DatabaseSync): void {
+    const activeStatusesSql = AGENT_RUN_CONCURRENCY_EXCLUSIVE_STATUSES.map(
+      (s) => `'${s}'`,
+    ).join(", ");
+    db.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_runs_one_active_per_task
+       ON agent_runs(board_id, task_id)
+       WHERE status IN (${activeStatusesSql});`,
+    );
+  }
+
+  private runSchemaMigrations(db: DatabaseSync, currentVersion: number): void {
     ensureColumn(db, "decisions", "category", "TEXT");
     ensureColumn(db, "pending_instructions", "last_attempt_at", "TEXT");
     ensureColumn(db, "pending_instructions", "next_retry_at", "TEXT");
@@ -652,6 +801,127 @@ export class SqliteRepository implements StoreRepository {
           colId,
         );
       }
+    }
+
+    if (currentVersion < 4) {
+      this.migrateSingleActiveAgentRunPerTask(db);
+    }
+    this.ensureActiveAgentRunUniqueIndex(db);
+  }
+
+  private migrateSingleActiveAgentRunPerTask(db: DatabaseSync): void {
+    const activeStatusesSql = AGENT_RUN_CONCURRENCY_EXCLUSIVE_STATUSES.map(
+      (s) => `'${s}'`,
+    ).join(", ");
+    const duplicateGroups = db
+      .prepare(
+        `SELECT board_id, task_id, COUNT(*) AS cnt
+         FROM agent_runs
+         WHERE status IN (${activeStatusesSql})
+         GROUP BY board_id, task_id
+         HAVING COUNT(*) > 1`,
+      )
+      .all() as SqlRow[];
+
+    if (duplicateGroups.length > 0) {
+      const now = new Date().toISOString();
+      const diagnostics: Array<{
+        boardId: string;
+        taskId: string;
+        keptRunId: string;
+        supersededRunIds: string[];
+      }> = [];
+
+      const selectGroupRuns = db.prepare(
+        `SELECT id, status, seq
+         FROM agent_runs
+         WHERE board_id = ? AND task_id = ? AND status IN (${activeStatusesSql})
+         ORDER BY
+           CASE status
+             WHEN 'awaiting_review' THEN 0
+             WHEN 'running' THEN 1
+             WHEN 'blocked' THEN 2
+             WHEN 'queued' THEN 3
+             ELSE 4
+           END ASC,
+           seq ASC`,
+      );
+      const supersedeRun = db.prepare(
+        `UPDATE agent_runs
+         SET status = 'failed',
+             completed_at = COALESCE(completed_at, ?),
+             error = COALESCE(error, 'Superseded during schema v4 single-active-run migration')
+         WHERE board_id = ? AND id = ?`,
+      );
+
+      for (const grp of duplicateGroups) {
+        const boardId = asString(grp["board_id"]);
+        const taskId = asString(grp["task_id"]);
+        const runs = selectGroupRuns.all(boardId, taskId) as SqlRow[];
+        const awaitingCount = runs.filter(
+          (r) => asString(r["status"]) === "awaiting_review",
+        ).length;
+        const blockedCount = runs.filter(
+          (r) => asString(r["status"]) === "blocked",
+        ).length;
+
+        if (awaitingCount > 1 || blockedCount > 1) {
+          console.error(
+            JSON.stringify({
+              event: "sqlite_migration_aborted_ambiguous_runs",
+              boardId,
+              taskId,
+              awaitingCount,
+              blockedCount,
+            }),
+          );
+          throw new KanbanStoreError(
+            "INVALID_STATE",
+            `Cannot safely auto-resolve ${runs.length} conflicting active AgentRuns on task "${taskId}" (board "${boardId}"): ${awaitingCount} awaiting_review, ${blockedCount} blocked. Resolve them before migrating.`,
+          );
+        }
+
+        const [kept, ...superseded] = runs;
+        if (!kept) continue;
+        const keptRunId = asString(kept["id"]);
+        const supersededRunIds: string[] = [];
+        for (const s of superseded) {
+          const sId = asString(s["id"]);
+          supersedeRun.run(now, boardId, sId);
+          supersededRunIds.push(sId);
+        }
+        diagnostics.push({
+          boardId,
+          taskId,
+          keptRunId,
+          supersededRunIds,
+        });
+      }
+
+      console.warn(
+        JSON.stringify({
+          event: "sqlite_migration_duplicate_active_runs_resolved",
+          resolvedGroups: diagnostics,
+        }),
+      );
+    }
+
+    this.ensureActiveAgentRunUniqueIndex(db);
+
+    const fkErrors = db.prepare("PRAGMA foreign_key_check").all() as SqlRow[];
+    if (fkErrors.length > 0) {
+      throw new KanbanStoreError(
+        "CORRUPT_STORE",
+        `Foreign key check failed after schema v4 migration (${fkErrors.length} violations).`,
+      );
+    }
+    const integrity = db.prepare("PRAGMA integrity_check").get() as
+      SqlRow | undefined;
+    if (integrity && asString(integrity["integrity_check"]) !== "ok") {
+      throw new KanbanStoreError(
+        "CORRUPT_STORE",
+        `SQLite integrity check failed after schema v4 migration: ${asString(integrity["integrity_check"])}`,
+      );
     }
   }
 

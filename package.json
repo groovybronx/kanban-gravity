@@ -4,6 +4,9 @@
   "description": "Antigravity MCP App AI project companion: side-pane & full-page Kanban board, Ideas & Notes, Project Knowledge, Conversations, and Agent run tracking.",
   "type": "module",
   "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "build": "pnpm run build:ui && pnpm run build:server",
     "build:ui": "vite build",

@@ -54,7 +54,7 @@ Designed for human-in-the-loop software delivery, it unites project overview tel
 
 ### Prerequisites
 
-- **Node.js** (v20+ recommended)
+- **Node.js** (`>= 22.13.0` required for built-in `node:sqlite`)
 - **pnpm**
 - **Antigravity IDE**
 
