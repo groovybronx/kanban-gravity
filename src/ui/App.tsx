@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AgentTarget, Card, CardType } from "../shared/types.js";
 import { computeNotificationCounts } from "../shared/notifications.js";
 import { ActionsTab } from "./components/ActionsTab.js";
@@ -57,14 +57,17 @@ export function App() {
   const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const board = kanban.view?.board ?? null;
-  const taskCount = board
-    ? board.cards.filter((c) => c.type === "task" && c.archivedAt === null)
-        .length
-    : 0;
-  const libraryCount = board
-    ? board.cards.filter((c) => c.type !== "task" && c.archivedAt === null)
-        .length
-    : 0;
+  const { taskCount, libraryCount } = useMemo(() => {
+    if (!board) return { taskCount: 0, libraryCount: 0 };
+    let tasks = 0;
+    let library = 0;
+    for (const c of board.cards) {
+      if (c.archivedAt !== null) continue;
+      if (c.type === "task") tasks += 1;
+      else library += 1;
+    }
+    return { taskCount: tasks, libraryCount: library };
+  }, [board]);
   const selectedCard =
     board && selectedCardId
       ? (board.cards.find((c) => c.id === selectedCardId) ?? null)
@@ -453,6 +456,7 @@ export function App() {
                   />
                 ) : (
                   <BoardTab
+                    key={board.id}
                     board={board}
                     busyCardId={kanban.busyCardId}
                     onSelectCard={setSelectedCardId}
@@ -472,6 +476,7 @@ export function App() {
 
             {activeTab === "ideas" && (
               <IdeasNotesTab
+                key={board.id}
                 board={board}
                 isMutating={kanban.isMutating}
                 focusedDecision={focusedDecision}
@@ -540,6 +545,7 @@ export function App() {
               onUpdateCard={kanban.updateCard}
               onMoveCard={(cardId, colId) => kanban.moveCard(cardId, colId)}
               onDeleteCard={kanban.deleteCard}
+              onArchiveCard={kanban.archiveCard}
               onLinkCards={kanban.linkCards}
               onSendMessage={kanban.sendConversationMessage}
               onRetryInstruction={kanban.retryInstruction}

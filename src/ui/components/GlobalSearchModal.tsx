@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { searchBoardKnowledge } from "../../shared/knowledgeSearch.js";
 import type { Board } from "../../shared/types.js";
 
@@ -40,6 +40,16 @@ export function GlobalSearchModal({
     };
   }, [board, query]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   const totalCount =
     results.cards.length + results.decisions.length + results.messages.length;
 
@@ -54,7 +64,7 @@ export function GlobalSearchModal({
       }}
     >
       <div className="kg-modal kg-glass" style={{ maxWidth: 640 }}>
-        <div className="kg-modal-head">
+        <div className="kg-modal-header">
           <h3 className="kg-modal-title">Search Project</h3>
           <button
             type="button"
