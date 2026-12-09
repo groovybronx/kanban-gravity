@@ -16,12 +16,12 @@ import { CardService } from "./services/CardService.js";
 import { ConversationService } from "./services/ConversationService.js";
 import { GitService } from "./services/GitService.js";
 import { KnowledgeService } from "./services/KnowledgeService.js";
-import type { KanbanStore } from "./store.js";
+import type { StoreRepository } from "./repositories/StoreRepository.js";
 
 export const APP_RESOURCE_URI = "ui://kanban-gravity/app.html";
 
 export interface KanbanServerOptions {
-  store: KanbanStore;
+  store: StoreRepository;
   resolveAppHtml: () => Promise<string>;
 }
 

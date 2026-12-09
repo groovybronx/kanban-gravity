@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { inferColumnRole } from "../../shared/defaults.js";
 import { createSeedStore } from "../seedDefaults.js";
 import {
+  BoardSchema,
   ColumnRoleSchema,
   KanbanStoreSchema,
   KnowledgeCategorySchema,
@@ -22,11 +23,13 @@ import {
   loadJsonForSqliteMigration,
   markJsonMigratedToSqlite,
 } from "../migrations/jsonToSqlite.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 import type {
   ConditionalUpdateResult,
   StoreRepository,
 } from "./StoreRepository.js";
+
+const CURRENT_SCHEMA_VERSION = 3;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS store_meta (
@@ -252,6 +255,20 @@ function asNullableNumber(value: unknown): number | null {
   return typeof value === "number" ? value : null;
 }
 
+function groupByBoardId(rows: SqlRow[]): Map<string, SqlRow[]> {
+  const grouped = new Map<string, SqlRow[]>();
+  for (const row of rows) {
+    const boardId = asString(row["board_id"]);
+    const bucket = grouped.get(boardId);
+    if (bucket) {
+      bucket.push(row);
+    } else {
+      grouped.set(boardId, [row]);
+    }
+  }
+  return grouped;
+}
+
 function isSqliteBusyError(err: unknown): boolean {
   if (typeof err !== "object" || err === null) {
     return false;
@@ -344,9 +361,19 @@ export class SqliteRepository implements StoreRepository {
       db.exec("BEGIN IMMEDIATE");
       try {
         const data = this.readStoreFromDb(db);
+        const beforeActiveBoardId = data.activeBoardId;
+        const beforeBoardJson = new Map<string, string>(
+          data.boards.map((board) => [board.id, JSON.stringify(board)]),
+        );
+
         const result = await mutator(data);
         if (result.changed) {
-          this.writeStoreToDb(db, data);
+          this.writeChangedBoardsToDb(
+            db,
+            data,
+            beforeActiveBoardId,
+            beforeBoardJson,
+          );
           db.exec("COMMIT");
         } else {
           db.exec("ROLLBACK");
@@ -472,9 +499,9 @@ export class SqliteRepository implements StoreRepository {
       db.exec("PRAGMA foreign_keys = ON;");
 
       if (dbExisted) {
-        const integrity = db.prepare("PRAGMA integrity_check").get() as
+        const integrity = db.prepare("PRAGMA quick_check").get() as
           SqlRow | undefined;
-        if (integrity && asString(integrity["integrity_check"]) !== "ok") {
+        if (integrity && asString(integrity["quick_check"]) !== "ok") {
           throw new KanbanStoreError(
             "CORRUPT_STORE",
             `SQLite database "${this.dbPath}" failed integrity_check.`,
@@ -484,96 +511,31 @@ export class SqliteRepository implements StoreRepository {
 
       db.exec(SCHEMA_SQL);
 
-      db.exec("BEGIN IMMEDIATE;");
-      try {
-        const decisionColumns = db
-          .prepare("PRAGMA table_info(decisions)")
-          .all() as SqlRow[];
-        if (
-          !decisionColumns.some((col) => asString(col["name"]) === "category")
-        ) {
-          db.exec("ALTER TABLE decisions ADD COLUMN category TEXT;");
-        }
-        const instructionColumns = db
-          .prepare("PRAGMA table_info(pending_instructions)")
-          .all() as SqlRow[];
-        if (
-          !instructionColumns.some(
-            (col) => asString(col["name"]) === "last_attempt_at",
-          )
-        ) {
-          db.exec(
-            "ALTER TABLE pending_instructions ADD COLUMN last_attempt_at TEXT;",
-          );
-        }
-        if (
-          !instructionColumns.some(
-            (col) => asString(col["name"]) === "next_retry_at",
-          )
-        ) {
-          db.exec(
-            "ALTER TABLE pending_instructions ADD COLUMN next_retry_at TEXT;",
-          );
-        }
-        const cardColumns = db
-          .prepare("PRAGMA table_info(cards)")
-          .all() as SqlRow[];
-        if (
-          !cardColumns.some((col) => asString(col["name"]) === "git_branch")
-        ) {
-          db.exec("ALTER TABLE cards ADD COLUMN git_branch TEXT;");
-        }
-        if (
-          !cardColumns.some(
-            (col) => asString(col["name"]) === "git_commits_json",
-          )
-        ) {
-          db.exec(
-            "ALTER TABLE cards ADD COLUMN git_commits_json TEXT NOT NULL DEFAULT '[]';",
-          );
-        }
-        const runColumns = db
-          .prepare("PRAGMA table_info(agent_runs)")
-          .all() as SqlRow[];
-        if (!runColumns.some((col) => asString(col["name"]) === "git_branch")) {
-          db.exec("ALTER TABLE agent_runs ADD COLUMN git_branch TEXT;");
-        }
-        if (
-          !runColumns.some((col) => asString(col["name"]) === "git_commit_sha")
-        ) {
-          db.exec("ALTER TABLE agent_runs ADD COLUMN git_commit_sha TEXT;");
-        }
-        const colColumns = db
-          .prepare("PRAGMA table_info(columns)")
-          .all() as SqlRow[];
-        if (!colColumns.some((col) => asString(col["name"]) === "role")) {
-          db.exec(
-            "ALTER TABLE columns ADD COLUMN role TEXT NOT NULL DEFAULT 'active';",
-          );
-          const existingCols = db
-            .prepare("SELECT board_id, id, title FROM columns")
-            .all() as SqlRow[];
-          const updateRole = db.prepare(
-            "UPDATE columns SET role = ? WHERE board_id = ? AND id = ?",
-          );
-          for (const cRow of existingCols) {
-            const colId = asString(cRow["id"]);
-            const colTitle = asString(cRow["title"]);
-            updateRole.run(
-              inferColumnRole({ id: colId, title: colTitle }),
-              asString(cRow["board_id"]),
-              colId,
-            );
-          }
-        }
-        db.exec("COMMIT;");
-      } catch (migErr) {
+      const versionRow = db
+        .prepare("SELECT value FROM store_meta WHERE key = 'schema_version'")
+        .get() as SqlRow | undefined;
+      const currentVersion = versionRow
+        ? Number.parseInt(asString(versionRow["value"], "0"), 10) || 0
+        : 0;
+
+      if (dbExisted) {
+        db.exec("BEGIN IMMEDIATE;");
         try {
-          db.exec("ROLLBACK;");
-        } catch {
-          // Ignore rollback error if transaction was not active.
+          this.runSchemaMigrations(db);
+          if (currentVersion < CURRENT_SCHEMA_VERSION) {
+            db.prepare(
+              "INSERT OR REPLACE INTO store_meta (key, value) VALUES ('schema_version', ?)",
+            ).run(String(CURRENT_SCHEMA_VERSION));
+          }
+          db.exec("COMMIT;");
+        } catch (migErr) {
+          try {
+            db.exec("ROLLBACK;");
+          } catch {
+            // Ignore rollback error if transaction was not active.
+          }
+          throw migErr;
         }
-        throw migErr;
       }
 
       const metaRow = db
@@ -638,6 +600,85 @@ export class SqliteRepository implements StoreRepository {
     }
   }
 
+  private runSchemaMigrations(db: DatabaseSync): void {
+    const decisionColumns = db
+      .prepare("PRAGMA table_info(decisions)")
+      .all() as SqlRow[];
+    if (!decisionColumns.some((col) => asString(col["name"]) === "category")) {
+      db.exec("ALTER TABLE decisions ADD COLUMN category TEXT;");
+    }
+
+    const instructionColumns = db
+      .prepare("PRAGMA table_info(pending_instructions)")
+      .all() as SqlRow[];
+    if (
+      !instructionColumns.some(
+        (col) => asString(col["name"]) === "last_attempt_at",
+      )
+    ) {
+      db.exec(
+        "ALTER TABLE pending_instructions ADD COLUMN last_attempt_at TEXT;",
+      );
+    }
+    if (
+      !instructionColumns.some(
+        (col) => asString(col["name"]) === "next_retry_at",
+      )
+    ) {
+      db.exec(
+        "ALTER TABLE pending_instructions ADD COLUMN next_retry_at TEXT;",
+      );
+    }
+
+    const cardColumns = db
+      .prepare("PRAGMA table_info(cards)")
+      .all() as SqlRow[];
+    if (!cardColumns.some((col) => asString(col["name"]) === "git_branch")) {
+      db.exec("ALTER TABLE cards ADD COLUMN git_branch TEXT;");
+    }
+    if (
+      !cardColumns.some((col) => asString(col["name"]) === "git_commits_json")
+    ) {
+      db.exec(
+        "ALTER TABLE cards ADD COLUMN git_commits_json TEXT NOT NULL DEFAULT '[]';",
+      );
+    }
+
+    const runColumns = db
+      .prepare("PRAGMA table_info(agent_runs)")
+      .all() as SqlRow[];
+    if (!runColumns.some((col) => asString(col["name"]) === "git_branch")) {
+      db.exec("ALTER TABLE agent_runs ADD COLUMN git_branch TEXT;");
+    }
+    if (!runColumns.some((col) => asString(col["name"]) === "git_commit_sha")) {
+      db.exec("ALTER TABLE agent_runs ADD COLUMN git_commit_sha TEXT;");
+    }
+
+    const colColumns = db
+      .prepare("PRAGMA table_info(columns)")
+      .all() as SqlRow[];
+    if (!colColumns.some((col) => asString(col["name"]) === "role")) {
+      db.exec(
+        "ALTER TABLE columns ADD COLUMN role TEXT NOT NULL DEFAULT 'active';",
+      );
+      const existingCols = db
+        .prepare("SELECT board_id, id, title FROM columns")
+        .all() as SqlRow[];
+      const updateRole = db.prepare(
+        "UPDATE columns SET role = ? WHERE board_id = ? AND id = ?",
+      );
+      for (const cRow of existingCols) {
+        const colId = asString(cRow["id"]);
+        const colTitle = asString(cRow["title"]);
+        updateRole.run(
+          inferColumnRole({ id: colId, title: colTitle }),
+          asString(cRow["board_id"]),
+          colId,
+        );
+      }
+    }
+  }
+
   private readStoreFromDb(db: DatabaseSync): KanbanStoreData {
     const activeMeta = db
       .prepare("SELECT value FROM store_meta WHERE key = 'active_board_id'")
@@ -648,14 +689,52 @@ export class SqliteRepository implements StoreRepository {
       .prepare("SELECT * FROM boards ORDER BY created_at ASC")
       .all() as SqlRow[];
 
+    const colsByBoard = groupByBoardId(
+      db
+        .prepare("SELECT * FROM columns ORDER BY sort_order ASC")
+        .all() as SqlRow[],
+    );
+    const linksByBoard = groupByBoardId(
+      db
+        .prepare(
+          "SELECT board_id, source_card_id, target_card_id FROM card_links",
+        )
+        .all() as SqlRow[],
+    );
+    const cardsByBoard = groupByBoardId(
+      db
+        .prepare("SELECT * FROM cards ORDER BY sort_order ASC")
+        .all() as SqlRow[],
+    );
+    const msgsByBoard = groupByBoardId(
+      db.prepare("SELECT * FROM messages ORDER BY seq ASC").all() as SqlRow[],
+    );
+    const insByBoard = groupByBoardId(
+      db
+        .prepare("SELECT * FROM pending_instructions ORDER BY seq ASC")
+        .all() as SqlRow[],
+    );
+    const decsByBoard = groupByBoardId(
+      db.prepare("SELECT * FROM decisions ORDER BY seq ASC").all() as SqlRow[],
+    );
+    const runsByBoard = groupByBoardId(
+      db.prepare("SELECT * FROM agent_runs ORDER BY seq ASC").all() as SqlRow[],
+    );
+    const actsByBoard = groupByBoardId(
+      db
+        .prepare("SELECT * FROM action_history ORDER BY seq ASC")
+        .all() as SqlRow[],
+    );
+    const evtsByBoard = groupByBoardId(
+      db
+        .prepare("SELECT * FROM activity_events ORDER BY seq ASC")
+        .all() as SqlRow[],
+    );
+
     const boards: Board[] = boardRows.map((bRow) => {
       const boardId = asString(bRow["id"]);
 
-      const colRows = db
-        .prepare(
-          "SELECT * FROM columns WHERE board_id = ? ORDER BY sort_order ASC",
-        )
-        .all(boardId) as SqlRow[];
+      const colRows = colsByBoard.get(boardId) ?? [];
       const columns: Column[] = colRows.map((row) => {
         const id = asString(row["id"]);
         const title = asString(row["title"]);
@@ -677,11 +756,7 @@ export class SqliteRepository implements StoreRepository {
         };
       });
 
-      const linkRows = db
-        .prepare(
-          "SELECT source_card_id, target_card_id FROM card_links WHERE board_id = ?",
-        )
-        .all(boardId) as SqlRow[];
+      const linkRows = linksByBoard.get(boardId) ?? [];
       const linksBySource = new Map<string, string[]>();
       for (const lRow of linkRows) {
         const src = asString(lRow["source_card_id"]);
@@ -691,11 +766,7 @@ export class SqliteRepository implements StoreRepository {
         linksBySource.set(src, list);
       }
 
-      const cardRows = db
-        .prepare(
-          "SELECT * FROM cards WHERE board_id = ? ORDER BY sort_order ASC",
-        )
-        .all(boardId) as SqlRow[];
+      const cardRows = cardsByBoard.get(boardId) ?? [];
       const cards: Card[] = cardRows.map((row) => {
         const cardId = asString(row["id"]);
         return {
@@ -756,9 +827,7 @@ export class SqliteRepository implements StoreRepository {
         };
       });
 
-      const msgRows = db
-        .prepare("SELECT * FROM messages WHERE board_id = ? ORDER BY seq ASC")
-        .all(boardId) as SqlRow[];
+      const msgRows = msgsByBoard.get(boardId) ?? [];
       const messages: Message[] = msgRows.map((row) => ({
         id: asString(row["id"]),
         projectId: boardId,
@@ -778,11 +847,7 @@ export class SqliteRepository implements StoreRepository {
         createdAt: asString(row["created_at"]),
       }));
 
-      const insRows = db
-        .prepare(
-          "SELECT * FROM pending_instructions WHERE board_id = ? ORDER BY seq ASC",
-        )
-        .all(boardId) as SqlRow[];
+      const insRows = insByBoard.get(boardId) ?? [];
       const pendingInstructions: PendingInstruction[] = insRows.map((row) => ({
         id: asString(row["id"]),
         projectId: boardId,
@@ -799,9 +864,7 @@ export class SqliteRepository implements StoreRepository {
         error: asNullableString(row["error"]),
       }));
 
-      const decRows = db
-        .prepare("SELECT * FROM decisions WHERE board_id = ? ORDER BY seq ASC")
-        .all(boardId) as SqlRow[];
+      const decRows = decsByBoard.get(boardId) ?? [];
       const decisions: Decision[] = decRows.map((row) => {
         const parsedCategory = KnowledgeCategorySchema.safeParse(
           asNullableString(row["category"]),
@@ -827,9 +890,7 @@ export class SqliteRepository implements StoreRepository {
         };
       });
 
-      const runRows = db
-        .prepare("SELECT * FROM agent_runs WHERE board_id = ? ORDER BY seq ASC")
-        .all(boardId) as SqlRow[];
+      const runRows = runsByBoard.get(boardId) ?? [];
       const agentRuns: AgentRun[] = runRows.map((row) => ({
         id: asString(row["id"]),
         projectId: boardId,
@@ -852,11 +913,7 @@ export class SqliteRepository implements StoreRepository {
         conversationId: asNullableString(row["conversation_id"]),
       }));
 
-      const actRows = db
-        .prepare(
-          "SELECT * FROM action_history WHERE board_id = ? ORDER BY seq ASC",
-        )
-        .all(boardId) as SqlRow[];
+      const actRows = actsByBoard.get(boardId) ?? [];
       const actionHistory: ActionRun[] = actRows.map((row) => ({
         id: asString(row["id"]),
         cardId: asString(row["card_id"]),
@@ -872,11 +929,7 @@ export class SqliteRepository implements StoreRepository {
         executedAt: asString(row["executed_at"]),
       }));
 
-      const evtRows = db
-        .prepare(
-          "SELECT * FROM activity_events WHERE board_id = ? ORDER BY seq ASC",
-        )
-        .all(boardId) as SqlRow[];
+      const evtRows = evtsByBoard.get(boardId) ?? [];
       const activityEvents: ActivityEvent[] = evtRows.map((row) => ({
         id: asString(row["id"]),
         projectId: boardId,
@@ -912,11 +965,56 @@ export class SqliteRepository implements StoreRepository {
       };
     });
 
-    return KanbanStoreSchema.parse({
+    return {
       version: 2,
       activeBoardId,
       boards,
-    });
+    };
+  }
+
+  private writeChangedBoardsToDb(
+    db: DatabaseSync,
+    data: KanbanStoreData,
+    beforeActiveBoardId: string,
+    beforeBoardJson: Map<string, string>,
+  ): void {
+    if (data.activeBoardId !== beforeActiveBoardId) {
+      db.prepare(
+        "INSERT OR REPLACE INTO store_meta (key, value) VALUES ('active_board_id', ?)",
+      ).run(data.activeBoardId);
+    }
+
+    const afterIds = new Set<string>();
+    for (const board of data.boards) {
+      afterIds.add(board.id);
+      const prevJson = beforeBoardJson.get(board.id);
+      if (prevJson === undefined || JSON.stringify(board) !== prevJson) {
+        const validatedBoard = BoardSchema.parse(board);
+        this.writeBoardToDb(db, validatedBoard);
+      }
+    }
+
+    for (const oldBoardId of beforeBoardJson.keys()) {
+      if (!afterIds.has(oldBoardId)) {
+        this.deleteBoardFromDb(db, oldBoardId);
+      }
+    }
+  }
+
+  private deleteBoardFromDb(db: DatabaseSync, boardId: string): void {
+    db.prepare("DELETE FROM fts_entries WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM activity_events WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM action_history WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM agent_runs WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM decisions WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM pending_instructions WHERE board_id = ?").run(
+      boardId,
+    );
+    db.prepare("DELETE FROM messages WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM card_links WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM cards WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM columns WHERE board_id = ?").run(boardId);
+    db.prepare("DELETE FROM boards WHERE id = ?").run(boardId);
   }
 
   private writeStoreToDb(db: DatabaseSync, data: KanbanStoreData): void {
@@ -940,8 +1038,16 @@ export class SqliteRepository implements StoreRepository {
     const insertMeta = db.prepare(
       "INSERT INTO store_meta (key, value) VALUES (?, ?)",
     );
-    insertMeta.run("schema_version", "2");
+    insertMeta.run("schema_version", String(CURRENT_SCHEMA_VERSION));
     insertMeta.run("active_board_id", validated.activeBoardId);
+
+    for (const board of validated.boards) {
+      this.writeBoardToDb(db, board);
+    }
+  }
+
+  private writeBoardToDb(db: DatabaseSync, board: Board): void {
+    this.deleteBoardFromDb(db, board.id);
 
     const insertBoard = db.prepare(
       `INSERT INTO boards (id, name, description, status, workspace_path, key_prefix, next_card_number, created_at, updated_at)
@@ -992,203 +1098,201 @@ export class SqliteRepository implements StoreRepository {
        VALUES (?, ?, ?, ?, ?, ?)`,
     );
 
-    for (const board of validated.boards) {
-      insertBoard.run(
+    insertBoard.run(
+      board.id,
+      board.name,
+      board.description,
+      board.status,
+      board.workspacePath,
+      board.keyPrefix,
+      board.nextCardNumber,
+      board.createdAt,
+      board.updatedAt,
+    );
+
+    for (const col of board.columns) {
+      insertCol.run(
+        col.id,
         board.id,
-        board.name,
-        board.description,
-        board.status,
-        board.workspacePath,
-        board.keyPrefix,
-        board.nextCardNumber,
-        board.createdAt,
-        board.updatedAt,
+        col.title,
+        inferColumnRole(col),
+        col.color,
+        col.order,
+        col.wipLimit,
+        col.action ? JSON.stringify(col.action) : null,
       );
+    }
 
-      for (const col of board.columns) {
-        insertCol.run(
-          col.id,
-          board.id,
-          col.title,
-          inferColumnRole(col),
-          col.color,
-          col.order,
-          col.wipLimit,
-          col.action ? JSON.stringify(col.action) : null,
-        );
-      }
+    const cardIdSet = new Set(board.cards.map((c) => c.id));
+    for (const card of board.cards) {
+      insertCard.run(
+        card.id,
+        board.id,
+        card.type,
+        card.columnId,
+        card.order,
+        card.title,
+        card.description,
+        card.priority,
+        JSON.stringify(card.tags),
+        card.category,
+        JSON.stringify(card.linkedFiles),
+        JSON.stringify(card.checklist),
+        card.notes,
+        card.ideaStatus,
+        card.explorationNotes,
+        card.noteStatus,
+        card.pinned ? 1 : 0,
+        card.favorite ? 1 : 0,
+        card.taskStatus,
+        card.blocked ? 1 : 0,
+        card.blockerReason,
+        card.dueDate,
+        card.assignee,
+        card.acceptanceCriteria,
+        card.gitBranch,
+        JSON.stringify(card.gitCommits),
+        card.archivedAt,
+        card.createdAt,
+        card.updatedAt,
+      );
+      insertFts.run(
+        "card",
+        card.id,
+        board.id,
+        card.title,
+        `${card.description}\n${card.notes}\n${card.explorationNotes}`,
+        card.tags.join(" "),
+      );
+    }
 
-      const cardIdSet = new Set(board.cards.map((c) => c.id));
-      for (const card of board.cards) {
-        insertCard.run(
-          card.id,
-          board.id,
-          card.type,
-          card.columnId,
-          card.order,
-          card.title,
-          card.description,
-          card.priority,
-          JSON.stringify(card.tags),
-          card.category,
-          JSON.stringify(card.linkedFiles),
-          JSON.stringify(card.checklist),
-          card.notes,
-          card.ideaStatus,
-          card.explorationNotes,
-          card.noteStatus,
-          card.pinned ? 1 : 0,
-          card.favorite ? 1 : 0,
-          card.taskStatus,
-          card.blocked ? 1 : 0,
-          card.blockerReason,
-          card.dueDate,
-          card.assignee,
-          card.acceptanceCriteria,
-          card.gitBranch,
-          JSON.stringify(card.gitCommits),
-          card.archivedAt,
-          card.createdAt,
-          card.updatedAt,
-        );
-        insertFts.run(
-          "card",
-          card.id,
-          board.id,
-          card.title,
-          `${card.description}\n${card.notes}\n${card.explorationNotes}`,
-          card.tags.join(" "),
-        );
-      }
-
-      for (const card of board.cards) {
-        for (const targetId of card.linkedCardIds) {
-          if (cardIdSet.has(targetId)) {
-            insertLink.run(board.id, card.id, targetId);
-          }
+    for (const card of board.cards) {
+      for (const targetId of card.linkedCardIds) {
+        if (cardIdSet.has(targetId)) {
+          insertLink.run(board.id, card.id, targetId);
         }
       }
-
-      board.messages.forEach((msg, seq) => {
-        insertMsg.run(
-          msg.id,
-          board.id,
-          msg.cardId,
-          msg.conversationId,
-          msg.authorType,
-          msg.content,
-          msg.metadata ? JSON.stringify(msg.metadata) : null,
-          msg.createdAt,
-          seq,
-        );
-        insertFts.run(
-          "message",
-          msg.id,
-          board.id,
-          msg.conversationId,
-          msg.content,
-          "",
-        );
-      });
-
-      board.pendingInstructions.forEach((ins, seq) => {
-        insertIns.run(
-          ins.id,
-          board.id,
-          ins.taskId,
-          ins.conversationId,
-          ins.content,
-          ins.status,
-          ins.createdAt,
-          ins.deliveredAt,
-          ins.acknowledgedAt,
-          ins.retryCount,
-          ins.lastAttemptAt,
-          ins.nextRetryAt,
-          ins.error,
-          seq,
-        );
-      });
-
-      board.decisions.forEach((dec, seq) => {
-        insertDec.run(
-          dec.id,
-          board.id,
-          dec.title,
-          dec.description,
-          dec.rationale,
-          dec.category ?? null,
-          dec.status,
-          dec.proposedBy,
-          dec.approvedBy,
-          dec.supersededById,
-          JSON.stringify(dec.tags),
-          dec.createdAt,
-          dec.updatedAt,
-          seq,
-        );
-        insertFts.run(
-          "decision",
-          dec.id,
-          board.id,
-          dec.title,
-          `${dec.description}\n${dec.rationale}`,
-          dec.tags.join(" "),
-        );
-      });
-
-      board.agentRuns.forEach((run, seq) => {
-        insertRun.run(
-          run.id,
-          board.id,
-          run.taskId,
-          run.agentSessionId,
-          run.status,
-          run.startedAt,
-          run.completedAt,
-          run.summary,
-          run.result,
-          run.error,
-          run.blockerReason,
-          JSON.stringify(run.touchedFiles),
-          run.gitBranch,
-          run.gitCommitSha,
-          run.conversationId,
-          seq,
-        );
-      });
-
-      board.actionHistory.forEach((act, seq) => {
-        insertAction.run(
-          act.id,
-          board.id,
-          act.cardId,
-          act.columnId,
-          act.columnTitle,
-          act.actionKind,
-          act.actionLabel,
-          act.status,
-          act.summary,
-          act.output,
-          act.exitCode,
-          act.conversationId,
-          act.executedAt,
-          seq,
-        );
-      });
-
-      board.activityEvents.forEach((evt, seq) => {
-        insertEvent.run(
-          evt.id,
-          board.id,
-          evt.cardId,
-          evt.eventType,
-          evt.actor,
-          JSON.stringify(evt.payload),
-          evt.createdAt,
-          seq,
-        );
-      });
     }
+
+    board.messages.forEach((msg, seq) => {
+      insertMsg.run(
+        msg.id,
+        board.id,
+        msg.cardId,
+        msg.conversationId,
+        msg.authorType,
+        msg.content,
+        msg.metadata ? JSON.stringify(msg.metadata) : null,
+        msg.createdAt,
+        seq,
+      );
+      insertFts.run(
+        "message",
+        msg.id,
+        board.id,
+        msg.conversationId,
+        msg.content,
+        "",
+      );
+    });
+
+    board.pendingInstructions.forEach((ins, seq) => {
+      insertIns.run(
+        ins.id,
+        board.id,
+        ins.taskId,
+        ins.conversationId,
+        ins.content,
+        ins.status,
+        ins.createdAt,
+        ins.deliveredAt,
+        ins.acknowledgedAt,
+        ins.retryCount,
+        ins.lastAttemptAt,
+        ins.nextRetryAt,
+        ins.error,
+        seq,
+      );
+    });
+
+    board.decisions.forEach((dec, seq) => {
+      insertDec.run(
+        dec.id,
+        board.id,
+        dec.title,
+        dec.description,
+        dec.rationale,
+        dec.category ?? null,
+        dec.status,
+        dec.proposedBy,
+        dec.approvedBy,
+        dec.supersededById,
+        JSON.stringify(dec.tags),
+        dec.createdAt,
+        dec.updatedAt,
+        seq,
+      );
+      insertFts.run(
+        "decision",
+        dec.id,
+        board.id,
+        dec.title,
+        `${dec.description}\n${dec.rationale}`,
+        dec.tags.join(" "),
+      );
+    });
+
+    board.agentRuns.forEach((run, seq) => {
+      insertRun.run(
+        run.id,
+        board.id,
+        run.taskId,
+        run.agentSessionId,
+        run.status,
+        run.startedAt,
+        run.completedAt,
+        run.summary,
+        run.result,
+        run.error,
+        run.blockerReason,
+        JSON.stringify(run.touchedFiles),
+        run.gitBranch,
+        run.gitCommitSha,
+        run.conversationId,
+        seq,
+      );
+    });
+
+    board.actionHistory.forEach((act, seq) => {
+      insertAction.run(
+        act.id,
+        board.id,
+        act.cardId,
+        act.columnId,
+        act.columnTitle,
+        act.actionKind,
+        act.actionLabel,
+        act.status,
+        act.summary,
+        act.output,
+        act.exitCode,
+        act.conversationId,
+        act.executedAt,
+        seq,
+      );
+    });
+
+    board.activityEvents.forEach((evt, seq) => {
+      insertEvent.run(
+        evt.id,
+        board.id,
+        evt.cardId,
+        evt.eventType,
+        evt.actor,
+        JSON.stringify(evt.payload),
+        evt.createdAt,
+        seq,
+      );
+    });
   }
 }

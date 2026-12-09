@@ -1,21 +1,22 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { inferTaskStatusFromColumnId } from "../shared/defaults.js";
 import {
   buildViewPayload,
-  createDefaultCardFields,
   createSeedStore,
   toBoardSummary,
 } from "./seedDefaults.js";
-import { writeRotatedBackup } from "./migrations/jsonToSqlite.js";
+import {
+  KanbanStoreError,
+  isErrnoException,
+  loadAndMigrateJsonStore,
+  migrateV1ToV2,
+} from "./storageUtils.js";
 import {
   KanbanStoreSchema,
-  KanbanStoreV1Schema,
   type Board,
   type BoardSummary,
   type KanbanStoreData,
-  type KanbanStoreV1Data,
   type KanbanViewPayload,
 } from "../shared/types.js";
 import type {
@@ -23,47 +24,11 @@ import type {
   StoreRepository,
 } from "./repositories/StoreRepository.js";
 
-export class KanbanStoreError extends Error {
-  public readonly code: string;
-
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = "KanbanStoreError";
-    this.code = code;
-  }
-}
-
-function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
-  return err instanceof Error && "code" in err;
-}
-
-export function migrateV1ToV2(v1: KanbanStoreV1Data): KanbanStoreData {
-  return {
-    version: 2,
-    activeBoardId: v1.activeBoardId,
-    boards: v1.boards.map((board) => ({
-      ...board,
-      status: "active",
-      cards: board.cards.map((card) =>
-        createDefaultCardFields({
-          ...card,
-          type: "task",
-          taskStatus: inferTaskStatusFromColumnId(card.columnId),
-        }),
-      ),
-      messages: [],
-      pendingInstructions: [],
-      decisions: [],
-      agentRuns: [],
-      activityEvents: [],
-    })),
-  };
-}
+export { KanbanStoreError, migrateV1ToV2 };
 
 export class KanbanStore implements StoreRepository {
   private readonly dataDir: string;
   private readonly filePath: string;
-  private readonly v1BackupPath: string;
   private readonly lockFilePath: string;
   private readonly backend?: StoreRepository;
   private queue: Promise<void> = Promise.resolve();
@@ -71,7 +36,6 @@ export class KanbanStore implements StoreRepository {
   constructor(dataDir: string, backend?: StoreRepository) {
     this.dataDir = path.resolve(dataDir);
     this.filePath = path.join(this.dataDir, "boards.json");
-    this.v1BackupPath = path.join(this.dataDir, "boards.v1.bak.json");
     this.lockFilePath = path.join(this.dataDir, "boards.json.lock");
     this.backend = backend;
   }
@@ -174,61 +138,22 @@ export class KanbanStore implements StoreRepository {
   }
 
   private async readOrSeed(): Promise<KanbanStoreData> {
-    try {
-      const raw = await fs.readFile(this.filePath, "utf8");
-      let parsedJson: unknown;
-      try {
-        parsedJson = JSON.parse(raw);
-      } catch (parseErr) {
-        const message =
-          parseErr instanceof Error ? parseErr.message : String(parseErr);
-        throw new KanbanStoreError(
-          "CORRUPT_STORE",
-          `Kanban data file "${this.filePath}" contains invalid JSON (${message}). Fix or back up this file before retrying.`,
-        );
-      }
-
-      const isV1 =
-        typeof parsedJson === "object" &&
-        parsedJson !== null &&
-        "version" in parsedJson &&
-        parsedJson.version === 1;
-
-      if (isV1) {
-        const validatedV1 = KanbanStoreV1Schema.safeParse(parsedJson);
-        if (!validatedV1.success) {
-          throw new KanbanStoreError(
-            "INVALID_SCHEMA",
-            `Kanban v1 data file "${this.filePath}" failed schema validation: ${validatedV1.error.issues
-              .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-              .join("; ")}`,
-          );
-        }
-        await fs.mkdir(this.dataDir, { recursive: true });
-        await writeRotatedBackup(this.v1BackupPath, raw);
-        const migrated = migrateV1ToV2(validatedV1.data);
-        await this.writeAtomically(migrated);
-        return migrated;
-      }
-
-      const validated = KanbanStoreSchema.safeParse(parsedJson);
-      if (!validated.success) {
-        throw new KanbanStoreError(
-          "INVALID_SCHEMA",
-          `Kanban data file "${this.filePath}" failed schema validation: ${validated.error.issues
-            .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-            .join("; ")}`,
-        );
-      }
-      return validated.data;
-    } catch (err) {
-      if (isErrnoException(err) && err.code === "ENOENT") {
-        const seeded = createSeedStore();
-        await this.writeAtomically(seeded);
-        return seeded;
-      }
-      throw err;
+    const existing = await loadAndMigrateJsonStore(
+      this.filePath,
+      this.dataDir,
+      {
+        errorContext: "Fix or back up this file before retrying.",
+        onV1Migrated: async (migrated) => {
+          await this.writeAtomically(migrated);
+        },
+      },
+    );
+    if (existing) {
+      return existing;
     }
+    const seeded = createSeedStore();
+    await this.writeAtomically(seeded);
+    return seeded;
   }
 
   private async writeAtomically(data: KanbanStoreData): Promise<void> {

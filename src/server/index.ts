@@ -76,7 +76,7 @@ async function main(): Promise<void> {
   const storageMode = parseStorageArg(args);
   const sqliteRepo =
     storageMode === "sqlite" ? new SqliteRepository(dataDir) : undefined;
-  const store = new KanbanStore(dataDir, sqliteRepo);
+  const store = sqliteRepo ?? new KanbanStore(dataDir);
   const server = createKanbanMcpServer({
     store,
     resolveAppHtml: loadAppHtml,
