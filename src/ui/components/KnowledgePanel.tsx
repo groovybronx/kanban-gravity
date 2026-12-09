@@ -115,6 +115,7 @@ export function KnowledgePanel({
   const [category, setCategory] = useState<"" | KnowledgeCategory>("");
   const [tagsText, setTagsText] = useState("");
   const [supersedingId, setSupersedingId] = useState<string | null>(null);
+  const [confirmRejectId, setConfirmRejectId] = useState<string | null>(null);
   const [replacementId, setReplacementId] = useState<string>("");
   const [expandedChainId, setExpandedChainId] = useState<string | null>(null);
 
@@ -432,14 +433,38 @@ export function KnowledgePanel({
                         >
                           Approve
                         </button>
-                        <button
-                          type="button"
-                          className="kg-btn kg-btn-danger kg-btn-sm"
-                          disabled={isMutating}
-                          onClick={() => onRejectDecision(decision.id)}
-                        >
-                          Reject
-                        </button>
+                        {confirmRejectId === decision.id ? (
+                          <>
+                            <button
+                              type="button"
+                              className="kg-btn kg-btn-danger kg-btn-sm"
+                              disabled={isMutating}
+                              onClick={() => {
+                                setConfirmRejectId(null);
+                                void onRejectDecision(decision.id);
+                              }}
+                            >
+                              Confirm reject
+                            </button>
+                            <button
+                              type="button"
+                              className="kg-btn kg-btn-sm"
+                              disabled={isMutating}
+                              onClick={() => setConfirmRejectId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-danger kg-btn-sm"
+                            disabled={isMutating}
+                            onClick={() => setConfirmRejectId(decision.id)}
+                          >
+                            Reject
+                          </button>
+                        )}
                       </>
                     )}
                     {decision.status === "approved" &&

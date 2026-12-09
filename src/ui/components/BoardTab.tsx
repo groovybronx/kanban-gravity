@@ -1,24 +1,9 @@
 import { useMemo, useState, type DragEvent } from "react";
-import type {
-  AgentRun,
-  Board,
-  Card,
-  CardPriority,
-} from "../../shared/types.js";
-import { STAGE_COLORS } from "../theme.js";
+import type { Board, Card, CardPriority } from "../../shared/types.js";
+import { latestRunByTask, STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
 
-/** Returns the most recently started agent run for each task id. */
-export function latestRunByTask(board: Board): Map<string, AgentRun> {
-  const latest = new Map<string, AgentRun>();
-  for (const run of board.agentRuns) {
-    const current = latest.get(run.taskId);
-    if (!current || run.startedAt > current.startedAt) {
-      latest.set(run.taskId, run);
-    }
-  }
-  return latest;
-}
+export { latestRunByTask };
 
 function matchesQuery(card: Card, query: string): boolean {
   if (!query) return true;

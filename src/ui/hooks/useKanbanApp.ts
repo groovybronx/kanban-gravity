@@ -254,7 +254,17 @@ export function useKanbanApp() {
   const [hostContext, setHostContext] = useState<McpUiHostContext | undefined>(
     undefined,
   );
-  const [isMutating, setIsMutating] = useState(false);
+  const [pendingMutations, setPendingMutations] = useState(0);
+  const isMutating = pendingMutations > 0;
+  const beginMutation = useCallback(
+    () => setPendingMutations((c) => c + 1),
+    [],
+  );
+  const endMutation = useCallback(
+    () => setPendingMutations((c) => Math.max(0, c - 1)),
+    [],
+  );
+  const isRefreshingRef = useRef(false);
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -317,10 +327,10 @@ export function useKanbanApp() {
     capabilities: {},
     onAppCreated: (appInstance) => {
       appInstance.ontoolinput = () => {
-        setIsMutating(true);
+        beginMutation();
       };
       appInstance.ontoolresult = (result) => {
-        setIsMutating(false);
+        endMutation();
         if (result.isError) {
           setErrorMessage(extractToolErrorMessage(result));
           return;
@@ -349,10 +359,13 @@ export function useKanbanApp() {
           .then((refreshResult) => {
             applyToolResult(refreshResult);
           })
-          .catch(() => {});
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            setErrorMessage(`Failed to refresh board: ${msg}`);
+          });
       };
       appInstance.ontoolcancelled = (params) => {
-        setIsMutating(false);
+        endMutation();
         if (params.reason) {
           setErrorMessage(`Operation cancelled: ${params.reason}`);
         }
@@ -399,7 +412,7 @@ export function useKanbanApp() {
         setErrorMessage("Not connected to the Antigravity MCP host yet.");
         return null;
       }
-      setIsMutating(true);
+      beginMutation();
       try {
         const result = await app.callServerTool({ name, arguments: args });
         return applyToolResult(result);
@@ -409,10 +422,10 @@ export function useKanbanApp() {
         pushToast("Tool error", message, "amber");
         return null;
       } finally {
-        setIsMutating(false);
+        endMutation();
       }
     },
-    [app, applyToolResult, pushToast],
+    [app, applyToolResult, beginMutation, endMutation, pushToast],
   );
 
   useEffect(() => {
@@ -424,6 +437,44 @@ export function useKanbanApp() {
     }, 150);
     return () => window.clearTimeout(timer);
   }, [app, isConnected, view, callTool]);
+
+  useEffect(() => {
+    if (!app || !isConnected) {
+      return;
+    }
+    const syncBoardOnFocus = () => {
+      if (
+        document.visibilityState === "hidden" ||
+        isRefreshingRef.current ||
+        !activeBoardIdRef.current
+      ) {
+        return;
+      }
+      isRefreshingRef.current = true;
+      void app
+        .callServerTool({
+          name: "kanban_get_board",
+          arguments: { boardId: activeBoardIdRef.current },
+        })
+        .then((res) => {
+          applyToolResult(res);
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          setErrorMessage(`Focus refresh failed: ${msg}`);
+        })
+        .finally(() => {
+          isRefreshingRef.current = false;
+        });
+    };
+
+    window.addEventListener("focus", syncBoardOnFocus);
+    document.addEventListener("visibilitychange", syncBoardOnFocus);
+    return () => {
+      window.removeEventListener("focus", syncBoardOnFocus);
+      document.removeEventListener("visibilitychange", syncBoardOnFocus);
+    };
+  }, [app, isConnected, applyToolResult]);
 
   const refreshGitStatus = useCallback(
     async (
@@ -614,7 +665,7 @@ export function useKanbanApp() {
         setErrorMessage("Not connected to the Antigravity MCP host yet.");
         return null;
       }
-      setIsMutating(true);
+      beginMutation();
       try {
         const result = await app.callServerTool({ name, arguments: args });
         if (result.isError) {
@@ -630,10 +681,10 @@ export function useKanbanApp() {
         pushToast("Tool error", message, "amber");
         return null;
       } finally {
-        setIsMutating(false);
+        endMutation();
       }
     },
-    [app, view, callTool, pushToast],
+    [app, view, beginMutation, endMutation, callTool, pushToast],
   );
 
   const archiveCard = useCallback(
@@ -659,7 +710,7 @@ export function useKanbanApp() {
         return null;
       }
       const targetBoardId = view.activeBoardId;
-      setIsMutating(true);
+      beginMutation();
       try {
         const toolResult = await app.callServerTool({
           name: "git_link_card",
@@ -742,10 +793,18 @@ export function useKanbanApp() {
         pushToast("Git link error", message, "amber");
         return null;
       } finally {
-        setIsMutating(false);
+        endMutation();
       }
     },
-    [app, view, applyToolResult, pushToast, refreshGitStatus],
+    [
+      app,
+      view,
+      applyToolResult,
+      beginMutation,
+      endMutation,
+      pushToast,
+      refreshGitStatus,
+    ],
   );
 
   const convertIdeaToTask = useCallback(
@@ -802,16 +861,19 @@ export function useKanbanApp() {
       );
       try {
         if (capabilities.canUpdateContext) {
-          await app.updateModelContext({
+          const ctxRes = await app.updateModelContext({
             content: [{ type: "text", text: promptText }],
           });
+          if ("isError" in ctxRes && ctxRes.isError === true) {
+            setErrorMessage("Host rejected model context update.");
+          }
         }
         const sendRes = await app.sendMessage({
           role: "user",
           content: [{ type: "text", text: promptText }],
         });
         if (sendRes.isError) {
-          await app.callServerTool({
+          const failRes = await app.callServerTool({
             name: "instruction_fail",
             arguments: {
               boardId: view.activeBoardId,
@@ -819,19 +881,26 @@ export function useKanbanApp() {
               error: "Host rejected message delivery.",
             },
           });
+          if (failRes.isError) {
+            setErrorMessage(extractToolErrorMessage(failRes));
+          }
           return "failed";
         }
-        await app.callServerTool({
+        const markRes = await app.callServerTool({
           name: "instruction_mark_delivered",
           arguments: {
             boardId: view.activeBoardId,
             instructionId: instruction.id,
           },
         });
+        if (markRes.isError) {
+          setErrorMessage(extractToolErrorMessage(markRes));
+          return "failed";
+        }
         return "delivered";
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        await app.callServerTool({
+        const failRes = await app.callServerTool({
           name: "instruction_fail",
           arguments: {
             boardId: view.activeBoardId,
@@ -839,6 +908,9 @@ export function useKanbanApp() {
             error: message,
           },
         });
+        if (failRes.isError) {
+          setErrorMessage(extractToolErrorMessage(failRes));
+        }
         return "failed";
       }
     },
@@ -856,7 +928,7 @@ export function useKanbanApp() {
       const conversationId =
         input.conversationId ??
         (input.cardId ? `card:${input.cardId}` : "project:general");
-      setIsMutating(true);
+      beginMutation();
       try {
         const msgResult = await app.callServerTool({
           name: "conversation_add_message",
@@ -933,10 +1005,18 @@ export function useKanbanApp() {
         pushToast("Message error", message, "amber");
         return null;
       } finally {
-        setIsMutating(false);
+        endMutation();
       }
     },
-    [app, view, attemptInstructionDelivery, callTool, pushToast],
+    [
+      app,
+      view,
+      attemptInstructionDelivery,
+      beginMutation,
+      endMutation,
+      callTool,
+      pushToast,
+    ],
   );
 
   const queueInstruction = useCallback(
@@ -947,7 +1027,7 @@ export function useKanbanApp() {
       }
       const trimmed = input.content.trim();
       if (!trimmed) return null;
-      setIsMutating(true);
+      beginMutation();
       try {
         const insResult = await app.callServerTool({
           name: "instruction_queue",
@@ -1006,10 +1086,18 @@ export function useKanbanApp() {
         pushToast("Queue error", message, "amber");
         return null;
       } finally {
-        setIsMutating(false);
+        endMutation();
       }
     },
-    [app, view, attemptInstructionDelivery, callTool, pushToast],
+    [
+      app,
+      view,
+      attemptInstructionDelivery,
+      beginMutation,
+      endMutation,
+      callTool,
+      pushToast,
+    ],
   );
 
   const retryInstruction = useCallback(
@@ -1031,7 +1119,7 @@ export function useKanbanApp() {
         );
         return null;
       }
-      setIsMutating(true);
+      beginMutation();
       try {
         if (!capabilities.canMessage) {
           pushToast(
@@ -1056,7 +1144,7 @@ export function useKanbanApp() {
         pushToast("Retry error", message, "amber");
         return null;
       } finally {
-        setIsMutating(false);
+        endMutation();
       }
     },
     [
@@ -1064,6 +1152,8 @@ export function useKanbanApp() {
       view,
       capabilities.canMessage,
       attemptInstructionDelivery,
+      beginMutation,
+      endMutation,
       callTool,
       pushToast,
     ],

@@ -1,4 +1,12 @@
-import type { CardPriority, StageColor } from "../shared/types.js";
+import type {
+  AgentRun,
+  AgentRunStatus,
+  Board,
+  CardPriority,
+  Message,
+  PendingInstructionStatus,
+  StageColor,
+} from "../shared/types.js";
 
 export interface StagePalette {
   hex: string;
@@ -103,6 +111,49 @@ export const PRIORITY_TOKENS: Record<
   medium: { label: "Medium", chipClass: "chip-blue" },
   low: { label: "Low", chipClass: "chip-slate" },
 };
+
+export const AGENT_RUN_BADGE: Record<
+  AgentRunStatus,
+  { label: string; chipClass: string }
+> = {
+  queued: { label: "Queued", chipClass: "chip-slate" },
+  running: { label: "Running", chipClass: "chip-blue" },
+  awaiting_review: { label: "Awaiting Review", chipClass: "chip-amber" },
+  approved: { label: "Approved", chipClass: "chip-emerald" },
+  failed: { label: "Failed", chipClass: "chip-rose" },
+  blocked: { label: "Blocked", chipClass: "chip-rose" },
+};
+
+export const INSTRUCTION_BADGE: Record<
+  PendingInstructionStatus,
+  { label: string; chipClass: string }
+> = {
+  queued: { label: "Queued", chipClass: "chip-amber" },
+  delivered: { label: "Delivered", chipClass: "chip-blue" },
+  acknowledged: { label: "Acknowledged", chipClass: "chip-emerald" },
+  failed: { label: "Failed", chipClass: "chip-rose" },
+};
+
+export const AUTHOR_BADGE: Record<
+  Message["authorType"],
+  { label: string; chipClass: string }
+> = {
+  user: { label: "You", chipClass: "chip-teal" },
+  agent: { label: "Agent", chipClass: "chip-violet" },
+  system: { label: "System", chipClass: "chip-slate" },
+};
+
+/** Return the most recently started AgentRun per taskId. */
+export function latestRunByTask(board: Board): Map<string, AgentRun> {
+  const map = new Map<string, AgentRun>();
+  for (const run of board.agentRuns) {
+    const existing = map.get(run.taskId);
+    if (!existing || run.startedAt > existing.startedAt) {
+      map.set(run.taskId, run);
+    }
+  }
+  return map;
+}
 
 export function formatRelativeTime(isoDate: string): string {
   const diffMs = Date.now() - new Date(isoDate).getTime();

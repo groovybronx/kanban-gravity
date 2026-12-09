@@ -1,5 +1,6 @@
+import { useMemo } from "react";
 import type { Board, Card, CardType } from "../../shared/types.js";
-import { STAGE_COLORS } from "../theme.js";
+import { latestRunByTask, STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
 
 export interface PipelineTabProps {
@@ -25,6 +26,7 @@ export function PipelineTab({
   onConfigureStageAction,
   onOpenNewCard,
 }: PipelineTabProps) {
+  const runsByTask = useMemo(() => latestRunByTask(board), [board]);
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
   const tasks = board.cards.filter(
     (card) => card.type === "task" && card.archivedAt === null,
@@ -174,8 +176,7 @@ export function PipelineTab({
               );
               const column = sortedColumns[colIdx];
               if (!column) return null;
-              const latestRun =
-                board.agentRuns.find((r) => r.taskId === card.id) ?? null;
+              const latestRun = runsByTask.get(card.id) ?? null;
               return (
                 <CardItem
                   key={card.id}

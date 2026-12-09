@@ -1,19 +1,18 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
 } from "react";
 import type {
-  AgentRunStatus,
   Board,
   Card,
   CardPriority,
   ChecklistItem,
   GitWorkspaceStatus,
-  Message,
-  PendingInstructionStatus,
+  IdeaStatus,
   TaskStatus,
 } from "../../shared/types.js";
 import type {
@@ -24,42 +23,14 @@ import type {
 } from "../hooks/useKanbanApp.js";
 import { useDeadlineClock } from "../hooks/useDeadlineClock.js";
 import {
+  AGENT_RUN_BADGE,
+  AUTHOR_BADGE,
   formatRelativeTime,
   formatRetryCooldown,
+  INSTRUCTION_BADGE,
   PRIORITY_TOKENS,
   STAGE_COLORS,
 } from "../theme.js";
-
-const AGENT_RUN_BADGE: Record<
-  AgentRunStatus,
-  { label: string; chipClass: string }
-> = {
-  queued: { label: "Queued", chipClass: "chip-slate" },
-  running: { label: "Running", chipClass: "chip-blue" },
-  awaiting_review: { label: "Awaiting Review", chipClass: "chip-amber" },
-  approved: { label: "Approved", chipClass: "chip-emerald" },
-  failed: { label: "Failed", chipClass: "chip-rose" },
-  blocked: { label: "Blocked", chipClass: "chip-rose" },
-};
-
-const INSTRUCTION_BADGE: Record<
-  PendingInstructionStatus,
-  { label: string; chipClass: string }
-> = {
-  queued: { label: "Queued", chipClass: "chip-amber" },
-  delivered: { label: "Delivered", chipClass: "chip-blue" },
-  acknowledged: { label: "Acknowledged", chipClass: "chip-emerald" },
-  failed: { label: "Failed", chipClass: "chip-rose" },
-};
-
-const AUTHOR_BADGE: Record<
-  Message["authorType"],
-  { label: string; chipClass: string }
-> = {
-  user: { label: "You", chipClass: "chip-teal" },
-  agent: { label: "Agent", chipClass: "chip-violet" },
-  system: { label: "System", chipClass: "chip-slate" },
-};
 
 export interface CardModalProps {
   board: Board;
@@ -74,6 +45,7 @@ export interface CardModalProps {
   onUpdateCard: (input: UpdateCardInput) => Promise<unknown>;
   onMoveCard: (cardId: string, targetColumnId: string) => Promise<unknown>;
   onDeleteCard: (cardId: string) => Promise<unknown>;
+  onArchiveCard?: (cardId: string) => Promise<unknown>;
   onLinkCards: (sourceCardId: string, targetCardId: string) => Promise<unknown>;
   onSendMessage: (input: SendConversationMessageInput) => Promise<unknown>;
   onRetryInstruction: (
@@ -101,6 +73,7 @@ export function CardModal({
   onUpdateCard,
   onMoveCard,
   onDeleteCard,
+  onArchiveCard,
   onLinkCards,
   onSendMessage,
   onRetryInstruction,
@@ -117,8 +90,13 @@ export function CardModal({
   const [tagsText, setTagsText] = useState(card.tags.join(", "));
   const [notes, setNotes] = useState(card.notes);
   const [taskStatus, setTaskStatus] = useState<TaskStatus>(card.taskStatus);
+  const [ideaStatus, setIdeaStatus] = useState<IdeaStatus>(card.ideaStatus);
+  const [pinned, setPinned] = useState(card.pinned);
+  const [favorite, setFavorite] = useState(card.favorite);
   const [blocked, setBlocked] = useState(card.blocked);
   const [blockerReason, setBlockerReason] = useState(card.blockerReason ?? "");
+  const [isDirty, setIsDirty] = useState(false);
+  const lastCardIdRef = useRef(card.id);
   const [newCheckText, setNewCheckText] = useState("");
   const [newFileText, setNewFileText] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -129,14 +107,25 @@ export function CardModal({
   const [changesFeedback, setChangesFeedback] = useState("");
 
   useEffect(() => {
+    const cardChanged = lastCardIdRef.current !== card.id;
+    lastCardIdRef.current = card.id;
+    if (!cardChanged && isDirty) {
+      return;
+    }
     setTitle(card.title);
     setDescription(card.description);
     setPriority(card.priority);
     setTagsText(card.tags.join(", "));
     setNotes(card.notes);
     setTaskStatus(card.taskStatus);
+    setIdeaStatus(card.ideaStatus);
+    setPinned(card.pinned);
+    setFavorite(card.favorite);
     setBlocked(card.blocked);
     setBlockerReason(card.blockerReason ?? "");
+    if (cardChanged) {
+      setIsDirty(false);
+    }
   }, [
     card.id,
     card.updatedAt,
@@ -146,8 +135,12 @@ export function CardModal({
     card.tags,
     card.notes,
     card.taskStatus,
+    card.ideaStatus,
+    card.pinned,
+    card.favorite,
     card.blocked,
     card.blockerReason,
+    isDirty,
   ]);
 
   useEffect(() => {
@@ -251,7 +244,7 @@ export function CardModal({
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean);
-    await onUpdateCard({
+    const res = await onUpdateCard({
       cardId: card.id,
       title: trimmedTitle,
       description,
@@ -265,7 +258,12 @@ export function CardModal({
             blockerReason: blocked ? blockerReason.trim() || null : null,
           }
         : {}),
+      ...(card.type === "idea" ? { ideaStatus } : {}),
+      ...(card.type !== "task" ? { pinned, favorite } : {}),
     });
+    if (res) {
+      setIsDirty(false);
+    }
   };
 
   const handleToggleChecklist = async (itemId: string) => {
@@ -379,7 +377,10 @@ export function CardModal({
                 className="kg-input"
                 required
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setIsDirty(true);
+                }}
               />
             </label>
 
@@ -389,32 +390,60 @@ export function CardModal({
                 className="kg-textarea"
                 rows={3}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  setIsDirty(true);
+                }}
               />
             </label>
 
             <div className="kg-grid-2">
-              <label className="kg-field">
-                <span className="kg-label">Pipeline stage</span>
-                <select
-                  className="kg-form-select"
-                  value={card.columnId}
-                  onChange={(e) => void onMoveCard(card.id, e.target.value)}
-                >
-                  {sortedColumns.map((col) => (
-                    <option key={col.id} value={col.id}>
-                      {col.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {card.type === "task" && (
+                <label className="kg-field">
+                  <span className="kg-label">Pipeline stage</span>
+                  <select
+                    className="kg-form-select"
+                    value={card.columnId}
+                    onChange={(e) => void onMoveCard(card.id, e.target.value)}
+                  >
+                    {sortedColumns.map((col) => (
+                      <option key={col.id} value={col.id}>
+                        {col.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {card.type === "idea" && (
+                <label className="kg-field">
+                  <span className="kg-label">Idea status</span>
+                  <select
+                    className="kg-form-select"
+                    value={ideaStatus}
+                    onChange={(e) => {
+                      setIdeaStatus(e.target.value as IdeaStatus);
+                      setIsDirty(true);
+                    }}
+                  >
+                    <option value="inbox">Inbox</option>
+                    <option value="exploring">Exploring</option>
+                    <option value="planned">Planned</option>
+                    <option value="converted">Converted</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </label>
+              )}
 
               <label className="kg-field">
                 <span className="kg-label">Priority</span>
                 <select
                   className="kg-form-select"
                   value={priority}
-                  onChange={(e) => setPriority(e.target.value as CardPriority)}
+                  onChange={(e) => {
+                    setPriority(e.target.value as CardPriority);
+                    setIsDirty(true);
+                  }}
                 >
                   {(["critical", "high", "medium", "low"] as const).map((p) => (
                     <option key={p} value={p}>
@@ -425,13 +454,43 @@ export function CardModal({
               </label>
             </div>
 
+            {card.type !== "task" && (
+              <div className="kg-card-badges">
+                <label className="kg-check-inline">
+                  <input
+                    type="checkbox"
+                    checked={pinned}
+                    onChange={(e) => {
+                      setPinned(e.target.checked);
+                      setIsDirty(true);
+                    }}
+                  />
+                  <span>Pinned</span>
+                </label>
+                <label className="kg-check-inline">
+                  <input
+                    type="checkbox"
+                    checked={favorite}
+                    onChange={(e) => {
+                      setFavorite(e.target.checked);
+                      setIsDirty(true);
+                    }}
+                  />
+                  <span>Favorite</span>
+                </label>
+              </div>
+            )}
+
             <label className="kg-field">
               <span className="kg-label">Tags (comma separated)</span>
               <input
                 className="kg-input"
                 placeholder="ui, mcp, refactor"
                 value={tagsText}
-                onChange={(e) => setTagsText(e.target.value)}
+                onChange={(e) => {
+                  setTagsText(e.target.value);
+                  setIsDirty(true);
+                }}
               />
             </label>
 
@@ -442,9 +501,10 @@ export function CardModal({
                   <select
                     className="kg-form-select"
                     value={taskStatus}
-                    onChange={(e) =>
-                      setTaskStatus(e.target.value as TaskStatus)
-                    }
+                    onChange={(e) => {
+                      setTaskStatus(e.target.value as TaskStatus);
+                      setIsDirty(true);
+                    }}
                   >
                     <option value="todo">To do</option>
                     <option value="preparing">Preparing</option>
@@ -460,7 +520,10 @@ export function CardModal({
                     <input
                       type="checkbox"
                       checked={blocked}
-                      onChange={(e) => setBlocked(e.target.checked)}
+                      onChange={(e) => {
+                        setBlocked(e.target.checked);
+                        setIsDirty(true);
+                      }}
                     />
                     <span>Task is blocked</span>
                   </label>
@@ -475,7 +538,10 @@ export function CardModal({
                   className="kg-input"
                   placeholder="Describe why this task is blocked..."
                   value={blockerReason}
-                  onChange={(e) => setBlockerReason(e.target.value)}
+                  onChange={(e) => {
+                    setBlockerReason(e.target.value);
+                    setIsDirty(true);
+                  }}
                 />
               </label>
             )}
@@ -487,7 +553,10 @@ export function CardModal({
                 rows={3}
                 placeholder="Implementation notes, edge cases, UAT remarks..."
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(e) => {
+                  setNotes(e.target.value);
+                  setIsDirty(true);
+                }}
               />
             </label>
 
@@ -1152,37 +1221,56 @@ export function CardModal({
         </div>
 
         <div className="kg-modal-footer">
-          {confirmDelete ? (
-            <div className="kg-card-badges">
+          <div className="kg-card-badges">
+            {confirmDelete ? (
+              <>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  className="kg-btn kg-btn-danger kg-btn-sm"
+                  onClick={async () => {
+                    const res = await onDeleteCard(card.id);
+                    if (res) onClose();
+                  }}
+                >
+                  Confirm delete
+                </button>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  className="kg-btn kg-btn-sm"
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
+                disabled={isMutating}
                 className="kg-btn kg-btn-danger kg-btn-sm"
+                onClick={() => setConfirmDelete(true)}
+              >
+                Delete card
+              </button>
+            )}
+
+            {onArchiveCard && card.archivedAt === null && (
+              <button
+                type="button"
+                disabled={isMutating}
+                className="kg-btn kg-btn-sm"
                 onClick={async () => {
-                  const res = await onDeleteCard(card.id);
+                  const res = await onArchiveCard(card.id);
                   if (res) onClose();
                 }}
               >
-                Confirm delete
+                Archive
               </button>
-              <button
-                type="button"
-                className="kg-btn kg-btn-sm"
-                onClick={() => setConfirmDelete(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="kg-btn kg-btn-danger kg-btn-sm"
-              onClick={() => setConfirmDelete(true)}
-            >
-              Delete card
-            </button>
-          )}
+            )}
+          </div>
 
-          {column?.action && (
+          {card.type === "task" && column?.action && (
             <button
               type="button"
               disabled={isBusy}
