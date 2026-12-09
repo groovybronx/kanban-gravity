@@ -16,7 +16,10 @@ import {
   type Message,
   type PendingInstruction,
 } from "../../shared/types.js";
-import { loadJsonForSqliteMigration } from "../migrations/jsonToSqlite.js";
+import {
+  loadJsonForSqliteMigration,
+  markJsonMigratedToSqlite,
+} from "../migrations/jsonToSqlite.js";
 import { KanbanStoreError } from "../store.js";
 import type {
   ConditionalUpdateResult,
@@ -246,11 +249,38 @@ function asNullableNumber(value: unknown): number | null {
   return typeof value === "number" ? value : null;
 }
 
-function parseJsonField<T>(raw: unknown, fallback: T): T {
+function isSqliteBusyError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const record = err as {
+    code?: unknown;
+    errcode?: unknown;
+    message?: unknown;
+  };
+  const message =
+    typeof record.message === "string" ? record.message.toLowerCase() : "";
+  return (
+    record.errcode === 5 ||
+    record.code === "SQLITE_BUSY" ||
+    message.includes("database is locked") ||
+    message.includes("sqlite_busy")
+  );
+}
+
+function parseJsonField<T>(raw: unknown, fallback: T, fieldName: string): T {
   if (typeof raw !== "string" || !raw.trim()) {
     return fallback;
   }
-  return JSON.parse(raw) as T;
+  try {
+    return JSON.parse(raw) as T;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new KanbanStoreError(
+      "CORRUPT_STORE",
+      `Malformed JSON in SQLite column "${fieldName}": ${message}`,
+    );
+  }
 }
 
 function buildSafeFtsQuery(query: string): string | null {
@@ -273,13 +303,16 @@ function buildSafeFtsQuery(query: string): string | null {
 export class SqliteRepository implements StoreRepository {
   private readonly dataDir: string;
   private readonly dbPath: string;
+  private readonly busyTimeoutMs: number;
   private db: DatabaseSync | null = null;
   private initialized = false;
+  private initPromise: Promise<DatabaseSync> | null = null;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options?: { busyTimeoutMs?: number }) {
     this.dataDir = path.resolve(dataDir);
     this.dbPath = path.join(this.dataDir, "kanban.db");
+    this.busyTimeoutMs = options?.busyTimeoutMs ?? 5000;
   }
 
   public getDbPath(): string {
@@ -402,6 +435,18 @@ export class SqliteRepository implements StoreRepository {
     if (this.db && this.initialized) {
       return this.db;
     }
+    if (!this.initPromise) {
+      this.initPromise = this.initializeDatabase().finally(() => {
+        this.initPromise = null;
+      });
+    }
+    return this.initPromise;
+  }
+
+  private async initializeDatabase(): Promise<DatabaseSync> {
+    if (this.db && this.initialized) {
+      return this.db;
+    }
 
     await fs.mkdir(this.dataDir, { recursive: true });
     let dbExisted = false;
@@ -412,12 +457,20 @@ export class SqliteRepository implements StoreRepository {
       dbExisted = false;
     }
 
+    // Validate and load any unmigrated boards.json before creating a new DB
+    // file so corrupt JSON fails fast without leaving an empty kanban.db.
+    const preloadedJsonSeed = !dbExisted
+      ? await loadJsonForSqliteMigration(this.dataDir)
+      : undefined;
+
     let db: DatabaseSync | undefined;
     try {
       db = new DatabaseSync(this.dbPath);
+      db.exec(
+        `PRAGMA busy_timeout = ${Math.max(0, Math.floor(this.busyTimeoutMs))};`,
+      );
       db.exec("PRAGMA journal_mode = WAL;");
       db.exec("PRAGMA foreign_keys = ON;");
-      db.exec("PRAGMA busy_timeout = 5000;");
 
       if (dbExisted) {
         const integrity = db.prepare("PRAGMA integrity_check").get() as
@@ -493,7 +546,11 @@ export class SqliteRepository implements StoreRepository {
         }
         db.exec("COMMIT;");
       } catch (migErr) {
-        db.exec("ROLLBACK;");
+        try {
+          db.exec("ROLLBACK;");
+        } catch {
+          // Ignore rollback error if transaction was not active.
+        }
         throw migErr;
       }
 
@@ -502,11 +559,23 @@ export class SqliteRepository implements StoreRepository {
         .get() as SqlRow | undefined;
 
       if (!metaRow) {
-        const jsonSeed = await loadJsonForSqliteMigration(this.dataDir);
-        const initialData = jsonSeed ?? createSeedStore();
+        const jsonSeed =
+          preloadedJsonSeed !== undefined
+            ? preloadedJsonSeed
+            : await loadJsonForSqliteMigration(this.dataDir);
+        let migratedFromJson = false;
         db.exec("BEGIN IMMEDIATE");
         try {
-          this.writeStoreToDb(db, initialData);
+          const currentMetaRow = db
+            .prepare(
+              "SELECT value FROM store_meta WHERE key = 'active_board_id'",
+            )
+            .get() as SqlRow | undefined;
+          if (!currentMetaRow) {
+            const initialData = jsonSeed ?? createSeedStore();
+            this.writeStoreToDb(db, initialData);
+            migratedFromJson = jsonSeed !== null;
+          }
           db.exec("COMMIT");
         } catch (err) {
           try {
@@ -515,6 +584,9 @@ export class SqliteRepository implements StoreRepository {
             // Ignore rollback error.
           }
           throw err;
+        }
+        if (migratedFromJson) {
+          await markJsonMigratedToSqlite(this.dataDir);
         }
       }
 
@@ -527,17 +599,18 @@ export class SqliteRepository implements StoreRepository {
       } catch {
         // Ignore close error.
       }
-      if (!dbExisted) {
-        await fs.unlink(this.dbPath).catch(() => {});
-        await fs.unlink(`${this.dbPath}-wal`).catch(() => {});
-        await fs.unlink(`${this.dbPath}-shm`).catch(() => {});
-      }
       if (err instanceof KanbanStoreError) {
         throw err;
       }
       const message = err instanceof Error ? err.message : String(err);
+      if (isSqliteBusyError(err)) {
+        throw new KanbanStoreError(
+          "LOCK_TIMEOUT",
+          `SQLite database "${this.dbPath}" is locked: ${message}`,
+        );
+      }
       throw new KanbanStoreError(
-        "CORRUPT_STORE",
+        "IO_ERROR",
         `Failed to initialize SQLite database "${this.dbPath}": ${message}`,
       );
     }
@@ -567,7 +640,11 @@ export class SqliteRepository implements StoreRepository {
         color: asString(row["color"]) as Column["color"],
         order: asNumber(row["sort_order"]),
         wipLimit: asNullableNumber(row["wip_limit"]),
-        action: parseJsonField<Column["action"]>(row["action_json"], null),
+        action: parseJsonField<Column["action"]>(
+          row["action_json"],
+          null,
+          "columns.action_json",
+        ),
       }));
 
       const linkRows = db
@@ -599,13 +676,22 @@ export class SqliteRepository implements StoreRepository {
           title: asString(row["title"]),
           description: asString(row["description"]),
           priority: asString(row["priority"], "medium") as Card["priority"],
-          tags: parseJsonField<string[]>(row["tags_json"], []),
+          tags: parseJsonField<string[]>(
+            row["tags_json"],
+            [],
+            "cards.tags_json",
+          ),
           category: asNullableString(row["category"]),
-          linkedFiles: parseJsonField<string[]>(row["linked_files_json"], []),
+          linkedFiles: parseJsonField<string[]>(
+            row["linked_files_json"],
+            [],
+            "cards.linked_files_json",
+          ),
           linkedCardIds: linksBySource.get(cardId) ?? [],
           checklist: parseJsonField<Card["checklist"]>(
             row["checklist_json"],
             [],
+            "cards.checklist_json",
           ),
           notes: asString(row["notes"]),
           ideaStatus: asString(
@@ -632,6 +718,7 @@ export class SqliteRepository implements StoreRepository {
           gitCommits: parseJsonField<Card["gitCommits"]>(
             row["git_commits_json"],
             [],
+            "cards.git_commits_json",
           ),
           archivedAt: asNullableString(row["archived_at"]),
           createdAt: asString(row["created_at"]),
@@ -654,6 +741,7 @@ export class SqliteRepository implements StoreRepository {
               metadata: parseJsonField<Message["metadata"]>(
                 row["metadata_json"],
                 undefined,
+                "messages.metadata_json",
               ),
             }
           : {}),
@@ -699,7 +787,11 @@ export class SqliteRepository implements StoreRepository {
           proposedBy: asString(row["proposed_by"]),
           approvedBy: asNullableString(row["approved_by"]),
           supersededById: asNullableString(row["superseded_by_id"]),
-          tags: parseJsonField<string[]>(row["tags_json"], []),
+          tags: parseJsonField<string[]>(
+            row["tags_json"],
+            [],
+            "decisions.tags_json",
+          ),
           createdAt: asString(row["created_at"]),
           updatedAt: asString(row["updated_at"]),
         };
@@ -720,7 +812,11 @@ export class SqliteRepository implements StoreRepository {
         result: asNullableString(row["result"]),
         error: asNullableString(row["error"]),
         blockerReason: asNullableString(row["blocker_reason"]),
-        touchedFiles: parseJsonField<string[]>(row["touched_files_json"], []),
+        touchedFiles: parseJsonField<string[]>(
+          row["touched_files_json"],
+          [],
+          "agent_runs.touched_files_json",
+        ),
         gitBranch: asNullableString(row["git_branch"]),
         gitCommitSha: asNullableString(row["git_commit_sha"]),
         conversationId: asNullableString(row["conversation_id"]),
@@ -760,6 +856,7 @@ export class SqliteRepository implements StoreRepository {
         payload: parseJsonField<ActivityEvent["payload"]>(
           row["payload_json"],
           {},
+          "activity_events.payload_json",
         ),
         createdAt: asString(row["created_at"]),
       }));
