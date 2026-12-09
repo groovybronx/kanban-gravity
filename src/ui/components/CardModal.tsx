@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type FormEvent,
 } from "react";
+import { sortColumns } from "../../shared/defaults.js";
 import type {
   Board,
   Card,
@@ -315,7 +316,10 @@ export function CardModal({
     setSelectedCommitSha("");
   }, [card.id]);
 
-  const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+  const sortedColumns = useMemo(
+    () => sortColumns(board.columns),
+    [board.columns],
+  );
   const column =
     sortedColumns.find((c) => c.id === card.columnId) ?? sortedColumns[0];
   const colorToken = column ? STAGE_COLORS[column.color] : STAGE_COLORS.blue;

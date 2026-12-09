@@ -252,3 +252,18 @@ export function getDecisionGraphChain(
     hasCycle,
   };
 }
+
+/** Return whether a card matches a lowercase search query across its key fields. */
+export function matchesCardQuery(
+  card: Pick<ProjectCard, "id" | "title" | "description" | "notes" | "tags">,
+  query: string,
+  options: { includeNotes?: boolean } = {},
+): boolean {
+  if (!query) return true;
+  const parts = [card.id, card.title, card.description];
+  if (options.includeNotes) {
+    parts.push(card.notes);
+  }
+  parts.push(...card.tags);
+  return parts.join(" ").toLowerCase().includes(query);
+}

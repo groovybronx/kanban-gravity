@@ -1,7 +1,5 @@
-import {
-  createDefaultCardFields,
-  inferTaskStatusFromColumn,
-} from "../../shared/defaults.js";
+import { inferTaskStatusFromColumn } from "../../shared/defaults.js";
+import { createDefaultCardFields } from "../seedDefaults.js";
 import { formatCardId } from "../../shared/template.js";
 import type {
   Board,

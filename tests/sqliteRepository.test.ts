@@ -7,6 +7,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createKanbanMcpServer } from "../src/server/mcp.js";
 import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
+import { ActivityService } from "../src/server/services/ActivityService.js";
+import { CardService } from "../src/server/services/CardService.js";
 import { KanbanStore, KanbanStoreError } from "../src/server/store.js";
 import { KanbanViewPayloadSchema } from "../src/shared/types.js";
 
@@ -30,7 +32,8 @@ describe("SqliteRepository & Controlled Migrations", () => {
     expect(seeded.boards).toHaveLength(1);
 
     const store1 = new KanbanStore(tempDir, repo1);
-    const { card } = await store1.createCard({
+    const cards1 = new CardService(store1, new ActivityService(store1));
+    const { card } = await cards1.createCard({
       type: "task",
       title: "Implement SQLite FTS5 indexing",
       description: "Full-text search across cards, decisions, and messages",

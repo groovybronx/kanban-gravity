@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import type {
   Board,
   Card,
-  Message,
   PendingInstruction,
   PendingInstructionStatus,
 } from "../../shared/types.js";
@@ -11,7 +10,12 @@ import type {
   SendConversationMessageInput,
 } from "../hooks/useKanbanApp.js";
 import { useDeadlineClock } from "../hooks/useDeadlineClock.js";
-import { formatRelativeTime, formatRetryCooldown } from "../theme.js";
+import {
+  AUTHOR_BADGE,
+  formatRelativeTime,
+  formatRetryCooldown,
+  INSTRUCTION_BADGE,
+} from "../theme.js";
 
 export interface ConversationsTabProps {
   board: Board;
@@ -29,25 +33,6 @@ export interface ConversationsTabProps {
 }
 
 type InstructionFilter = "all" | PendingInstructionStatus;
-
-const INSTRUCTION_BADGE: Record<
-  PendingInstructionStatus,
-  { label: string; chipClass: string }
-> = {
-  queued: { label: "Queued", chipClass: "chip-amber" },
-  delivered: { label: "Delivered", chipClass: "chip-blue" },
-  acknowledged: { label: "Acknowledged", chipClass: "chip-emerald" },
-  failed: { label: "Failed", chipClass: "chip-rose" },
-};
-
-const AUTHOR_BADGE: Record<
-  Message["authorType"],
-  { label: string; chipClass: string }
-> = {
-  user: { label: "You", chipClass: "chip-teal" },
-  agent: { label: "Agent", chipClass: "chip-violet" },
-  system: { label: "System", chipClass: "chip-slate" },
-};
 
 const GENERAL_THREAD_KEY = "__general__";
 

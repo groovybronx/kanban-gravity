@@ -88,9 +88,10 @@ describe("PendingInstruction retry/backoff & SQLite migration", () => {
       Date.parse(failed1.nextRetryAt!) - Date.parse(failed1.lastAttemptAt!),
     ).toBe(30_000);
 
-    const events = await activity.listEvents(undefined, {
-      eventType: "InstructionFailed",
-    });
+    const boardAfterFail = repo.resolveBoard(await repo.read());
+    const events = boardAfterFail.activityEvents.filter(
+      (evt) => evt.eventType === "InstructionFailed",
+    );
     expect(events).toHaveLength(1);
     expect(events[0]?.payload).toMatchObject({
       instructionId: queued.id,

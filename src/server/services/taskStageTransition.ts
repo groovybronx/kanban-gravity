@@ -1,6 +1,8 @@
 import {
   inferColumnRole,
   inferTaskStatusFromColumn,
+  normalizeCardOrders,
+  normalizeRoleToken,
 } from "../../shared/defaults.js";
 import type {
   Board,
@@ -9,7 +11,7 @@ import type {
   ColumnRole,
   TaskStatus,
 } from "../../shared/types.js";
-import crypto from "node:crypto";
+import { ActivityService } from "./ActivityService.js";
 
 export interface StageTransitionResult {
   moved: boolean;
@@ -25,15 +27,6 @@ export interface StageTransitionResult {
     | "run_failed"
     | "concurrent_active_run";
   wipWarning?: string;
-}
-
-function normalizeColumnCardOrders(cards: Card[], columnId: string): void {
-  const columnCards = cards
-    .filter((card) => card.columnId === columnId)
-    .sort((a, b) => a.order - b.order);
-  columnCards.forEach((card, index) => {
-    card.order = index;
-  });
 }
 
 /**
@@ -77,24 +70,22 @@ export function moveTaskCardInBoard(
 
   const moved = previousColumnId !== targetColumn.id;
   if (moved) {
-    normalizeColumnCardOrders(board.cards, previousColumnId);
+    normalizeCardOrders(board.cards, previousColumnId);
     card.taskStatus = inferTaskStatusFromColumn(targetColumn);
-    board.activityEvents.unshift({
-      id: `evt-${crypto.randomBytes(6).toString("hex")}`,
-      projectId: board.id,
-      cardId: card.id,
-      eventType: "TaskMoved",
-      actor,
-      payload: {
-        fromColumnId: previousColumnId,
-        toColumnId: targetColumn.id,
-        taskStatus: card.taskStatus,
+    ActivityService.appendEvent(
+      board,
+      {
+        cardId: card.id,
+        eventType: "TaskMoved",
+        actor,
+        payload: {
+          fromColumnId: previousColumnId,
+          toColumnId: targetColumn.id,
+          taskStatus: card.taskStatus,
+        },
       },
-      createdAt: now,
-    });
-    if (board.activityEvents.length > 1000) {
-      board.activityEvents.length = 1000;
-    }
+      now,
+    );
   }
 
   let wipWarning: string | undefined;
@@ -145,13 +136,6 @@ const STAGE_TARGET_ROLES: Record<string, ColumnRole> = {
   test: "review",
 };
 
-function normalizeColumnToken(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_]+/g, "-");
-}
-
 function isTerminalColumn(col: Column): boolean {
   return inferColumnRole(col) === "done";
 }
@@ -172,7 +156,7 @@ function resolveTargetColumn(
     return exact;
   }
 
-  const normalizedTarget = normalizeColumnToken(targetColumnId);
+  const normalizedTarget = normalizeRoleToken(targetColumnId);
   const aliases = STAGE_COLUMN_ALIASES[normalizedTarget];
   const sorted = [...columns]
     .filter((col) => !isTerminalColumn(col))
@@ -180,8 +164,8 @@ function resolveTargetColumn(
 
   if (aliases) {
     const byAlias =
-      sorted.find((col) => aliases.includes(normalizeColumnToken(col.id))) ??
-      sorted.find((col) => aliases.includes(normalizeColumnToken(col.title)));
+      sorted.find((col) => aliases.includes(normalizeRoleToken(col.id))) ??
+      sorted.find((col) => aliases.includes(normalizeRoleToken(col.title)));
     if (byAlias) {
       return byAlias;
     }
@@ -189,8 +173,8 @@ function resolveTargetColumn(
 
   const byToken = sorted.find(
     (col) =>
-      normalizeColumnToken(col.id) === normalizedTarget ||
-      normalizeColumnToken(col.title) === normalizedTarget,
+      normalizeRoleToken(col.id) === normalizedTarget ||
+      normalizeRoleToken(col.title) === normalizedTarget,
   );
   if (byToken) {
     return byToken;
@@ -202,8 +186,8 @@ function resolveTargetColumn(
       (col) =>
         inferColumnRole(col) === targetRole &&
         (targetRole !== "active" ||
-          (normalizeColumnToken(col.id) !== "plan" &&
-            normalizeColumnToken(col.title) !== "plan")),
+          (normalizeRoleToken(col.id) !== "plan" &&
+            normalizeRoleToken(col.title) !== "plan")),
     );
   }
 
@@ -300,7 +284,7 @@ export function advanceTaskStageInBoard(
     now: string;
   },
 ): StageTransitionResult {
-  const normalizedTarget = normalizeColumnToken(targetColumnId);
+  const normalizedTarget = normalizeRoleToken(targetColumnId);
   if (normalizedTarget === "complete" || normalizedTarget === "done") {
     return {
       moved: false,

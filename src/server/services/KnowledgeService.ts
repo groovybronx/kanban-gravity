@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import {
-  getDecisionGraphChain,
   searchBoardKnowledge,
   type SearchKnowledgeOptions,
   type SearchKnowledgeResult,
@@ -8,7 +7,6 @@ import {
 import type {
   ActivityEvent,
   AgentRun,
-  Board,
   Decision,
   DecisionStatus,
   KnowledgeCategory,
@@ -16,6 +14,10 @@ import type {
   PendingInstruction,
   ProjectCard,
 } from "../../shared/types.js";
+import {
+  isActiveAgentRun,
+  isPendingInstruction,
+} from "../../shared/notifications.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../store.js";
 import type { ActivityService } from "./ActivityService.js";
@@ -298,14 +300,6 @@ export class KnowledgeService {
     });
   }
 
-  /**
-   * Return the cycle-safe superseding chain for a decision, ordered from
-   * earliest predecessor to latest replacement.
-   */
-  public getDecisionChain(board: Board, decisionId: string): Decision[] {
-    return getDecisionGraphChain(board.decisions, decisionId).nodes;
-  }
-
   public async searchKnowledge(
     boardId?: string,
     query?: string,
@@ -432,19 +426,13 @@ export class KnowledgeService {
 
     const pendingInstructions = board.pendingInstructions.filter(
       (ins) =>
-        (ins.status === "queued" ||
-          ins.status === "delivered" ||
-          ins.status === "failed") &&
+        isPendingInstruction(ins) &&
         (!activeTask || ins.taskId === null || ins.taskId === activeTask.id),
     );
 
     const allActiveAgentRuns = board.agentRuns.filter(
       (run) =>
-        (run.status === "queued" ||
-          run.status === "running" ||
-          run.status === "awaiting_review" ||
-          run.status === "blocked") &&
-        (!activeTask || run.taskId === activeTask.id),
+        isActiveAgentRun(run) && (!activeTask || run.taskId === activeTask.id),
     );
 
     const allRecentActivity = (

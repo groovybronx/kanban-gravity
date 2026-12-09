@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { sortColumns } from "../../shared/defaults.js";
 import type { Board, CardPriority, CardType } from "../../shared/types.js";
 import type { CreateCardInput } from "../hooks/useKanbanApp.js";
 
@@ -51,7 +52,7 @@ export function NewCardModal({
   onClose,
   onCreateCard,
 }: NewCardModalProps) {
-  const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+  const sortedColumns = sortColumns(board.columns);
   const [cardType, setCardType] = useState<CardType>(
     defaultType ?? (defaultColumnId ? "task" : "idea"),
   );

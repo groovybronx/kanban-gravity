@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KanbanStore, KanbanStoreError } from "../src/server/store.js";
+import { ActivityService } from "../src/server/services/ActivityService.js";
+import { CardService } from "../src/server/services/CardService.js";
 
 describe("KanbanStore", () => {
   let tempDir: string;
@@ -60,12 +62,14 @@ describe("KanbanStore", () => {
   });
 
   it("creates, updates, moves, and deletes cards cleanly", async () => {
-    const { card, view: afterCreate } = await store.createCard({
+    const cards = new CardService(store, new ActivityService(store));
+    const { card } = await cards.createCard({
       title: "Implement OAuth refresh",
       description: "Handle token expiry cleanly",
       priority: "high",
       tags: ["auth", "backend"],
     });
+    const afterCreate = await store.getViewPayload();
 
     expect(card.id).toBe("KBG-02");
     expect(card.columnId).toBe("backlog");
@@ -77,7 +81,7 @@ describe("KanbanStore", () => {
     });
     expect(moved.columnId).toBe("develop");
 
-    const { card: updated } = await store.updateCard({
+    const updated = await cards.updateCard({
       cardId: card.id,
       priority: "critical",
       notes: "Verified with unit tests",
@@ -103,12 +107,13 @@ describe("KanbanStore", () => {
   });
 
   it("handles concurrent card creations without corruption", async () => {
+    const cards = new CardService(store, new ActivityService(store));
     await store.getViewPayload();
     await Promise.all([
-      store.createCard({ title: "Card A" }),
-      store.createCard({ title: "Card B" }),
-      store.createCard({ title: "Card C" }),
-      store.createCard({ title: "Card D" }),
+      cards.createCard({ title: "Card A" }),
+      cards.createCard({ title: "Card B" }),
+      cards.createCard({ title: "Card C" }),
+      cards.createCard({ title: "Card D" }),
     ]);
     const finalView = await store.getViewPayload();
     expect(finalView.board.cards).toHaveLength(5);
@@ -205,10 +210,12 @@ describe("KanbanStore", () => {
 
   it("auto-updates cards and emits activity after triggered actions", async () => {
     const store = new KanbanStore(tempDir);
-    const { card: task, view } = await store.createCard({
+    const cards = new CardService(store, new ActivityService(store));
+    const { card: task } = await cards.createCard({
       title: "Run lint check",
       columnId: "backlog",
     });
+    const view = await store.getViewPayload();
     const boardId = view.activeBoardId;
     expect(task.taskStatus).toBe("todo");
 
@@ -264,14 +271,10 @@ describe("KanbanStore", () => {
     expect(taskAfterPass?.blocked).toBe(false);
     expect(taskAfterPass?.blockerReason).toBeNull();
 
-    const { card: idea } = await store.createCard({
+    const { card: idea } = await cards.createCard({
+      type: "idea",
       title: "New plugin idea",
       columnId: "backlog",
-    });
-    await store.update((data) => {
-      const b = store.resolveBoard(data, boardId);
-      const c = b.cards.find((item) => item.id === idea.id);
-      if (c) c.type = "idea";
     });
     expect(idea.ideaStatus).toBe("inbox");
 

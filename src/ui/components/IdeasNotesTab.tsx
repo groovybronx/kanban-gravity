@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { matchesCardQuery } from "../../shared/knowledgeSearch.js";
 import type { Board, Card, CardPriority } from "../../shared/types.js";
 import type {
   ConvertIdeaInput,
@@ -50,14 +51,6 @@ function matchesView(card: Card, view: LibraryView): boolean {
     case "knowledge":
       return false;
   }
-}
-
-function matchesQuery(card: Card, query: string): boolean {
-  if (!query) return true;
-  return [card.id, card.title, card.description, card.notes, ...card.tags]
-    .join(" ")
-    .toLowerCase()
-    .includes(query);
 }
 
 interface ConvertDraft {
@@ -115,7 +108,7 @@ export function IdeasNotesTab({
       showArchived ? c.archivedAt !== null : c.archivedAt === null,
     )
     .filter((c) => matchesView(c, view))
-    .filter((c) => matchesQuery(c, normalizedQuery))
+    .filter((c) => matchesCardQuery(c, normalizedQuery, { includeNotes: true }))
     .filter((c) => tagFilter === "all" || c.tags.includes(tagFilter))
     .filter((c) => !pinnedOnly || c.pinned)
     .filter((c) => !favoritesOnly || c.favorite)

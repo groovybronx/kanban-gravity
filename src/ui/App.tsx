@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { sortColumns } from "../shared/defaults.js";
 import type { AgentTarget, Card, CardType } from "../shared/types.js";
 import { computeNotificationCounts } from "../shared/notifications.js";
 import { ActionsTab } from "./components/ActionsTab.js";
@@ -96,7 +97,7 @@ export function App() {
 
   const handleMoveDirection = async (cardId: string, direction: -1 | 1) => {
     if (!board) return;
-    const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+    const sortedColumns = sortColumns(board.columns);
     const card = board.cards.find((c) => c.id === cardId);
     if (!card) return;
     const currentIdx = sortedColumns.findIndex((c) => c.id === card.columnId);

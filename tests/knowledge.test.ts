@@ -8,6 +8,7 @@ import { ActivityService } from "../src/server/services/ActivityService.js";
 import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
+import { getDecisionGraphChain } from "../src/shared/knowledgeSearch.js";
 import { KanbanStore } from "../src/server/store.js";
 
 describe("P2.2 Advanced Project Knowledge & Search", () => {
@@ -111,9 +112,11 @@ describe("P2.2 Advanced Project Knowledge & Search", () => {
 
     const data = await store.read();
     const board = store.resolveBoard(data);
-    const chain = knowledge.getDecisionChain(board, decB.id);
+    const chain = getDecisionGraphChain(board.decisions, decB.id).nodes;
     expect(chain.map((d) => d.id)).toEqual([decA.id, decB.id, decC.id]);
-    expect(knowledge.getDecisionChain(board, "nonexistent")).toEqual([]);
+    expect(getDecisionGraphChain(board.decisions, "nonexistent").nodes).toEqual(
+      [],
+    );
 
     // Explicit transitive cycle check when replacement is still marked approved
     const decX = await knowledge.proposeDecision({
@@ -328,7 +331,7 @@ describe("P2.2 Advanced Project Knowledge & Search", () => {
 
     const data = await store.read();
     const board = store.resolveBoard(data);
-    const chain = knowledge.getDecisionChain(board, decC.id);
+    const chain = getDecisionGraphChain(board.decisions, decC.id).nodes;
     expect(chain.map((d) => d.id)).toContain(decA.id);
     expect(chain.map((d) => d.id)).toContain(decB.id);
     expect(chain.map((d) => d.id)).toContain(decC.id);
@@ -340,7 +343,10 @@ describe("P2.2 Advanced Project Knowledge & Search", () => {
       if (c) c.supersededById = decA.id;
     });
     const cyclicBoard = store.resolveBoard(await store.read());
-    const cyclicChain = knowledge.getDecisionChain(cyclicBoard, decC.id);
+    const cyclicChain = getDecisionGraphChain(
+      cyclicBoard.decisions,
+      decC.id,
+    ).nodes;
     expect(new Set(cyclicChain.map((d) => d.id)).size).toBe(cyclicChain.length);
 
     // Tight budget keeps newest message over older message and respects exact JSON estimate

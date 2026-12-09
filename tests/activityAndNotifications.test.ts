@@ -140,43 +140,49 @@ describe("Activity filtering & Notification state", () => {
     ).toEqual(["evt-2"]);
   });
 
-  it("filters events via ActivityService.listEvents", async () => {
-    const activity = new ActivityService(repo);
-    await activity.recordEvent({
-      cardId: "KBG-1",
-      eventType: "CardCreated",
-      actor: "user",
-    });
-    await activity.recordEvent({
-      cardId: "KBG-1",
-      eventType: "AgentRunStarted",
-      actor: "session-999",
-    });
-    await activity.recordEvent({
-      cardId: null,
-      eventType: "InstructionDelivered",
-      actor: "bridge",
-    });
-    await activity.recordEvent({
-      cardId: "all",
-      eventType: "CardUpdated",
-      actor: "user",
+  it("filters events via ActivityService.appendEvent and filterActivityEvents", async () => {
+    await repo.update((data) => {
+      const board = repo.resolveBoard(data);
+      ActivityService.appendEvent(board, {
+        cardId: "KBG-1",
+        eventType: "CardCreated",
+        actor: "user",
+      });
+      ActivityService.appendEvent(board, {
+        cardId: "KBG-1",
+        eventType: "AgentRunStarted",
+        actor: "session-999",
+      });
+      ActivityService.appendEvent(board, {
+        cardId: null,
+        eventType: "InstructionDelivered",
+        actor: "bridge",
+      });
+      ActivityService.appendEvent(board, {
+        cardId: "all",
+        eventType: "CardUpdated",
+        actor: "user",
+      });
     });
 
-    const agentEvents = await activity.listEvents(undefined, {
+    const board = repo.resolveBoard(await repo.read());
+    const agentEvents = filterActivityEvents(board.activityEvents, {
+      cardScope: "all",
       actorCategory: "agent",
     });
     expect(agentEvents).toHaveLength(1);
     expect(agentEvents[0]?.eventType).toBe("AgentRunStarted");
 
-    const systemEvents = await activity.listEvents(undefined, {
+    const systemEvents = filterActivityEvents(board.activityEvents, {
+      cardScope: "all",
       actorCategory: "system",
       eventType: "InstructionDelivered",
     });
     expect(systemEvents).toHaveLength(1);
     expect(systemEvents[0]?.actor).toBe("bridge");
 
-    const exactAllCardEvents = await activity.listEvents(undefined, {
+    const exactAllCardEvents = filterActivityEvents(board.activityEvents, {
+      cardScope: "card",
       cardId: "all",
     });
     expect(exactAllCardEvents).toHaveLength(1);

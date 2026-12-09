@@ -169,13 +169,13 @@ describe("V1 Application Services", () => {
       title: "Implement OAuth",
     });
 
-    const run = await agents.startRun({
+    const { run } = await agents.startRunWithTransition({
       taskId: task.id,
       agentSessionId: "session-1",
     });
     expect(run.status).toBe("running");
 
-    const completed = await agents.completeRun({
+    const { run: completed } = await agents.completeRunWithTransition({
       runId: run.id,
       summary: "Implemented OAuth flow",
       touchedFiles: ["src/auth.ts"],
@@ -195,7 +195,9 @@ describe("V1 Application Services", () => {
       "Missing OAUTH_CLIENT_SECRET in env",
     );
 
-    const events = await activity.listEvents(undefined, { cardId: task.id });
+    const events = store
+      .resolveBoard(await store.read())
+      .activityEvents.filter((e) => e.cardId === task.id);
     expect(events.map((e) => e.eventType)).toContain("AgentRunBlocked");
   });
 
@@ -225,7 +227,9 @@ describe("V1 Application Services", () => {
     expect(completed.stageTransition.toColumnId).toBe("test");
     expect(completed.stageTransition.taskStatus).toBe("review");
 
-    const events = await activity.listEvents(undefined, { cardId: task.id });
+    const events = store
+      .resolveBoard(await store.read())
+      .activityEvents.filter((e) => e.cardId === task.id);
     const movedEvents = events.filter((e) => e.eventType === "TaskMoved");
     expect(movedEvents.length).toBeGreaterThanOrEqual(2);
     expect(movedEvents.every((e) => e.actor === "agent")).toBe(true);
@@ -346,7 +350,7 @@ describe("V1 Application Services", () => {
       linkedFiles: ["src/existing.ts"],
     });
 
-    const run = await agents.startRun({
+    const { run } = await agents.startRunWithTransition({
       taskId: task.id,
       summary: "Working on feature",
     });
@@ -361,7 +365,7 @@ describe("V1 Application Services", () => {
     expect(updated.linkedFiles).toEqual(["src/existing.ts", "src/new-a.ts"]);
 
     // completeRun appends any remaining new files without removing earlier ones
-    await agents.completeRun({
+    await agents.completeRunWithTransition({
       runId: run.id,
       summary: "Finished feature",
       touchedFiles: ["src/new-a.ts", "src/new-b.ts"],
@@ -380,8 +384,10 @@ describe("V1 Application Services", () => {
       title: "Capped linked files",
       linkedFiles: Array.from({ length: 28 }, (_, i) => `src/file-${i}.ts`),
     });
-    const cappedRun = await agents.startRun({ taskId: cappedTask.id });
-    await agents.completeRun({
+    const { run: cappedRun } = await agents.startRunWithTransition({
+      taskId: cappedTask.id,
+    });
+    await agents.completeRunWithTransition({
       runId: cappedRun.id,
       summary: "Touched many files",
       touchedFiles: [
@@ -405,8 +411,14 @@ describe("V1 Application Services", () => {
       title: "Bidirectional blocked sync",
     });
 
-    const run1 = await agents.startRun({ taskId: task.id, summary: "Run 1" });
-    const run2 = await agents.startRun({ taskId: task.id, summary: "Run 2" });
+    const { run: run1 } = await agents.startRunWithTransition({
+      taskId: task.id,
+      summary: "Run 1",
+    });
+    const { run: run2 } = await agents.startRunWithTransition({
+      taskId: task.id,
+      summary: "Run 2",
+    });
 
     const blockedRun1 = await agents.updateRun({
       runId: run1.id,
@@ -444,7 +456,9 @@ describe("V1 Application Services", () => {
     expect(card.blocked).toBe(false);
     expect(card.blockerReason).toBeNull();
 
-    const events = await activity.listEvents(undefined, { cardId: task.id });
+    const events = store
+      .resolveBoard(await store.read())
+      .activityEvents.filter((e) => e.cardId === task.id);
     expect(events.some((e) => e.eventType === "AgentRunBlocked")).toBe(true);
   });
 
@@ -454,7 +468,7 @@ describe("V1 Application Services", () => {
       title: "Manual unblock sync",
     });
 
-    const run = await agents.startRun({ taskId: task.id });
+    const { run } = await agents.startRunWithTransition({ taskId: task.id });
     await agents.reportBlocker({
       taskId: task.id,
       runId: run.id,
@@ -476,7 +490,7 @@ describe("V1 Application Services", () => {
     expect(syncedRun.blockerReason).toBeNull();
 
     // Manual block leaves running runs untouched and prevents stage auto-advance
-    const runningRun = await agents.startRun({
+    const { run: runningRun } = await agents.startRunWithTransition({
       taskId: task.id,
       runId: run.id,
     });
@@ -510,7 +524,7 @@ describe("V1 Application Services", () => {
       title: "State machine guards",
     });
 
-    const run = await agents.startRun({ taskId: task.id });
+    const { run } = await agents.startRunWithTransition({ taskId: task.id });
     await agents.updateRun({
       runId: run.id,
       status: "blocked",
@@ -544,7 +558,9 @@ describe("V1 Application Services", () => {
       agents.updateRun({ runId: run.id, summary: "Post-approval edit" }),
     ).rejects.toMatchObject({ code: "INVALID_STATE" });
 
-    const events = await activity.listEvents(undefined, { cardId: task.id });
+    const events = store
+      .resolveBoard(await store.read())
+      .activityEvents.filter((e) => e.cardId === task.id);
     expect(events.some((e) => e.eventType === "AgentRunApproved")).toBe(true);
   });
 
@@ -733,7 +749,9 @@ describe("V1 Application Services", () => {
     });
 
     // Develop -> Test on completeRunWithTransition(awaiting_review)
-    const run1 = await agents.startRun({ taskId: task.id });
+    const { run: run1 } = await agents.startRunWithTransition({
+      taskId: task.id,
+    });
     const completed1 = await agents.completeRunWithTransition({
       runId: run1.id,
       status: "awaiting_review",
@@ -746,8 +764,10 @@ describe("V1 Application Services", () => {
     expect((await cards.getCard(undefined, task.id)).card.columnId).toBe("uat");
 
     // Human approves next run -> UAT -> Deploy
-    const run2 = await agents.startRun({ taskId: task.id });
-    await agents.completeRun({
+    const { run: run2 } = await agents.startRunWithTransition({
+      taskId: task.id,
+    });
+    await agents.completeRunWithTransition({
       runId: run2.id,
       status: "awaiting_review",
       summary: "UAT verified",
@@ -759,8 +779,10 @@ describe("V1 Application Services", () => {
     );
 
     // Human approves final run -> Deploy -> Complete (done)
-    const run3 = await agents.startRun({ taskId: task.id });
-    await agents.completeRun({
+    const { run: run3 } = await agents.startRunWithTransition({
+      taskId: task.id,
+    });
+    await agents.completeRunWithTransition({
       runId: run3.id,
       status: "awaiting_review",
       summary: "Release ready",
@@ -781,7 +803,7 @@ describe("V1 Application Services", () => {
       title: "Simple task",
       columnId: "in_progress",
     });
-    const sRun = await agents.startRun({
+    const { run: sRun } = await agents.startRunWithTransition({
       boardId: simpleBoard.board.id,
       taskId: simpleTask.id,
     });

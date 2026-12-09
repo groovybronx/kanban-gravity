@@ -1,17 +1,11 @@
 import { useMemo, useState, type DragEvent } from "react";
+import { sortColumns } from "../../shared/defaults.js";
+import { matchesCardQuery } from "../../shared/knowledgeSearch.js";
 import type { Board, Card, CardPriority } from "../../shared/types.js";
 import { latestRunByTask, STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
 
 export { latestRunByTask };
-
-function matchesQuery(card: Card, query: string): boolean {
-  if (!query) return true;
-  const haystack = [card.id, card.title, card.description, ...card.tags]
-    .join(" ")
-    .toLowerCase();
-  return haystack.includes(query);
-}
 
 export interface BoardTabProps {
   board: Board;
@@ -49,7 +43,7 @@ export function BoardTab({
     (c) => c.type === "task" && c.archivedAt === null,
   );
   const visibleTasks = boardTasks.filter((c) => {
-    if (!matchesQuery(c, normalizedQuery)) return false;
+    if (!matchesCardQuery(c, normalizedQuery)) return false;
     if (priorityFilter !== "all" && c.priority !== priorityFilter) return false;
     if (blockedOnly && !c.blocked) return false;
     if (activeRunsOnly) {
@@ -64,7 +58,10 @@ export function BoardTab({
     blockedOnly ||
     activeRunsOnly;
 
-  const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+  const sortedColumns = useMemo(
+    () => sortColumns(board.columns),
+    [board.columns],
+  );
 
   const handleDragStart = (e: DragEvent<HTMLElement>, cardId: string) => {
     setDraggedCardId(cardId);

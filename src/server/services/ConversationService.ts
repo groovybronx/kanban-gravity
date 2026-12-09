@@ -5,6 +5,7 @@ import type {
   PendingInstruction,
   PrimitiveMetadata,
 } from "../../shared/types.js";
+import { isPendingInstruction } from "../../shared/notifications.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../store.js";
 import type { ActivityService } from "./ActivityService.js";
@@ -201,12 +202,9 @@ export class ConversationService {
   ): Promise<PendingInstruction[]> {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
-    return board.pendingInstructions.filter((ins) => {
-      if (ins.status === "queued" || ins.status === "failed") {
-        return true;
-      }
-      return includeDelivered && ins.status === "delivered";
-    });
+    return board.pendingInstructions.filter((ins) =>
+      isPendingInstruction(ins, { includeDelivered, includeFailed: true }),
+    );
   }
 
   public async markDelivered(

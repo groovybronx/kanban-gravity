@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createSeedStore, inferColumnRole } from "../../shared/defaults.js";
+import { inferColumnRole } from "../../shared/defaults.js";
+import { createSeedStore } from "../seedDefaults.js";
 import {
   ColumnRoleSchema,
   KanbanStoreSchema,
@@ -315,10 +316,6 @@ export class SqliteRepository implements StoreRepository {
     this.dataDir = path.resolve(dataDir);
     this.dbPath = path.join(this.dataDir, "kanban.db");
     this.busyTimeoutMs = options?.busyTimeoutMs ?? 5000;
-  }
-
-  public getDbPath(): string {
-    return this.dbPath;
   }
 
   public async read(): Promise<KanbanStoreData> {

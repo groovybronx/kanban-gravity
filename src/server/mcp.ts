@@ -8,13 +8,19 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
   BoardPresetSchema,
+  CardLinkedFileSchema,
   CardPrioritySchema,
+  CardTagSchema,
   CardTypeSchema,
   ChecklistItemSchema,
   ColumnSchema,
   DecisionStatusSchema,
   IdeaStatusSchema,
   KnowledgeCategorySchema,
+  MAX_AGENT_RUN_ERROR,
+  MAX_AGENT_RUN_SUMMARY,
+  MAX_CARD_LINKED_FILES,
+  MAX_CARD_TAGS,
   MessageAuthorTypeSchema,
   NoteStatusSchema,
   PrimitiveMetadataSchema,
@@ -22,11 +28,17 @@ import {
   type Board,
   type KanbanViewPayload,
 } from "../shared/types.js";
+import {
+  isActiveAgentRun,
+  isPendingInstruction,
+} from "../shared/notifications.js";
 import { executeShellAction } from "./actionRunner.js";
 import {
+  formatBoardSummaryText,
   formatCardDetailsText,
   formatCardSearchText,
   formatConversationText,
+  formatGitLinkSummaryText,
   formatGitStatusText,
   formatKnowledgeSearchText,
   formatPendingInstructionsText,
@@ -45,52 +57,6 @@ export const APP_RESOURCE_URI = "ui://kanban-gravity/app.html";
 export interface KanbanServerOptions {
   store: KanbanStore;
   resolveAppHtml: () => Promise<string>;
-}
-
-function formatBoardSummaryText(view: KanbanViewPayload): string {
-  const { board } = view;
-  const activeTasks = board.cards.filter(
-    (card) => card.type === "task" && card.archivedAt === null,
-  );
-  const counts = board.columns.map((col) => {
-    const count = activeTasks.filter((card) => card.columnId === col.id).length;
-    return `${col.title}: ${count}`;
-  });
-
-  const activeRunsCount = board.agentRuns.filter(
-    (r) =>
-      r.status === "queued" ||
-      r.status === "running" ||
-      r.status === "awaiting_review" ||
-      r.status === "blocked",
-  ).length;
-  const pendingInstructionsCount = board.pendingInstructions.filter(
-    (ins) => ins.status === "queued" || ins.status === "delivered",
-  ).length;
-
-  const lines = [
-    `Board: ${board.name} (${board.id})`,
-    board.workspacePath
-      ? `Workspace: ${board.workspacePath}`
-      : "Workspace: (not linked)",
-    `Pipeline: ${counts.join(" | ")}`,
-    `Total tasks: ${activeTasks.length} (Total cards: ${board.cards.length}) | Active runs: ${activeRunsCount} | Pending instructions: ${pendingInstructionsCount}`,
-  ];
-
-  if (activeTasks.length > 0) {
-    lines.push("", "Tasks:");
-    for (const col of board.columns) {
-      const colCards = activeTasks
-        .filter((card) => card.columnId === col.id)
-        .sort((a, b) => a.order - b.order);
-      for (const card of colCards) {
-        lines.push(
-          `- [${col.title}] ${card.id}: ${card.title} (${card.priority})`,
-        );
-      }
-    }
-  }
-  return lines.join("\n");
 }
 
 function formatErrorResult(err: unknown): CallToolResult {
@@ -322,13 +288,13 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           "Priority: 'low' | 'medium' (default) | 'high' | 'critical'.",
         ),
         tags: z
-          .array(z.string().trim().min(1).max(32))
-          .max(20)
+          .array(CardTagSchema)
+          .max(MAX_CARD_TAGS)
           .optional()
           .describe("Short lowercase domain tags (e.g. ['mcp', 'security'])."),
         linkedFiles: z
-          .array(z.string().trim().min(1).max(400))
-          .max(50)
+          .array(CardLinkedFileSchema)
+          .max(MAX_CARD_LINKED_FILES)
           .optional()
           .describe("Project-relative file paths relevant to this card."),
         checklist: z
@@ -417,10 +383,10 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         title: z.string().trim().min(1).max(200).optional(),
         description: z.string().max(10000).optional(),
         priority: CardPrioritySchema.optional(),
-        tags: z.array(z.string().trim().min(1).max(32)).max(20).optional(),
+        tags: z.array(CardTagSchema).max(MAX_CARD_TAGS).optional(),
         linkedFiles: z
-          .array(z.string().trim().min(1).max(400))
-          .max(50)
+          .array(CardLinkedFileSchema)
+          .max(MAX_CARD_LINKED_FILES)
           .optional(),
         checklist: z.array(ChecklistItemSchema).max(50).optional(),
         notes: z.string().max(10000).optional(),
@@ -751,17 +717,11 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         const notes = activeCards.filter((c) => c.type === "note");
         const tasks = activeCards.filter((c) => c.type === "task");
         const blockedTasks = tasks.filter((c) => c.blocked);
-        const activeRuns = board.agentRuns.filter(
-          (r) =>
-            r.status === "queued" ||
-            r.status === "running" ||
-            r.status === "awaiting_review",
+        const activeRuns = board.agentRuns.filter((r) =>
+          isActiveAgentRun(r, { includeBlocked: false }),
         );
-        const pendingInstructions = board.pendingInstructions.filter(
-          (ins) =>
-            ins.status === "queued" ||
-            ins.status === "delivered" ||
-            ins.status === "failed",
+        const pendingInstructions = board.pendingInstructions.filter((ins) =>
+          isPendingInstruction(ins),
         );
         const proposedDecisions = board.decisions.filter(
           (d) => d.status === "proposed",
@@ -1514,9 +1474,9 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         boardId: z.string().optional(),
         runId: z.string().min(1),
         status: z.enum(["awaiting_review", "failed"]).optional(),
-        summary: z.string().trim().min(1).max(2000),
+        summary: z.string().trim().min(1).max(MAX_AGENT_RUN_SUMMARY),
         result: z.string().max(10000).nullable().optional(),
-        error: z.string().max(2000).nullable().optional(),
+        error: z.string().max(MAX_AGENT_RUN_ERROR).nullable().optional(),
         touchedFiles: z.array(z.string()).optional(),
         autoAdvance: z.boolean().optional(),
         gitBranch: z.string().max(200).nullable().optional(),
@@ -1667,39 +1627,9 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     async (args) => {
       try {
         const result = await gitService.linkGitToCard(args);
-        if (!result.changed && result.warnings.length === 0) {
-          return okJsonResult(
-            `No Git context changes applied to ${result.card.id}.`,
-            { ...result },
-          );
-        }
-        const parts = [
-          result.changed
-            ? `Updated Git context on ${result.card.id}`
-            : `No Git context changes applied to ${result.card.id}`,
-        ];
-        if (result.linkedBranch) {
-          parts.push(`branch: ${result.linkedBranch}`);
-        } else if (args.branch === null) {
-          parts.push("branch unlinked");
-        }
-        if (result.addedCommits.length > 0) {
-          parts.push(
-            `+${result.addedCommits.length} commit(s): ${result.addedCommits.map((c) => c.shortSha).join(", ")}`,
-          );
-        }
-        if (result.removedCommits.length > 0) {
-          parts.push(
-            `-${result.removedCommits.length} commit(s): ${result.removedCommits.map((c) => c.shortSha).join(", ")}`,
-          );
-        }
-        if (result.addedFiles.length > 0) {
-          parts.push(`+${result.addedFiles.length} file(s)`);
-        }
-        if (result.warnings.length > 0) {
-          parts.push(`warnings: ${result.warnings.join(" | ")}`);
-        }
-        return okJsonResult(parts.join(" · "), { ...result });
+        return okJsonResult(formatGitLinkSummaryText(result, args.branch), {
+          ...result,
+        });
       } catch (err) {
         return formatErrorResult(err);
       }

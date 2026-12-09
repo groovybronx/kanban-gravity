@@ -1,10 +1,16 @@
 import type {
   Card,
   Decision,
+  GitCommitLink,
   GitWorkspaceStatus,
+  KanbanViewPayload,
   Message,
   PendingInstruction,
 } from "../shared/types.js";
+import {
+  isActiveAgentRun,
+  isPendingInstruction,
+} from "../shared/notifications.js";
 import type { SearchKnowledgeResult } from "../shared/knowledgeSearch.js";
 import type { ProjectContextBundle } from "./services/KnowledgeService.js";
 
@@ -310,4 +316,92 @@ export function formatGitStatusText(status: GitWorkspaceStatus): string {
   }
 
   return lines.join("\n");
+}
+
+/** Format a concise board overview summary for MCP tool text output. */
+export function formatBoardSummaryText(view: KanbanViewPayload): string {
+  const { board } = view;
+  const activeTasks = board.cards.filter(
+    (card) => card.type === "task" && card.archivedAt === null,
+  );
+  const counts = board.columns.map((col) => {
+    const count = activeTasks.filter((card) => card.columnId === col.id).length;
+    return `${col.title}: ${count}`;
+  });
+
+  const activeRunsCount = board.agentRuns.filter((run) =>
+    isActiveAgentRun(run),
+  ).length;
+  const pendingInstructionsCount = board.pendingInstructions.filter((ins) =>
+    isPendingInstruction(ins, { includeDelivered: true, includeFailed: false }),
+  ).length;
+
+  const lines = [
+    `Board: ${board.name} (${board.id})`,
+    board.workspacePath
+      ? `Workspace: ${board.workspacePath}`
+      : "Workspace: (not linked)",
+    `Pipeline: ${counts.join(" | ")}`,
+    `Total tasks: ${activeTasks.length} (Total cards: ${board.cards.length}) | Active runs: ${activeRunsCount} | Pending instructions: ${pendingInstructionsCount}`,
+  ];
+
+  if (activeTasks.length > 0) {
+    lines.push("", "Tasks:");
+    for (const col of board.columns) {
+      const colCards = activeTasks
+        .filter((card) => card.columnId === col.id)
+        .sort((a, b) => a.order - b.order);
+      for (const card of colCards) {
+        lines.push(
+          `- [${col.title}] ${card.id}: ${card.title} (${card.priority})`,
+        );
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Format the result of linking Git metadata to a card for MCP text output. */
+export function formatGitLinkSummaryText(
+  result: {
+    changed: boolean;
+    card: { id: string };
+    linkedBranch: string | null;
+    addedCommits: GitCommitLink[];
+    removedCommits: GitCommitLink[];
+    addedFiles: string[];
+    warnings: string[];
+  },
+  requestedBranch?: string | null,
+): string {
+  if (!result.changed && result.warnings.length === 0) {
+    return `No Git context changes applied to ${result.card.id}.`;
+  }
+  const parts = [
+    result.changed
+      ? `Updated Git context on ${result.card.id}`
+      : `No Git context changes applied to ${result.card.id}`,
+  ];
+  if (result.linkedBranch) {
+    parts.push(`branch: ${result.linkedBranch}`);
+  } else if (requestedBranch === null) {
+    parts.push("branch unlinked");
+  }
+  if (result.addedCommits.length > 0) {
+    parts.push(
+      `+${result.addedCommits.length} commit(s): ${result.addedCommits.map((c) => c.shortSha).join(", ")}`,
+    );
+  }
+  if (result.removedCommits.length > 0) {
+    parts.push(
+      `-${result.removedCommits.length} commit(s): ${result.removedCommits.map((c) => c.shortSha).join(", ")}`,
+    );
+  }
+  if (result.addedFiles.length > 0) {
+    parts.push(`+${result.addedFiles.length} file(s)`);
+  }
+  if (result.warnings.length > 0) {
+    parts.push(`warnings: ${result.warnings.join(" | ")}`);
+  }
+  return parts.join(" · ");
 }

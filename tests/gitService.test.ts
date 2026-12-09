@@ -11,7 +11,7 @@ import { AgentService } from "../src/server/services/AgentService.js";
 import { CardService } from "../src/server/services/CardService.js";
 import { GitService } from "../src/server/services/GitService.js";
 import { KanbanStore } from "../src/server/store.js";
-import { createSeedStore } from "../src/shared/defaults.js";
+import { createSeedStore } from "../src/server/seedDefaults.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -162,7 +162,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
       type: "task",
       title: "Implement Git linking",
     });
-    const run = await agentService.startRun({
+    const { run } = await agentService.startRunWithTransition({
       taskId: task.id,
       summary: "Working on GitService",
     });
@@ -191,7 +191,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     expect(card.gitCommits).toHaveLength(2);
     expect(card.linkedFiles).toContain("dirty.ts");
 
-    const completed = await agentService.completeRun({
+    const { run: completed } = await agentService.completeRunWithTransition({
       runId: run.id,
       summary: "Finished",
     });
@@ -354,7 +354,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
         type: "task",
         title: "SQLite Git migration check",
       });
-      const run = await migratedAgentService.startRun({
+      const { run } = await migratedAgentService.startRunWithTransition({
         taskId: task.id,
         gitBranch: "main",
         gitCommitSha: sha,
@@ -411,7 +411,9 @@ describe("GitService & Git persistence (DDD-10)", () => {
     });
 
     // AgentRun on detached HEAD must not pollute card.gitBranch
-    const run = await agentService.startRun({ taskId: task.id });
+    const { run } = await agentService.startRunWithTransition({
+      taskId: task.id,
+    });
     expect(run.gitCommitSha).toBe(firstSha);
     const afterRunCard = (await cardService.getCard(undefined, task.id)).card;
     expect(afterRunCard.gitBranch).toBeNull();
@@ -593,7 +595,9 @@ describe("GitService & Git persistence (DDD-10)", () => {
     });
 
     // Start run on feat/start-branch, then switch to feat/end-branch before completion
-    const run = await agentService.startRun({ taskId: task.id });
+    const { run } = await agentService.startRunWithTransition({
+      taskId: task.id,
+    });
     expect(run.gitBranch).toBe("feat/start-branch");
     expect(run.gitCommitSha).toBe(secondSha);
 
@@ -603,7 +607,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     await git(repoDir, ["commit", "-m", "feat: b"]);
     const thirdSha = await git(repoDir, ["rev-parse", "HEAD"]);
 
-    const completed = await agentService.completeRun({
+    const { run: completed } = await agentService.completeRunWithTransition({
       runId: run.id,
       summary: "Done on end branch",
     });
@@ -649,13 +653,17 @@ describe("GitService & Git persistence (DDD-10)", () => {
     // Long (>200 char) branch name must not break AgentRun creation
     const longBranch = `feat/${"x".repeat(210)}`;
     await git(repoDir, ["checkout", "-b", longBranch]);
-    const longRun = await agentService.startRun({ taskId: task.id });
+    const { run: longRun } = await agentService.startRunWithTransition({
+      taskId: task.id,
+    });
     expect(longRun.gitBranch).toBeNull();
     expect(longRun.gitCommitSha).toBe(thirdSha);
 
     // Detached HEAD must store null branch on AgentRun
     await git(repoDir, ["checkout", "--detach", firstSha]);
-    const detachedRun = await agentService.startRun({ taskId: task.id });
+    const { run: detachedRun } = await agentService.startRunWithTransition({
+      taskId: task.id,
+    });
     expect(detachedRun.gitBranch).toBeNull();
     expect(detachedRun.gitCommitSha).toBe(firstSha);
   });

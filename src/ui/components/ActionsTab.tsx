@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
-import { inferColumnRole } from "../../shared/defaults.js";
+import { inferColumnRole, sortColumns } from "../../shared/defaults.js";
 import type {
   AgentTarget,
   Board,
@@ -64,7 +64,7 @@ export function ActionsTab({
   initialEditingColumnId,
   onSaveColumns,
 }: ActionsTabProps) {
-  const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
+  const sortedColumns = sortColumns(board.columns);
   const [editingId, setEditingId] = useState<string | null>(
     initialEditingColumnId,
   );

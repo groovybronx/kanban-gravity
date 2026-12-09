@@ -2,14 +2,17 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  inferColumnRole,
+  inferTaskStatusFromColumnId,
+  normalizeCardOrders,
+} from "../shared/defaults.js";
+import {
   createDefaultCardFields,
   createPresetColumns,
   createSeedStore,
   deriveKeyPrefix,
-  inferColumnRole,
-  inferTaskStatusFromColumnId,
-} from "../shared/defaults.js";
-import { formatCardId } from "../shared/template.js";
+} from "./seedDefaults.js";
+import { ActivityService } from "./services/ActivityService.js";
 import { writeRotatedBackup } from "./migrations/jsonToSqlite.js";
 import { moveTaskCardInBoard } from "./services/taskStageTransition.js";
 import {
@@ -23,8 +26,6 @@ import {
   type BoardPreset,
   type BoardSummary,
   type Card,
-  type CardPriority,
-  type ChecklistItem,
   type Column,
   type KanbanStoreData,
   type KanbanStoreV1Data,
@@ -59,30 +60,6 @@ export interface UpdateBoardInput {
   description?: string;
   workspacePath?: string | null;
   keyPrefix?: string;
-}
-
-export interface CreateCardInput {
-  boardId?: string;
-  columnId?: string;
-  title: string;
-  description?: string;
-  priority?: CardPriority;
-  tags?: string[];
-  linkedFiles?: string[];
-  checklist?: ChecklistItem[];
-  notes?: string;
-}
-
-export interface UpdateCardInput {
-  boardId?: string;
-  cardId: string;
-  title?: string;
-  description?: string;
-  priority?: CardPriority;
-  tags?: string[];
-  linkedFiles?: string[];
-  checklist?: ChecklistItem[];
-  notes?: string;
 }
 
 export interface MoveCardInput {
@@ -129,15 +106,6 @@ function normalizeColumnOrders(columns: Column[]): Column[] {
   return [...columns]
     .sort((a, b) => a.order - b.order)
     .map((column, idx) => ({ ...column, order: idx }));
-}
-
-function normalizeCardOrders(cards: Card[], columnId: string): void {
-  const columnCards = cards
-    .filter((card) => card.columnId === columnId)
-    .sort((a, b) => a.order - b.order);
-  columnCards.forEach((card, index) => {
-    card.order = index;
-  });
 }
 
 export function migrateV1ToV2(v1: KanbanStoreV1Data): KanbanStoreData {
@@ -211,9 +179,6 @@ export class KanbanStore implements StoreRepository {
   ): Promise<T> {
     if (this.backend?.updateIfChanged) {
       return this.backend.updateIfChanged(mutator);
-    }
-    if (this.backend) {
-      return this.backend.update(async (data) => (await mutator(data)).value);
     }
     return this.enqueue(async () => {
       const data = await this.readOrSeed();
@@ -310,7 +275,8 @@ export class KanbanStore implements StoreRepository {
               .join("; ")}`,
           );
         }
-        await this.writeBackupIfMissing(raw);
+        await fs.mkdir(this.dataDir, { recursive: true });
+        await writeRotatedBackup(this.v1BackupPath, raw);
         const migrated = migrateV1ToV2(validatedV1.data);
         await this.writeAtomically(migrated);
         return migrated;
@@ -334,11 +300,6 @@ export class KanbanStore implements StoreRepository {
       }
       throw err;
     }
-  }
-
-  private async writeBackupIfMissing(rawV1Json: string): Promise<void> {
-    await fs.mkdir(this.dataDir, { recursive: true });
-    await writeRotatedBackup(this.v1BackupPath, rawV1Json);
   }
 
   private async writeAtomically(data: KanbanStoreData): Promise<void> {
@@ -580,125 +541,6 @@ export class KanbanStore implements StoreRepository {
     });
   }
 
-  public async createCard(
-    input: CreateCardInput,
-  ): Promise<{ card: Card; view: KanbanViewPayload }> {
-    return this.update((data) => {
-      const board = this.resolveBoard(data, input.boardId);
-      const sortedColumns = normalizeColumnOrders(board.columns);
-      const targetColumn = input.columnId
-        ? sortedColumns.find((col) => col.id === input.columnId)
-        : sortedColumns[0];
-
-      if (!targetColumn) {
-        throw new KanbanStoreError(
-          "COLUMN_NOT_FOUND",
-          `Column "${input.columnId ?? "default"}" not found in board "${board.name}".`,
-        );
-      }
-
-      const trimmedTitle = input.title.trim();
-      if (!trimmedTitle) {
-        throw new KanbanStoreError(
-          "INVALID_INPUT",
-          "Card title cannot be empty.",
-        );
-      }
-
-      const now = new Date().toISOString();
-      const existingInColumn = board.cards.filter(
-        (c) => c.columnId === targetColumn.id,
-      );
-      const cardId = formatCardId(board.keyPrefix, board.nextCardNumber);
-      board.nextCardNumber += 1;
-
-      const card: Card = createDefaultCardFields({
-        id: cardId,
-        type: "task",
-        columnId: targetColumn.id,
-        order: existingInColumn.length,
-        title: trimmedTitle,
-        description: input.description?.trim() ?? "",
-        priority: input.priority ?? "medium",
-        tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
-        linkedFiles: (input.linkedFiles ?? [])
-          .map((f) => f.trim())
-          .filter(Boolean),
-        checklist: input.checklist ?? [],
-        notes: input.notes?.trim() ?? "",
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      board.cards.push(card);
-      board.updatedAt = now;
-      return { card, view: this.buildViewPayload(data, board) };
-    });
-  }
-
-  public async updateCard(
-    input: UpdateCardInput,
-  ): Promise<{ card: Card; view: KanbanViewPayload }> {
-    return this.update((data) => {
-      const board = this.resolveBoard(data, input.boardId);
-      const card = board.cards.find((c) => c.id === input.cardId);
-      if (!card) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Card "${input.cardId}" not found in board "${board.name}".`,
-        );
-      }
-      if (card.type !== "task") {
-        throw new KanbanStoreError(
-          "INVALID_CARD_TYPE",
-          `Only task cards can be moved across Kanban columns (got "${card.type}").`,
-        );
-      }
-      if (card.archivedAt !== null) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Archived task "${card.id}" cannot be moved.`,
-        );
-      }
-
-      if (input.title !== undefined) {
-        const trimmed = input.title.trim();
-        if (!trimmed) {
-          throw new KanbanStoreError(
-            "INVALID_INPUT",
-            "Card title cannot be empty.",
-          );
-        }
-        card.title = trimmed;
-      }
-      if (input.description !== undefined) {
-        card.description = input.description;
-      }
-      if (input.priority !== undefined) {
-        card.priority = input.priority;
-      }
-      if (input.tags !== undefined) {
-        card.tags = input.tags.map((t) => t.trim()).filter(Boolean);
-      }
-      if (input.linkedFiles !== undefined) {
-        card.linkedFiles = input.linkedFiles
-          .map((f) => f.trim())
-          .filter(Boolean);
-      }
-      if (input.checklist !== undefined) {
-        card.checklist = input.checklist;
-      }
-      if (input.notes !== undefined) {
-        card.notes = input.notes;
-      }
-
-      const now = new Date().toISOString();
-      card.updatedAt = now;
-      board.updatedAt = now;
-      return { card, view: this.buildViewPayload(data, board) };
-    });
-  }
-
   public async moveCard(
     input: MoveCardInput,
   ): Promise<{ card: Card; view: KanbanViewPayload }> {
@@ -842,23 +684,21 @@ export class KanbanStore implements StoreRepository {
         card.updatedAt = now;
       }
 
-      board.activityEvents.unshift({
-        id: `evt-${crypto.randomBytes(6).toString("hex")}`,
-        projectId: board.id,
-        cardId: card.id,
-        eventType: "CardUpdated",
-        actor: input.actionKind === "agent_prompt" ? "user" : "system",
-        payload: {
-          actionId: run.id,
-          actionKind: input.actionKind,
-          actionLabel: input.actionLabel,
-          status: input.status,
+      ActivityService.appendEvent(
+        board,
+        {
+          cardId: card.id,
+          eventType: "CardUpdated",
+          actor: input.actionKind === "agent_prompt" ? "user" : "system",
+          payload: {
+            actionId: run.id,
+            actionKind: input.actionKind,
+            actionLabel: input.actionLabel,
+            status: input.status,
+          },
         },
-        createdAt: now,
-      });
-      if (board.activityEvents.length > 1000) {
-        board.activityEvents.length = 1000;
-      }
+        now,
+      );
 
       board.updatedAt = now;
       return { run, view: this.buildViewPayload(data, board) };

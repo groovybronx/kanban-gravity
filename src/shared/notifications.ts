@@ -1,4 +1,35 @@
-import type { AgentRun, Board, Card } from "./types.js";
+import type { AgentRun, Board, Card, PendingInstruction } from "./types.js";
+
+/** Return whether an agent run is still active (not approved or failed). */
+export function isActiveAgentRun(
+  run: Pick<AgentRun, "status">,
+  options: { includeBlocked?: boolean } = {},
+): boolean {
+  const { includeBlocked = true } = options;
+  if (
+    run.status === "queued" ||
+    run.status === "running" ||
+    run.status === "awaiting_review"
+  ) {
+    return true;
+  }
+  return includeBlocked && run.status === "blocked";
+}
+
+/** Return whether an instruction is still pending delivery or acknowledgement. */
+export function isPendingInstruction(
+  instruction: Pick<PendingInstruction, "status">,
+  options: { includeDelivered?: boolean; includeFailed?: boolean } = {},
+): boolean {
+  const { includeDelivered = true, includeFailed = true } = options;
+  if (instruction.status === "queued") {
+    return true;
+  }
+  if (includeDelivered && instruction.status === "delivered") {
+    return true;
+  }
+  return includeFailed && instruction.status === "failed";
+}
 
 export interface NotificationCounts {
   awaitingReviewRuns: number;
@@ -57,8 +88,8 @@ export function computeNotificationCounts(board: Board): NotificationCounts {
     (ins) => ins.status === "failed",
   ).length;
 
-  const pendingInstructions = board.pendingInstructions.filter(
-    (ins) => ins.status === "queued" || ins.status === "failed",
+  const pendingInstructions = board.pendingInstructions.filter((ins) =>
+    isPendingInstruction(ins, { includeDelivered: false, includeFailed: true }),
   ).length;
 
   const blockedTotal = blockedTaskIds.size;

@@ -159,6 +159,20 @@ export const GitWorkspaceStatusSchema = z.object({
 });
 export type GitWorkspaceStatus = z.infer<typeof GitWorkspaceStatusSchema>;
 
+export const MAX_CARD_TAGS = 20;
+export const MAX_CARD_TAG_LENGTH = 40;
+export const MAX_CARD_LINKED_FILES = 30;
+export const MAX_LINKED_FILE_PATH_LENGTH = 500;
+export const MAX_AGENT_RUN_SUMMARY = 5000;
+export const MAX_AGENT_RUN_ERROR = 5000;
+
+export const CardTagSchema = z.string().trim().min(1).max(MAX_CARD_TAG_LENGTH);
+export const CardLinkedFileSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_LINKED_FILE_PATH_LENGTH);
+
 export const CardSchema = z.object({
   id: z.string().trim().min(1).max(64),
   type: CardTypeSchema.default("task"),
@@ -167,10 +181,13 @@ export const CardSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().max(10000).default(""),
   priority: CardPrioritySchema.default("medium"),
-  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  tags: z.array(CardTagSchema).max(MAX_CARD_TAGS).default([]),
   category: z.string().trim().max(60).nullable().default(null),
   linkedCardIds: z.array(z.string().trim().min(1).max(64)).max(50).default([]),
-  linkedFiles: z.array(z.string().trim().min(1).max(500)).max(30).default([]),
+  linkedFiles: z
+    .array(CardLinkedFileSchema)
+    .max(MAX_CARD_LINKED_FILES)
+    .default([]),
   checklist: z.array(ChecklistItemSchema).max(50).default([]),
   notes: z.string().max(10000).default(""),
   // Idea-specific fields
@@ -297,11 +314,11 @@ export const AgentRunSchema = z.object({
   status: AgentRunStatusSchema.default("queued"),
   startedAt: z.string().datetime(),
   completedAt: z.string().datetime().nullable().default(null),
-  summary: z.string().max(5000).default(""),
+  summary: z.string().max(MAX_AGENT_RUN_SUMMARY).default(""),
   result: z.string().max(10000).nullable().default(null),
-  error: z.string().max(5000).nullable().default(null),
+  error: z.string().max(MAX_AGENT_RUN_ERROR).nullable().default(null),
   blockerReason: z.string().max(2000).nullable().default(null),
-  touchedFiles: z.array(z.string().trim().min(1).max(500)).max(100).default([]),
+  touchedFiles: z.array(CardLinkedFileSchema).max(100).default([]),
   gitBranch: z.string().trim().max(200).nullable().default(null),
   gitCommitSha: z.string().trim().max(64).nullable().default(null),
   conversationId: z.string().trim().nullable().default(null),

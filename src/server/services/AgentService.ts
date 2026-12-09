@@ -207,11 +207,6 @@ export class AgentService {
     }
   }
 
-  public async startRun(input: StartAgentRunInput): Promise<AgentRun> {
-    const { run } = await this.startRunWithTransition(input);
-    return run;
-  }
-
   public async startRunWithTransition(
     input: StartAgentRunInput,
   ): Promise<{ run: AgentRun; stageTransition: StageTransitionResult }> {
@@ -517,11 +512,6 @@ export class AgentService {
       board.updatedAt = now;
       return run;
     });
-  }
-
-  public async completeRun(input: CompleteAgentRunInput): Promise<AgentRun> {
-    const { run } = await this.completeRunWithTransition(input);
-    return run;
   }
 
   public async completeRunWithTransition(

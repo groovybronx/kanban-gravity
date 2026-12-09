@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDefaultColumns } from "../src/shared/defaults.js";
+import { createDefaultColumns } from "../src/server/seedDefaults.js";
 import { formatCardId, renderActionTemplate } from "../src/shared/template.js";
 
 describe("renderActionTemplate", () => {
