@@ -1,6 +1,7 @@
 import {
   getActiveBlockedRuns,
   getActiveBlockedTasks,
+  getActiveTasks,
 } from "../../shared/notifications.js";
 import type { ActivityEvent, AgentRun, Board } from "../../shared/types.js";
 import { AGENT_RUN_BADGE, formatRelativeTime } from "../theme.js";
@@ -48,9 +49,7 @@ export function OverviewTab({
   onApproveRun,
   onFailRun,
 }: OverviewTabProps) {
-  const tasks = board.cards.filter(
-    (c) => c.type === "task" && c.archivedAt === null,
-  );
+  const tasks = getActiveTasks(board);
   const doneCount = tasks.filter((c) => c.taskStatus === "done").length;
   const progressPct =
     tasks.length === 0 ? 0 : Math.round((doneCount / tasks.length) * 100);

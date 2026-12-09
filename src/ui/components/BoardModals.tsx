@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { sortColumns } from "../../shared/defaults.js";
+import { parseTagInput, sortColumns } from "../../shared/defaults.js";
 import type { Board, CardPriority, CardType } from "../../shared/types.js";
 import type { CreateCardInput } from "../hooks/useKanbanApp.js";
 import { PRIORITY_TOKENS } from "../theme.js";
@@ -48,10 +48,7 @@ export function NewCardModal({
     e.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) return;
-    const tags = tagsText
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
+    const tags = parseTagInput(tagsText);
     const res = await onCreateCard({
       type: cardType,
       ...(cardType === "task" ? { columnId } : {}),

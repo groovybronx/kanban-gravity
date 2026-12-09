@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { parseTagInput } from "../../shared/defaults.js";
 import { getDecisionGraphChain } from "../../shared/knowledgeSearch.js";
 import type {
   Board,
@@ -201,10 +202,7 @@ export function KnowledgePanel({
     e.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
-    const tags = tagsText
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
+    const tags = parseTagInput(tagsText);
     const res = await onProposeDecision({
       title: trimmedTitle,
       description: description.trim(),
