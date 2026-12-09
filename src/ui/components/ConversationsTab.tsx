@@ -11,11 +11,12 @@ import type {
 } from "../hooks/useKanbanApp.js";
 import { useDeadlineClock } from "../hooks/useDeadlineClock.js";
 import {
-  AUTHOR_BADGE,
   formatRelativeTime,
   formatRetryCooldown,
   INSTRUCTION_BADGE,
 } from "../theme.js";
+import { InstructionRetryActions } from "./InstructionRetryActions.js";
+import { MessageList } from "./MessageList.js";
 
 export interface ConversationsTabProps {
   board: Board;
@@ -335,33 +336,17 @@ export function ConversationsTab({
               )}
             </div>
 
-            <div className="kg-message-list">
-              {threadMessages.length === 0 ? (
-                <div className="kg-muted kg-empty-inline">
-                  No messages in this thread yet. Start the conversation below.
+            <MessageList
+              messages={threadMessages}
+              emptyContent={
+                <div className="kg-message-list">
+                  <div className="kg-muted kg-empty-inline">
+                    No messages in this thread yet. Start the conversation
+                    below.
+                  </div>
                 </div>
-              ) : (
-                threadMessages.map((msg) => {
-                  const badge = AUTHOR_BADGE[msg.authorType];
-                  return (
-                    <article
-                      key={msg.id}
-                      className={`kg-message kg-message-${msg.authorType}`}
-                    >
-                      <div className="kg-message-meta">
-                        <span className={`chip ${badge.chipClass}`}>
-                          {badge.label}
-                        </span>
-                        <span className="kg-muted">
-                          {formatRelativeTime(msg.createdAt)}
-                        </span>
-                      </div>
-                      <div className="kg-message-body">{msg.content}</div>
-                    </article>
-                  );
-                })
-              )}
-            </div>
+              }
+            />
 
             <form className="kg-composer" onSubmit={handleSendMessage}>
               <textarea
@@ -540,41 +525,14 @@ export function ConversationsTab({
                       )}
                     </div>
                     <div className="kg-card-moves">
-                      {(ins.status === "queued" || ins.status === "failed") && (
-                        <>
-                          <button
-                            type="button"
-                            className="kg-btn kg-btn-sm"
-                            disabled={isMutating}
-                            onClick={() => onRetryInstruction(ins.id)}
-                          >
-                            Retry delivery
-                          </button>
-                          {cooldown.isCoolingDown && (
-                            <button
-                              type="button"
-                              className="kg-btn kg-btn-sm"
-                              disabled={isMutating}
-                              onClick={() =>
-                                onRetryInstruction(ins.id, { force: true })
-                              }
-                            >
-                              Force retry
-                            </button>
-                          )}
-                        </>
-                      )}
-                      {(ins.status === "queued" ||
-                        ins.status === "delivered") && (
-                        <button
-                          type="button"
-                          className="kg-btn kg-btn-sm"
-                          disabled={isMutating}
-                          onClick={() => onAcknowledgeInstruction(ins.id)}
-                        >
-                          Mark acknowledged
-                        </button>
-                      )}
+                      <InstructionRetryActions
+                        instruction={ins}
+                        isCoolingDown={cooldown.isCoolingDown}
+                        disabled={isMutating}
+                        retryLabel="Retry delivery"
+                        onRetry={onRetryInstruction}
+                        onAcknowledge={onAcknowledgeInstruction}
+                      />
                     </div>
                   </div>
                   <p className="kg-instruction-content">{ins.content}</p>

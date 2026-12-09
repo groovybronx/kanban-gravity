@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type ActivityActorCategory,
   type ActivityCardScope,
@@ -10,7 +10,11 @@ import {
   ActivityEventTypeSchema,
   type Board,
 } from "../../shared/types.js";
-import { formatRelativeTime, STAGE_COLORS } from "../theme.js";
+import {
+  formatRelativeTime,
+  getStageAccentStyle,
+  STAGE_COLORS,
+} from "../theme.js";
 
 export type ActivitySource = "events" | "actions";
 
@@ -216,11 +220,7 @@ export function ActivityTimelineTab({
                   ? `exit ${run.exitCode}`
                   : run.status;
 
-              const style = {
-                "--accent-color": accent.hex,
-                "--accent-glow": accent.glow,
-                cursor: "default",
-              } as CSSProperties;
+              const style = getStageAccentStyle(accent, { cursor: "default" });
 
               const cardExists = board.cards.some((c) => c.id === run.cardId);
 

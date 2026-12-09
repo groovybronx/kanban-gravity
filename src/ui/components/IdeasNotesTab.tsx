@@ -6,7 +6,7 @@ import type {
   ProposeDecisionInput,
   UpdateCardInput,
 } from "../hooks/useKanbanApp.js";
-import { formatRelativeTime } from "../theme.js";
+import { formatRelativeTime, PRIORITY_TOKENS } from "../theme.js";
 import { KnowledgePanel } from "./KnowledgePanel.js";
 
 type LibraryView = "inbox" | "all" | "idea" | "note" | "knowledge";
@@ -414,10 +414,13 @@ export function IdeasNotesTab({
                             })
                           }
                         >
-                          <option value="critical">Critical</option>
-                          <option value="high">High</option>
-                          <option value="medium">Medium</option>
-                          <option value="low">Low</option>
+                          {(Object.keys(PRIORITY_TOKENS) as CardPriority[]).map(
+                            (p) => (
+                              <option key={p} value={p}>
+                                {PRIORITY_TOKENS[p].label}
+                              </option>
+                            ),
+                          )}
                         </select>
                         <button
                           type="button"

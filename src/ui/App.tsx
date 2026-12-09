@@ -68,6 +68,10 @@ export function App() {
     }
     return { taskCount: tasks, libraryCount: library };
   }, [board]);
+  const notices = useMemo(
+    () => (board ? computeNotificationCounts(board) : null),
+    [board],
+  );
   const selectedCard =
     board && selectedCardId
       ? (board.cards.find((c) => c.id === selectedCardId) ?? null)
@@ -293,8 +297,7 @@ export function App() {
               >
                 Ideas &amp; Notes{" "}
                 <span className="kg-tab-count">
-                  {libraryCount +
-                    computeNotificationCounts(board).proposedDecisions}
+                  {libraryCount + (notices?.proposedDecisions ?? 0)}
                 </span>
               </button>
               <button
@@ -303,66 +306,62 @@ export function App() {
                 onClick={() => setNavTarget({ tab: "conversations" })}
               >
                 Conversations
-                {computeNotificationCounts(board).pendingInstructions > 0 && (
+                {notices && notices.pendingInstructions > 0 && (
                   <span className="kg-tab-count kg-badge-amber">
-                    {computeNotificationCounts(board).pendingInstructions}
+                    {notices.pendingInstructions}
                   </span>
                 )}
               </button>
             </nav>
-            {(() => {
-              const notices = computeNotificationCounts(board);
-              if (notices.totalAttention === 0) return null;
-              return (
-                <div
-                  className="kg-attention-bar"
-                  aria-label="In-app notifications"
-                >
-                  {notices.awaitingReviewRuns > 0 && (
-                    <button
-                      type="button"
-                      className="chip chip-amber kg-attention-badge"
-                      onClick={() => setNavTarget({ tab: "overview" })}
-                    >
-                      {notices.awaitingReviewRuns} awaiting review
-                    </button>
-                  )}
-                  {notices.blockedTotal > 0 && (
-                    <button
-                      type="button"
-                      className="chip chip-rose kg-attention-badge"
-                      onClick={() => setNavTarget({ tab: "overview" })}
-                    >
-                      {notices.blockedTotal} blocked
-                    </button>
-                  )}
-                  {notices.proposedDecisions > 0 && (
-                    <button
-                      type="button"
-                      className="chip chip-violet kg-attention-badge"
-                      onClick={() =>
-                        setNavTarget({ tab: "ideas", subTab: "knowledge" })
-                      }
-                    >
-                      {notices.proposedDecisions} proposed
-                    </button>
-                  )}
-                  {notices.pendingInstructions > 0 && (
-                    <button
-                      type="button"
-                      className={`chip ${notices.failedInstructions > 0 ? "chip-rose" : "chip-amber"} kg-attention-badge`}
-                      onClick={() => setNavTarget({ tab: "conversations" })}
-                    >
-                      {notices.pendingInstructions} pending instruction
-                      {notices.pendingInstructions === 1 ? "" : "s"}
-                      {notices.failedInstructions > 0
-                        ? ` (${notices.failedInstructions} failed)`
-                        : ""}
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
+            {notices && notices.totalAttention > 0 && (
+              <div
+                className="kg-attention-bar"
+                aria-label="In-app notifications"
+              >
+                {notices.awaitingReviewRuns > 0 && (
+                  <button
+                    type="button"
+                    className="chip chip-amber kg-attention-badge"
+                    onClick={() => setNavTarget({ tab: "overview" })}
+                  >
+                    {notices.awaitingReviewRuns} awaiting review
+                  </button>
+                )}
+                {notices.blockedTotal > 0 && (
+                  <button
+                    type="button"
+                    className="chip chip-rose kg-attention-badge"
+                    onClick={() => setNavTarget({ tab: "overview" })}
+                  >
+                    {notices.blockedTotal} blocked
+                  </button>
+                )}
+                {notices.proposedDecisions > 0 && (
+                  <button
+                    type="button"
+                    className="chip chip-violet kg-attention-badge"
+                    onClick={() =>
+                      setNavTarget({ tab: "ideas", subTab: "knowledge" })
+                    }
+                  >
+                    {notices.proposedDecisions} proposed
+                  </button>
+                )}
+                {notices.pendingInstructions > 0 && (
+                  <button
+                    type="button"
+                    className={`chip ${notices.failedInstructions > 0 ? "chip-rose" : "chip-amber"} kg-attention-badge`}
+                    onClick={() => setNavTarget({ tab: "conversations" })}
+                  >
+                    {notices.pendingInstructions} pending instruction
+                    {notices.pendingInstructions === 1 ? "" : "s"}
+                    {notices.failedInstructions > 0
+                      ? ` (${notices.failedInstructions} failed)`
+                      : ""}
+                  </button>
+                )}
+              </div>
+            )}
           </header>
 
           <main className="kg-main">
