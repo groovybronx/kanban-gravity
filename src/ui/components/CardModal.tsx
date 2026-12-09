@@ -32,6 +32,151 @@ import {
   STAGE_COLORS,
 } from "../theme.js";
 
+export type CardDraftField =
+  | "title"
+  | "description"
+  | "priority"
+  | "tagsText"
+  | "notes"
+  | "taskStatus"
+  | "ideaStatus"
+  | "pinned"
+  | "favorite"
+  | "blockedUnit";
+
+export interface CardDraftState {
+  title: string;
+  description: string;
+  priority: CardPriority;
+  tagsText: string;
+  notes: string;
+  taskStatus: TaskStatus;
+  ideaStatus: IdeaStatus;
+  pinned: boolean;
+  favorite: boolean;
+  blocked: boolean;
+  blockerReason: string;
+}
+
+export function createInitialCardDraft(card: Card): CardDraftState {
+  return {
+    title: card.title,
+    description: card.description,
+    priority: card.priority,
+    tagsText: card.tags.join(", "),
+    notes: card.notes,
+    taskStatus: card.taskStatus,
+    ideaStatus: card.ideaStatus,
+    pinned: card.pinned,
+    favorite: card.favorite,
+    blocked: card.blocked,
+    blockerReason: card.blockerReason ?? "",
+  };
+}
+
+/**
+ * Sync untouched fields from a refreshed remote card while preserving any
+ * fields the user has locally modified.
+ */
+export function mergeCardDraftWithRemote(
+  draft: CardDraftState,
+  remote: Card,
+  dirtyFields: ReadonlySet<CardDraftField>,
+): CardDraftState {
+  return {
+    title: dirtyFields.has("title") ? draft.title : remote.title,
+    description: dirtyFields.has("description")
+      ? draft.description
+      : remote.description,
+    priority: dirtyFields.has("priority") ? draft.priority : remote.priority,
+    tagsText: dirtyFields.has("tagsText")
+      ? draft.tagsText
+      : remote.tags.join(", "),
+    notes: dirtyFields.has("notes") ? draft.notes : remote.notes,
+    taskStatus: dirtyFields.has("taskStatus")
+      ? draft.taskStatus
+      : remote.taskStatus,
+    ideaStatus: dirtyFields.has("ideaStatus")
+      ? draft.ideaStatus
+      : remote.ideaStatus,
+    pinned: dirtyFields.has("pinned") ? draft.pinned : remote.pinned,
+    favorite: dirtyFields.has("favorite") ? draft.favorite : remote.favorite,
+    blocked: dirtyFields.has("blockedUnit") ? draft.blocked : remote.blocked,
+    blockerReason: dirtyFields.has("blockedUnit")
+      ? draft.blockerReason
+      : (remote.blockerReason ?? ""),
+  };
+}
+
+/**
+ * Build a partial `UpdateCardInput` containing only locally modified fields,
+ * treating `blocked` and `blockerReason` as a single unit.
+ */
+export function buildPartialCardUpdate(
+  card: Pick<Card, "id" | "type">,
+  draft: CardDraftState,
+  dirtyFields: ReadonlySet<CardDraftField>,
+): UpdateCardInput | null {
+  if (dirtyFields.size === 0) {
+    return null;
+  }
+  const payload: UpdateCardInput = { cardId: card.id };
+  let hasField = false;
+
+  if (dirtyFields.has("title")) {
+    const trimmedTitle = draft.title.trim();
+    if (!trimmedTitle) {
+      return null;
+    }
+    payload.title = trimmedTitle;
+    hasField = true;
+  }
+  if (dirtyFields.has("description")) {
+    payload.description = draft.description;
+    hasField = true;
+  }
+  if (dirtyFields.has("priority")) {
+    payload.priority = draft.priority;
+    hasField = true;
+  }
+  if (dirtyFields.has("tagsText")) {
+    payload.tags = draft.tagsText
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    hasField = true;
+  }
+  if (dirtyFields.has("notes")) {
+    payload.notes = draft.notes;
+    hasField = true;
+  }
+  if (card.type === "task" && dirtyFields.has("taskStatus")) {
+    payload.taskStatus = draft.taskStatus;
+    hasField = true;
+  }
+  if (card.type === "task" && dirtyFields.has("blockedUnit")) {
+    payload.blocked = draft.blocked;
+    payload.blockerReason = draft.blocked
+      ? draft.blockerReason.trim() || null
+      : null;
+    hasField = true;
+  }
+  if (card.type === "idea" && dirtyFields.has("ideaStatus")) {
+    payload.ideaStatus = draft.ideaStatus;
+    hasField = true;
+  }
+  if (card.type !== "task" && dirtyFields.has("pinned")) {
+    payload.pinned = draft.pinned;
+    hasField = true;
+  }
+  if (card.type !== "task" && dirtyFields.has("favorite")) {
+    payload.favorite = draft.favorite;
+    hasField = true;
+  }
+
+  return hasField ? payload : null;
+}
+
 export interface CardModalProps {
   board: Board;
   card: Card;
@@ -95,7 +240,17 @@ export function CardModal({
   const [favorite, setFavorite] = useState(card.favorite);
   const [blocked, setBlocked] = useState(card.blocked);
   const [blockerReason, setBlockerReason] = useState(card.blockerReason ?? "");
-  const [isDirty, setIsDirty] = useState(false);
+  const [dirtyFields, setDirtyFields] = useState<Set<CardDraftField>>(
+    () => new Set(),
+  );
+  const markDirty = (field: CardDraftField) => {
+    setDirtyFields((prev) => {
+      if (prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.add(field);
+      return next;
+    });
+  };
   const lastCardIdRef = useRef(card.id);
   const [newCheckText, setNewCheckText] = useState("");
   const [newFileText, setNewFileText] = useState("");
@@ -109,22 +264,35 @@ export function CardModal({
   useEffect(() => {
     const cardChanged = lastCardIdRef.current !== card.id;
     lastCardIdRef.current = card.id;
-    if (!cardChanged && isDirty) {
+    if (cardChanged) {
+      const initial = createInitialCardDraft(card);
+      setTitle(initial.title);
+      setDescription(initial.description);
+      setPriority(initial.priority);
+      setTagsText(initial.tagsText);
+      setNotes(initial.notes);
+      setTaskStatus(initial.taskStatus);
+      setIdeaStatus(initial.ideaStatus);
+      setPinned(initial.pinned);
+      setFavorite(initial.favorite);
+      setBlocked(initial.blocked);
+      setBlockerReason(initial.blockerReason);
+      setDirtyFields(new Set());
       return;
     }
-    setTitle(card.title);
-    setDescription(card.description);
-    setPriority(card.priority);
-    setTagsText(card.tags.join(", "));
-    setNotes(card.notes);
-    setTaskStatus(card.taskStatus);
-    setIdeaStatus(card.ideaStatus);
-    setPinned(card.pinned);
-    setFavorite(card.favorite);
-    setBlocked(card.blocked);
-    setBlockerReason(card.blockerReason ?? "");
-    if (cardChanged) {
-      setIsDirty(false);
+
+    if (!dirtyFields.has("title")) setTitle(card.title);
+    if (!dirtyFields.has("description")) setDescription(card.description);
+    if (!dirtyFields.has("priority")) setPriority(card.priority);
+    if (!dirtyFields.has("tagsText")) setTagsText(card.tags.join(", "));
+    if (!dirtyFields.has("notes")) setNotes(card.notes);
+    if (!dirtyFields.has("taskStatus")) setTaskStatus(card.taskStatus);
+    if (!dirtyFields.has("ideaStatus")) setIdeaStatus(card.ideaStatus);
+    if (!dirtyFields.has("pinned")) setPinned(card.pinned);
+    if (!dirtyFields.has("favorite")) setFavorite(card.favorite);
+    if (!dirtyFields.has("blockedUnit")) {
+      setBlocked(card.blocked);
+      setBlockerReason(card.blockerReason ?? "");
     }
   }, [
     card.id,
@@ -140,7 +308,7 @@ export function CardModal({
     card.favorite,
     card.blocked,
     card.blockerReason,
-    isDirty,
+    dirtyFields,
   ]);
 
   useEffect(() => {
@@ -238,31 +406,27 @@ export function CardModal({
 
   const handleSaveDetails = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmedTitle = title.trim();
-    if (!trimmedTitle) return;
-    const tags = tagsText
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const res = await onUpdateCard({
-      cardId: card.id,
-      title: trimmedTitle,
-      description,
-      priority,
-      tags,
-      notes,
-      ...(card.type === "task"
-        ? {
-            taskStatus,
-            blocked,
-            blockerReason: blocked ? blockerReason.trim() || null : null,
-          }
-        : {}),
-      ...(card.type === "idea" ? { ideaStatus } : {}),
-      ...(card.type !== "task" ? { pinned, favorite } : {}),
-    });
+    const payload = buildPartialCardUpdate(
+      card,
+      {
+        title,
+        description,
+        priority,
+        tagsText,
+        notes,
+        taskStatus,
+        ideaStatus,
+        pinned,
+        favorite,
+        blocked,
+        blockerReason,
+      },
+      dirtyFields,
+    );
+    if (!payload) return;
+    const res = await onUpdateCard(payload);
     if (res) {
-      setIsDirty(false);
+      setDirtyFields(new Set());
     }
   };
 
@@ -379,7 +543,7 @@ export function CardModal({
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value);
-                  setIsDirty(true);
+                  markDirty("title");
                 }}
               />
             </label>
@@ -392,7 +556,7 @@ export function CardModal({
                 value={description}
                 onChange={(e) => {
                   setDescription(e.target.value);
-                  setIsDirty(true);
+                  markDirty("description");
                 }}
               />
             </label>
@@ -423,7 +587,7 @@ export function CardModal({
                     value={ideaStatus}
                     onChange={(e) => {
                       setIdeaStatus(e.target.value as IdeaStatus);
-                      setIsDirty(true);
+                      markDirty("ideaStatus");
                     }}
                   >
                     <option value="inbox">Inbox</option>
@@ -442,7 +606,7 @@ export function CardModal({
                   value={priority}
                   onChange={(e) => {
                     setPriority(e.target.value as CardPriority);
-                    setIsDirty(true);
+                    markDirty("priority");
                   }}
                 >
                   {(["critical", "high", "medium", "low"] as const).map((p) => (
@@ -462,7 +626,7 @@ export function CardModal({
                     checked={pinned}
                     onChange={(e) => {
                       setPinned(e.target.checked);
-                      setIsDirty(true);
+                      markDirty("pinned");
                     }}
                   />
                   <span>Pinned</span>
@@ -473,7 +637,7 @@ export function CardModal({
                     checked={favorite}
                     onChange={(e) => {
                       setFavorite(e.target.checked);
-                      setIsDirty(true);
+                      markDirty("favorite");
                     }}
                   />
                   <span>Favorite</span>
@@ -489,7 +653,7 @@ export function CardModal({
                 value={tagsText}
                 onChange={(e) => {
                   setTagsText(e.target.value);
-                  setIsDirty(true);
+                  markDirty("tagsText");
                 }}
               />
             </label>
@@ -503,7 +667,7 @@ export function CardModal({
                     value={taskStatus}
                     onChange={(e) => {
                       setTaskStatus(e.target.value as TaskStatus);
-                      setIsDirty(true);
+                      markDirty("taskStatus");
                     }}
                   >
                     <option value="todo">To do</option>
@@ -522,7 +686,7 @@ export function CardModal({
                       checked={blocked}
                       onChange={(e) => {
                         setBlocked(e.target.checked);
-                        setIsDirty(true);
+                        markDirty("blockedUnit");
                       }}
                     />
                     <span>Task is blocked</span>
@@ -540,7 +704,7 @@ export function CardModal({
                   value={blockerReason}
                   onChange={(e) => {
                     setBlockerReason(e.target.value);
-                    setIsDirty(true);
+                    markDirty("blockedUnit");
                   }}
                 />
               </label>
@@ -555,7 +719,7 @@ export function CardModal({
                 value={notes}
                 onChange={(e) => {
                   setNotes(e.target.value);
-                  setIsDirty(true);
+                  markDirty("notes");
                 }}
               />
             </label>

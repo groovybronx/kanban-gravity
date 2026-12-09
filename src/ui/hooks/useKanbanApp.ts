@@ -248,6 +248,62 @@ function buildFileUri(filePath: string, workspacePath: string | null): string {
     : `file:///${encodedPath}`;
 }
 
+export interface FocusRefreshTracker {
+  getActiveBoardId: () => string | undefined;
+  getGeneration: () => number;
+  commitRefreshView: (payload: KanbanViewPayload) => void;
+  setErrorMessage: (message: string) => void;
+}
+
+/**
+ * Executes a background focus/visibility refresh, ignoring any result or error
+ * if the active board or view generation changed while the request was in flight,
+ * and committing valid views without clearing an existing error banner.
+ */
+export async function runGuardedFocusRefresh(
+  fetcher: (boardId: string) => Promise<CallToolResult>,
+  tracker: FocusRefreshTracker,
+): Promise<boolean> {
+  const requestedBoardId = tracker.getActiveBoardId();
+  if (!requestedBoardId) {
+    return false;
+  }
+  const startGeneration = tracker.getGeneration();
+  const isCurrent = () =>
+    tracker.getGeneration() === startGeneration &&
+    tracker.getActiveBoardId() === requestedBoardId;
+
+  try {
+    const res = await fetcher(requestedBoardId);
+    if (!isCurrent()) {
+      return false;
+    }
+    if (res.isError) {
+      tracker.setErrorMessage(extractToolErrorMessage(res));
+      return false;
+    }
+    if (!res.structuredContent) {
+      return false;
+    }
+    const parsed = KanbanViewPayloadSchema.safeParse(res.structuredContent);
+    if (!parsed.success) {
+      tracker.setErrorMessage(
+        `Unexpected board payload: ${parsed.error.issues.map((i) => i.message).join("; ")}`,
+      );
+      return false;
+    }
+    tracker.commitRefreshView(parsed.data);
+    return true;
+  } catch (err: unknown) {
+    if (!isCurrent()) {
+      return false;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    tracker.setErrorMessage(`Focus refresh failed: ${msg}`);
+    return false;
+  }
+}
+
 export function useKanbanApp() {
   const [view, setView] = useState<KanbanViewPayload | null>(null);
   const [gitStatus, setGitStatus] = useState<GitWorkspaceStatus | null>(null);
@@ -270,6 +326,7 @@ export function useKanbanApp() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const activeBoardIdRef = useRef<string | undefined>(undefined);
   activeBoardIdRef.current = view?.activeBoardId;
+  const viewGenerationRef = useRef(0);
   const lastGitBoardIdRef = useRef<string | undefined>(undefined);
   const gitRequestSeqRef = useRef(0);
   const [capabilities, setCapabilities] = useState<HostCapabilityFlags>({
@@ -311,6 +368,8 @@ export function useKanbanApp() {
         );
         return null;
       }
+      viewGenerationRef.current += 1;
+      activeBoardIdRef.current = parsed.data.activeBoardId;
       setErrorMessage(null);
       setView(parsed.data);
       return parsed.data;
@@ -342,6 +401,8 @@ export function useKanbanApp() {
           result.structuredContent,
         );
         if (parsed.success) {
+          viewGenerationRef.current += 1;
+          activeBoardIdRef.current = parsed.data.activeBoardId;
           setErrorMessage(null);
           setView(parsed.data);
           return;
@@ -451,21 +512,25 @@ export function useKanbanApp() {
         return;
       }
       isRefreshingRef.current = true;
-      void app
-        .callServerTool({
-          name: "kanban_get_board",
-          arguments: { boardId: activeBoardIdRef.current },
-        })
-        .then((res) => {
-          applyToolResult(res);
-        })
-        .catch((err: unknown) => {
-          const msg = err instanceof Error ? err.message : String(err);
-          setErrorMessage(`Focus refresh failed: ${msg}`);
-        })
-        .finally(() => {
-          isRefreshingRef.current = false;
-        });
+      void runGuardedFocusRefresh(
+        (boardId) =>
+          app.callServerTool({
+            name: "kanban_get_board",
+            arguments: { boardId },
+          }),
+        {
+          getActiveBoardId: () => activeBoardIdRef.current,
+          getGeneration: () => viewGenerationRef.current,
+          commitRefreshView: (payload) => {
+            viewGenerationRef.current += 1;
+            activeBoardIdRef.current = payload.activeBoardId;
+            setView(payload);
+          },
+          setErrorMessage,
+        },
+      ).finally(() => {
+        isRefreshingRef.current = false;
+      });
     };
 
     window.addEventListener("focus", syncBoardOnFocus);
@@ -564,7 +629,11 @@ export function useKanbanApp() {
   }, [callTool, view, pushToast, refreshGitStatus]);
 
   const selectBoard = useCallback(
-    async (boardId: string) => callTool("kanban_get_board", { boardId }),
+    async (boardId: string) => {
+      viewGenerationRef.current += 1;
+      activeBoardIdRef.current = boardId;
+      return callTool("kanban_get_board", { boardId });
+    },
     [callTool],
   );
 
