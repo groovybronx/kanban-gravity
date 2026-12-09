@@ -27,7 +27,10 @@ import {
   type KanbanStoreV1Data,
   type KanbanViewPayload,
 } from "../shared/types.js";
-import type { StoreRepository } from "./repositories/StoreRepository.js";
+import type {
+  ConditionalUpdateResult,
+  StoreRepository,
+} from "./repositories/StoreRepository.js";
 
 export class KanbanStoreError extends Error {
   public readonly code: string;
@@ -194,6 +197,27 @@ export class KanbanStore implements StoreRepository {
       const result = await mutator(data);
       await this.writeAtomically(data);
       return result;
+    });
+  }
+
+  public async updateIfChanged<T>(
+    mutator: (
+      data: KanbanStoreData,
+    ) => ConditionalUpdateResult<T> | Promise<ConditionalUpdateResult<T>>,
+  ): Promise<T> {
+    if (this.backend?.updateIfChanged) {
+      return this.backend.updateIfChanged(mutator);
+    }
+    if (this.backend) {
+      return this.backend.update(async (data) => (await mutator(data)).value);
+    }
+    return this.enqueue(async () => {
+      const data = await this.readOrSeed();
+      const result = await mutator(data);
+      if (result.changed) {
+        await this.writeAtomically(data);
+      }
+      return result.value;
     });
   }
 

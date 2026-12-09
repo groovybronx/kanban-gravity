@@ -101,6 +101,31 @@ function syncTouchedFilesToCard(
   }
 }
 
+const MAX_RUN_BRANCH_LENGTH = 200;
+const MAX_RUN_SHA_LENGTH = 64;
+
+function normalizeBranchForRun(
+  branch: string | null | undefined,
+): string | null {
+  const trimmed = branch?.trim() || "";
+  if (
+    !trimmed ||
+    isDetachedHeadBranch(trimmed) ||
+    trimmed.length > MAX_RUN_BRANCH_LENGTH
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+function normalizeShaForRun(sha: string | null | undefined): string | null {
+  const trimmed = sha?.trim() || "";
+  if (!trimmed || trimmed.length > MAX_RUN_SHA_LENGTH) {
+    return null;
+  }
+  return trimmed;
+}
+
 function syncGitBranchToCard(board: Board, run: AgentRun, now: string): void {
   if (!run.gitBranch || isDetachedHeadBranch(run.gitBranch)) {
     return;
@@ -132,14 +157,21 @@ export class AgentService {
     boardId: string | undefined,
     explicitBranch: string | null | undefined,
     explicitSha: string | null | undefined,
-  ): Promise<{ gitBranch: string | null; gitCommitSha: string | null }> {
+  ): Promise<{
+    gitBranch: string | null;
+    gitCommitSha: string | null;
+    inspectedBoardId: string | null;
+    inspectedWorkspacePath: string | null;
+  }> {
     if (
       !this.gitService ||
       (explicitBranch !== undefined && explicitSha !== undefined)
     ) {
       return {
-        gitBranch: explicitBranch?.trim() || null,
-        gitCommitSha: explicitSha?.trim() || null,
+        gitBranch: normalizeBranchForRun(explicitBranch),
+        gitCommitSha: normalizeShaForRun(explicitSha),
+        inspectedBoardId: null,
+        inspectedWorkspacePath: null,
       };
     }
 
@@ -152,17 +184,21 @@ export class AgentService {
       return {
         gitBranch:
           explicitBranch !== undefined
-            ? explicitBranch?.trim() || null
-            : head.branch,
+            ? normalizeBranchForRun(explicitBranch)
+            : normalizeBranchForRun(head.branch),
         gitCommitSha:
           explicitSha !== undefined
-            ? explicitSha?.trim() || null
-            : head.headSha,
+            ? normalizeShaForRun(explicitSha)
+            : normalizeShaForRun(head.headSha),
+        inspectedBoardId: board.id,
+        inspectedWorkspacePath: board.workspacePath,
       };
     } catch {
       return {
-        gitBranch: explicitBranch?.trim() || null,
-        gitCommitSha: explicitSha?.trim() || null,
+        gitBranch: normalizeBranchForRun(explicitBranch),
+        gitCommitSha: normalizeShaForRun(explicitSha),
+        inspectedBoardId: null,
+        inspectedWorkspacePath: null,
       };
     }
   }
@@ -204,6 +240,11 @@ export class AgentService {
       }
 
       const now = new Date().toISOString();
+      const workspaceStillMatches =
+        gitHead.inspectedBoardId === null ||
+        (board.id === gitHead.inspectedBoardId &&
+          board.workspacePath === gitHead.inspectedWorkspacePath);
+
       const run: AgentRun = {
         id: `run-${crypto.randomBytes(6).toString("hex")}`,
         projectId: board.id,
@@ -217,8 +258,18 @@ export class AgentService {
         error: null,
         blockerReason: null,
         touchedFiles: [],
-        gitBranch: gitHead.gitBranch,
-        gitCommitSha: gitHead.gitCommitSha,
+        gitBranch:
+          input.gitBranch !== undefined
+            ? normalizeBranchForRun(input.gitBranch)
+            : workspaceStillMatches
+              ? gitHead.gitBranch
+              : null,
+        gitCommitSha:
+          input.gitCommitSha !== undefined
+            ? normalizeShaForRun(input.gitCommitSha)
+            : workspaceStillMatches
+              ? gitHead.gitCommitSha
+              : null,
         conversationId: input.conversationId?.trim() || null,
       };
 
@@ -305,10 +356,10 @@ export class AgentService {
         run.error = input.error;
       }
       if (input.gitBranch !== undefined) {
-        run.gitBranch = input.gitBranch?.trim() || null;
+        run.gitBranch = normalizeBranchForRun(input.gitBranch);
       }
       if (input.gitCommitSha !== undefined) {
-        run.gitCommitSha = input.gitCommitSha?.trim() || null;
+        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
       }
 
       syncTouchedFilesToCard(board, run, now);
@@ -368,17 +419,31 @@ export class AgentService {
           .map((f) => f.trim())
           .filter(Boolean);
       }
-      if (input.gitBranch !== undefined || !run.gitBranch) {
-        run.gitBranch =
-          input.gitBranch !== undefined
-            ? input.gitBranch?.trim() || null
-            : gitHead.gitBranch;
-      }
-      if (input.gitCommitSha !== undefined || gitHead.gitCommitSha) {
-        run.gitCommitSha =
-          input.gitCommitSha !== undefined
-            ? input.gitCommitSha?.trim() || null
-            : gitHead.gitCommitSha;
+      const workspaceStillMatches =
+        gitHead.inspectedBoardId === null ||
+        (board.id === gitHead.inspectedBoardId &&
+          board.workspacePath === gitHead.inspectedWorkspacePath);
+
+      if (input.gitBranch !== undefined && input.gitCommitSha !== undefined) {
+        run.gitBranch = normalizeBranchForRun(input.gitBranch);
+        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
+      } else if (input.gitBranch !== undefined) {
+        run.gitBranch = normalizeBranchForRun(input.gitBranch);
+        if (workspaceStillMatches && gitHead.gitCommitSha) {
+          run.gitCommitSha = gitHead.gitCommitSha;
+        }
+      } else if (input.gitCommitSha !== undefined) {
+        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
+        if (workspaceStillMatches && gitHead.gitBranch !== undefined) {
+          run.gitBranch = gitHead.gitBranch;
+        }
+      } else if (
+        workspaceStillMatches &&
+        (gitHead.gitBranch !== null || gitHead.gitCommitSha !== null)
+      ) {
+        // Keep completion branch and SHA from the same checkout snapshot.
+        run.gitBranch = gitHead.gitBranch;
+        run.gitCommitSha = gitHead.gitCommitSha;
       }
 
       syncTouchedFilesToCard(board, run, now);

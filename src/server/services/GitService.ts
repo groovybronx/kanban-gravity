@@ -21,8 +21,11 @@ const MAX_MODIFIED_FILES = 100;
 const MAX_RECENT_COMMITS = 30;
 const MAX_CARD_COMMITS = 50;
 const MAX_CARD_LINKED_FILES = 30;
-const COMMIT_FORMAT = "%H%x1f%h%x1f%s%x1f%an%x1f%cI%x1e";
+const MAX_LINKED_FILE_PATH_LENGTH = 500;
+const COMMIT_FORMAT = "%H%x00%s%x00%an%x00%cI";
 const HEX_SHA_REGEX = /^[0-9a-fA-F]{4,64}$/;
+const FULL_HEX_SHA_REGEX = /^[0-9a-fA-F]{40,64}$/;
+const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 export const DETACHED_HEAD_LABEL = "HEAD (detached)";
 
 export function isDetachedHeadBranch(
@@ -40,6 +43,8 @@ export interface LinkGitToCardInput {
   cardId: string;
   branch?: string | null;
   linkCurrentBranch?: boolean;
+  expectedBranch?: string | null;
+  expectedWorkspacePath?: string | null;
   commitShas?: string[];
   removeCommitShas?: string[];
   linkModifiedFiles?: boolean;
@@ -60,6 +65,7 @@ export interface LinkGitToCardResult {
 
 export interface GitHeadContext {
   available: boolean;
+  workspacePath: string | null;
   branch: string | null;
   headSha: string | null;
 }
@@ -73,6 +79,8 @@ interface ExecGitResult {
 interface ValidatedRepo {
   ok: true;
   workspacePath: string;
+  repoRoot: string;
+  relativeSubdir: string;
 }
 
 interface InvalidRepo {
@@ -167,7 +175,28 @@ function parseBranchHeader(header: string): {
   return { branch, ahead, behind };
 }
 
-function parsePorcelainStatusZ(raw: string): {
+function rebaseRepoPathToSubdir(
+  repoRelativePath: string,
+  relativeSubdir: string,
+): string | null {
+  if (!relativeSubdir) {
+    return repoRelativePath;
+  }
+  const prefix = `${relativeSubdir}/`;
+  if (repoRelativePath.startsWith(prefix)) {
+    const rebased = repoRelativePath.slice(prefix.length);
+    return rebased || null;
+  }
+  if (repoRelativePath === relativeSubdir) {
+    return ".";
+  }
+  return null;
+}
+
+function parsePorcelainStatusZ(
+  raw: string,
+  relativeSubdir: string,
+): {
   branch: string | null;
   ahead: number;
   behind: number;
@@ -196,16 +225,24 @@ function parsePorcelainStatusZ(raw: string): {
     }
 
     const code = entry.slice(0, 2);
-    const filePath = entry.slice(3);
+    const rawPath = entry.slice(3);
 
     // Renames and copies emit a second NUL-terminated token for the source path.
     if (code[0] === "R" || code[0] === "C") {
       i += 1;
     }
 
-    if (filePath && modifiedFiles.length < MAX_MODIFIED_FILES) {
+    const scopedPath = rawPath
+      ? rebaseRepoPathToSubdir(rawPath, relativeSubdir)
+      : null;
+    if (
+      scopedPath &&
+      scopedPath.length <= MAX_LINKED_FILE_PATH_LENGTH &&
+      scopedPath.trim().length > 0 &&
+      modifiedFiles.length < MAX_MODIFIED_FILES
+    ) {
       modifiedFiles.push({
-        path: filePath,
+        path: scopedPath,
         status: code.trim() || "M",
       });
     }
@@ -214,31 +251,32 @@ function parsePorcelainStatusZ(raw: string): {
   return { branch, ahead, behind, modifiedFiles };
 }
 
-function parseCommitRecords(
+function parseCommitRecordsZ(
   raw: string,
   branchName: string | null,
 ): GitCommitLink[] {
   const commits: GitCommitLink[] = [];
-  const records = raw.split("\x1e");
+  const tokens = raw.split("\0");
 
-  for (const record of records) {
-    const trimmedRecord = record.replace(/^[\r\n]+/, "");
-    if (!trimmedRecord) continue;
+  for (let i = 0; i + 3 < tokens.length; i += 4) {
+    const sha = (tokens[i] ?? "").replace(/^[\r\n]+/, "").trim();
+    if (!sha) continue;
+    if (!FULL_HEX_SHA_REGEX.test(sha)) continue;
 
-    const [sha, shortSha, subject, author, committedAtRaw] =
-      trimmedRecord.split("\x1f");
-    if (!sha || !shortSha || !subject || !committedAtRaw) continue;
-
+    const rawSubject = (tokens[i + 1] ?? "").trim();
+    const author = (tokens[i + 2] ?? "").trim().slice(0, 120);
+    const committedAtRaw = (tokens[i + 3] ?? "").trim();
     const parsedTime = Date.parse(committedAtRaw);
     if (Number.isNaN(parsedTime)) continue;
 
     commits.push({
-      sha: sha.trim(),
-      shortSha: shortSha.trim(),
-      subject: subject.trim().slice(0, 300),
-      author: (author ?? "").trim().slice(0, 120),
+      sha,
+      shortSha: sha.slice(0, 7),
+      subject: (rawSubject || "(no commit message)").slice(0, 300),
+      author,
       committedAt: new Date(parsedTime).toISOString(),
-      branch: branchName,
+      branch:
+        branchName && !isDetachedHeadBranch(branchName) ? branchName : null,
     });
   }
 
@@ -248,7 +286,8 @@ function parseCommitRecords(
 /**
  * Read-only Git inspection and card/run linking service.
  * Executes `git` exclusively via `execFile("git", args)` with no shell
- * interpreter and sanitized environment variables, scoped to `board.workspacePath`.
+ * interpreter, isolated Git configuration, no optional locks, and strict
+ * scoping to `board.workspacePath`.
  */
 export class GitService {
   private readonly repo: StoreRepository;
@@ -275,11 +314,23 @@ export class GitService {
       }
     }
 
+    const safeArgs = [
+      "--no-optional-locks",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      `core.hooksPath=${NULL_DEVICE}`,
+      ...args,
+    ];
+
     try {
-      const { stdout, stderr } = await execFileAsync("git", args, {
+      const { stdout, stderr } = await execFileAsync("git", safeArgs, {
         cwd,
         env: buildSafeEnv({
           GIT_TERMINAL_PROMPT: "0",
+          GIT_CONFIG_GLOBAL: NULL_DEVICE,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_OPTIONAL_LOCKS: "0",
           LC_ALL: "C",
         }),
         timeout: this.timeoutMs,
@@ -344,21 +395,61 @@ export class GitService {
       };
     }
 
-    const insideRes = await this.runGit(resolvedPath, [
-      "rev-parse",
-      "--is-inside-work-tree",
+    const [insideRes, topLevelRes] = await Promise.all([
+      this.runGit(resolvedPath, ["rev-parse", "--is-inside-work-tree"]),
+      this.runGit(resolvedPath, ["rev-parse", "--show-toplevel"]),
     ]);
-    if (insideRes.exitCode !== 0 || insideRes.stdout.trim() !== "true") {
+    if (
+      insideRes.exitCode !== 0 ||
+      insideRes.stdout.trim() !== "true" ||
+      topLevelRes.exitCode !== 0 ||
+      !topLevelRes.stdout.trim()
+    ) {
       return {
         ok: false,
         workspacePath: resolvedPath,
         error:
           insideRes.stderr.trim() ||
+          topLevelRes.stderr.trim() ||
           `Directory "${resolvedPath}" is not a Git repository.`,
       };
     }
 
-    return { ok: true, workspacePath: resolvedPath };
+    const [realWorkspace, realRepoRoot] = await Promise.all([
+      fs.realpath(resolvedPath).catch(() => resolvedPath),
+      fs
+        .realpath(topLevelRes.stdout.trim())
+        .catch(() => topLevelRes.stdout.trim()),
+    ]);
+
+    const rawRel = path.relative(realRepoRoot, realWorkspace);
+    const relativeSubdir =
+      !rawRel || rawRel === "." ? "" : rawRel.split(path.sep).join("/");
+
+    return {
+      ok: true,
+      workspacePath: resolvedPath,
+      repoRoot: realRepoRoot,
+      relativeSubdir,
+    };
+  }
+
+  private async readHeadContext(cwd: string): Promise<{
+    branch: string | null;
+    isDetached: boolean;
+    headSha: string | null;
+  }> {
+    const [symRes, headRes] = await Promise.all([
+      this.runGit(cwd, ["symbolic-ref", "--short", "HEAD"]),
+      this.runGit(cwd, ["rev-parse", "--verify", "HEAD"]),
+    ]);
+
+    const isDetached = symRes.exitCode !== 0;
+    const branch = isDetached ? null : symRes.stdout.trim() || null;
+    const headSha =
+      headRes.exitCode === 0 ? headRes.stdout.trim() || null : null;
+
+    return { branch, isDetached, headSha };
   }
 
   public async getHeadContextForPath(
@@ -367,41 +458,46 @@ export class GitService {
     try {
       const validation = await this.validateWorkspace(workspacePath);
       if (!validation.ok) {
-        return { available: false, branch: null, headSha: null };
+        return {
+          available: false,
+          workspacePath: validation.workspacePath,
+          branch: null,
+          headSha: null,
+        };
       }
 
-      const [symRes, headRes] = await Promise.all([
-        this.runGit(validation.workspacePath, [
-          "symbolic-ref",
-          "--short",
-          "HEAD",
-        ]),
-        this.runGit(validation.workspacePath, [
-          "rev-parse",
-          "--verify",
-          "HEAD",
-        ]),
-      ]);
-
-      const branch =
-        symRes.exitCode === 0
-          ? symRes.stdout.trim() || null
-          : DETACHED_HEAD_LABEL;
-      const headSha =
-        headRes.exitCode === 0 ? headRes.stdout.trim() || null : null;
-
-      return { available: true, branch, headSha };
+      const head = await this.readHeadContext(validation.workspacePath);
+      return {
+        available: true,
+        workspacePath: validation.workspacePath,
+        branch: head.branch,
+        headSha: head.headSha,
+      };
     } catch {
-      return { available: false, branch: null, headSha: null };
+      return {
+        available: false,
+        workspacePath: null,
+        branch: null,
+        headSha: null,
+      };
     }
   }
 
   private async readRepoStatus(
-    cwd: string,
+    repo: ValidatedRepo,
     commitLimit: number,
   ): Promise<GitWorkspaceStatus> {
+    const cwd = repo.workspacePath;
     const [statusRes, headRes] = await Promise.all([
-      this.runGit(cwd, ["status", "--porcelain=v1", "-b", "-z"]),
+      this.runGit(cwd, [
+        "status",
+        "--porcelain=v1",
+        "-b",
+        "-z",
+        "--untracked-files=all",
+        "--",
+        ".",
+      ]),
       this.runGit(cwd, ["rev-parse", "--verify", "HEAD"]),
     ]);
 
@@ -420,7 +516,10 @@ export class GitService {
       };
     }
 
-    const parsedStatus = parsePorcelainStatusZ(statusRes.stdout);
+    const parsedStatus = parsePorcelainStatusZ(
+      statusRes.stdout,
+      repo.relativeSubdir,
+    );
     const headSha =
       headRes.exitCode === 0 ? headRes.stdout.trim() || null : null;
 
@@ -430,10 +529,11 @@ export class GitService {
         "log",
         "-n",
         String(commitLimit),
+        "-z",
         `--format=${COMMIT_FORMAT}`,
       ]);
       if (logRes.exitCode === 0) {
-        recentCommits = parseCommitRecords(logRes.stdout, parsedStatus.branch);
+        recentCommits = parseCommitRecordsZ(logRes.stdout, parsedStatus.branch);
       } else if (!isUnbornHeadError(logRes.stderr)) {
         return {
           available: false,
@@ -491,7 +591,7 @@ export class GitService {
       };
     }
 
-    return this.readRepoStatus(validation.workspacePath, limit);
+    return this.readRepoStatus(validation, limit);
   }
 
   private async resolveCommitFromRepo(
@@ -500,26 +600,48 @@ export class GitService {
     branchName: string | null,
   ): Promise<GitCommitLink> {
     const sanitizedSha = sanitizeCommitSha(shaInput);
+    const revRes = await this.runGit(cwd, [
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      `${sanitizedSha}^{commit}`,
+    ]);
+    if (revRes.exitCode !== 0) {
+      throw new KanbanStoreError(
+        "INVALID_INPUT",
+        `Commit "${sanitizedSha}" was not found or is ambiguous (${revRes.stderr.trim() || "git rev-parse failed"}).`,
+      );
+    }
+
+    const resolvedSha = revRes.stdout.trim();
+    if (!resolvedSha.toLowerCase().startsWith(sanitizedSha.toLowerCase())) {
+      throw new KanbanStoreError(
+        "INVALID_INPUT",
+        `Input "${sanitizedSha}" resolved to ref "${resolvedSha}", not a matching commit object ID.`,
+      );
+    }
+
     const logRes = await this.runGit(cwd, [
       "log",
       "-1",
+      "-z",
       `--format=${COMMIT_FORMAT}`,
-      sanitizedSha,
+      resolvedSha,
       "--",
     ]);
     if (logRes.exitCode !== 0) {
       throw new KanbanStoreError(
         "INVALID_INPUT",
-        `Commit "${sanitizedSha}" was not found in repository (${logRes.stderr.trim() || "git log failed"}).`,
+        `Commit "${resolvedSha}" could not be inspected (${logRes.stderr.trim() || "git log failed"}).`,
       );
     }
 
-    const parsed = parseCommitRecords(logRes.stdout, branchName);
+    const parsed = parseCommitRecordsZ(logRes.stdout, branchName);
     const commit = parsed[0];
     if (!commit) {
       throw new KanbanStoreError(
         "INVALID_INPUT",
-        `Commit "${sanitizedSha}" could not be parsed.`,
+        `Commit "${resolvedSha}" could not be parsed.`,
       );
     }
     return commit;
@@ -550,6 +672,17 @@ export class GitService {
       );
     }
 
+    if (
+      input.expectedWorkspacePath !== undefined &&
+      path.resolve(initialBoard.workspacePath?.trim() || "") !==
+        path.resolve(input.expectedWorkspacePath?.trim() || "")
+    ) {
+      throw new KanbanStoreError(
+        "INVALID_STATE",
+        "Board workspace changed; refresh Git status and retry.",
+      );
+    }
+
     if (input.branch !== undefined && input.branch !== null) {
       sanitizeBranchName(input.branch);
     }
@@ -557,12 +690,19 @@ export class GitService {
       sanitizeCommitSha(sha).toLowerCase(),
     );
 
-    const needsRepoInspection =
-      Boolean(input.linkCurrentBranch) ||
-      Boolean(input.linkModifiedFiles) ||
-      (input.commitShas !== undefined && input.commitShas.length > 0);
+    const hasCommitInputs =
+      input.commitShas !== undefined && input.commitShas.length > 0;
+    const needsWorktreeStatus = Boolean(input.linkModifiedFiles);
+    const needsHeadContext =
+      Boolean(input.linkCurrentBranch) || hasCommitInputs;
+    const needsRepoInspection = needsWorktreeStatus || needsHeadContext;
 
     let repoStatus: GitWorkspaceStatus | null = null;
+    let headContext: {
+      branch: string | null;
+      isDetached: boolean;
+      headSha: string | null;
+    } | null = null;
     const resolvedCommits: GitCommitLink[] = [];
 
     if (needsRepoInspection) {
@@ -573,20 +713,41 @@ export class GitService {
         throw new KanbanStoreError("GIT_UNAVAILABLE", validation.error);
       }
 
-      repoStatus = await this.readRepoStatus(validation.workspacePath, 10);
-      if (!repoStatus.available) {
-        throw new KanbanStoreError(
-          "GIT_UNAVAILABLE",
-          repoStatus.error ?? "Git repository is unavailable.",
-        );
+      if (needsWorktreeStatus) {
+        repoStatus = await this.readRepoStatus(validation, 10);
+        if (!repoStatus.available) {
+          throw new KanbanStoreError(
+            "GIT_UNAVAILABLE",
+            repoStatus.error ?? "Git repository is unavailable.",
+          );
+        }
+        headContext = {
+          branch: isDetachedHeadBranch(repoStatus.branch)
+            ? null
+            : repoStatus.branch,
+          isDetached: isDetachedHeadBranch(repoStatus.branch),
+          headSha: repoStatus.headSha,
+        };
+      } else {
+        headContext = await this.readHeadContext(validation.workspacePath);
+      }
+
+      if (input.expectedBranch !== undefined) {
+        const currentBranchLabel = headContext.isDetached
+          ? DETACHED_HEAD_LABEL
+          : headContext.branch;
+        if (currentBranchLabel !== input.expectedBranch) {
+          throw new KanbanStoreError(
+            "INVALID_STATE",
+            `Active Git branch changed from "${input.expectedBranch ?? "(none)"}" to "${currentBranchLabel ?? "(none)"}"; refresh Git status and retry.`,
+          );
+        }
       }
 
       const branchForCommits =
         input.branch !== undefined && input.branch !== null
           ? sanitizeBranchName(input.branch)
-          : repoStatus.branch && !isDetachedHeadBranch(repoStatus.branch)
-            ? repoStatus.branch
-            : null;
+          : headContext.branch;
 
       for (const sha of input.commitShas ?? []) {
         const commit = await this.resolveCommitFromRepo(
@@ -598,8 +759,37 @@ export class GitService {
       }
     }
 
-    return this.repo.update((data) => {
+    const executeUpdate = async (
+      mutator: (
+        data: Parameters<StoreRepository["update"]>[0] extends (
+          d: infer D,
+        ) => unknown
+          ? D
+          : never,
+      ) => {
+        changed: boolean;
+        value: LinkGitToCardResult;
+      },
+    ): Promise<LinkGitToCardResult> => {
+      if (this.repo.updateIfChanged) {
+        return this.repo.updateIfChanged(mutator);
+      }
+      return this.repo.update((data) => mutator(data).value);
+    };
+
+    return executeUpdate((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
+      if (
+        board.id !== initialBoard.id ||
+        (needsRepoInspection &&
+          board.workspacePath !== initialBoard.workspacePath)
+      ) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          "Board workspace changed while inspecting Git repository; please retry.",
+        );
+      }
+
       const card = board.cards.find((c) => c.id === input.cardId);
       if (!card) {
         throw new KanbanStoreError(
@@ -624,40 +814,60 @@ export class GitService {
       const warnings: string[] = [];
       const previousBranch = card.gitBranch;
       let linkedBranch: string | null = card.gitBranch;
+      let branchWasExplicitlyUpdated = false;
 
       if (input.branch !== undefined) {
         linkedBranch =
           input.branch === null ? null : sanitizeBranchName(input.branch);
         card.gitBranch = linkedBranch;
-      } else if (input.linkCurrentBranch && repoStatus?.branch) {
-        if (isDetachedHeadBranch(repoStatus.branch)) {
+        branchWasExplicitlyUpdated = true;
+      } else if (input.linkCurrentBranch && headContext) {
+        if (headContext.isDetached || !headContext.branch) {
           warnings.push(
             "Skipped branch linking: repository is in detached HEAD state.",
           );
         } else {
-          linkedBranch = repoStatus.branch;
+          linkedBranch = headContext.branch;
           card.gitBranch = linkedBranch;
+          branchWasExplicitlyUpdated = true;
         }
       }
       const branchChanged = card.gitBranch !== previousBranch;
 
+      // Resolve commit removals unambiguously before applying additions.
+      const removedShasSet = new Set<string>();
       const removedCommits: GitCommitLink[] = [];
-      if (sanitizedRemoveShas.length > 0) {
+      for (const target of sanitizedRemoveShas) {
+        const exactMatch = card.gitCommits.find(
+          (c) => c.sha.toLowerCase() === target,
+        );
+        if (exactMatch) {
+          removedShasSet.add(exactMatch.sha);
+          continue;
+        }
+        const prefixMatches = card.gitCommits.filter((c) =>
+          c.sha.toLowerCase().startsWith(target),
+        );
+        if (prefixMatches.length > 1) {
+          throw new KanbanStoreError(
+            "INVALID_INPUT",
+            `Commit prefix "${target}" is ambiguous; matches ${prefixMatches.length} linked commits.`,
+          );
+        }
+        if (prefixMatches[0]) {
+          removedShasSet.add(prefixMatches[0].sha);
+        }
+      }
+      if (removedShasSet.size > 0) {
         const kept: GitCommitLink[] = [];
         for (const commit of card.gitCommits) {
-          const shaLower = commit.sha.toLowerCase();
-          const shouldRemove = sanitizedRemoveShas.some(
-            (target) => shaLower === target || shaLower.startsWith(target),
-          );
-          if (shouldRemove) {
+          if (removedShasSet.has(commit.sha)) {
             removedCommits.push(commit);
           } else {
             kept.push(commit);
           }
         }
-        if (removedCommits.length > 0) {
-          card.gitCommits = kept;
-        }
+        card.gitCommits = kept;
       }
 
       const existingShas = new Set(card.gitCommits.map((c) => c.sha));
@@ -692,17 +902,35 @@ export class GitService {
       }
       if (input.files) {
         for (const f of input.files) {
-          const trimmed = f.trim();
-          if (trimmed && !trimmed.includes("\0") && trimmed.length <= 500) {
-            candidateFiles.push(trimmed);
-          }
+          candidateFiles.push(f);
         }
+      }
+
+      const validFiles: string[] = [];
+      let skippedInvalidFiles = 0;
+      for (const rawFile of candidateFiles) {
+        if (
+          !rawFile ||
+          rawFile.includes("\0") ||
+          rawFile.length > MAX_LINKED_FILE_PATH_LENGTH ||
+          rawFile !== rawFile.trim() ||
+          rawFile.trim().length === 0
+        ) {
+          skippedInvalidFiles += 1;
+          continue;
+        }
+        validFiles.push(rawFile);
+      }
+      if (skippedInvalidFiles > 0) {
+        warnings.push(
+          `Skipped ${skippedInvalidFiles} file path(s) exceeding ${MAX_LINKED_FILE_PATH_LENGTH} characters or containing invalid whitespace.`,
+        );
       }
 
       const existingFiles = new Set(card.linkedFiles);
       const addedFiles: string[] = [];
       let skippedFilesDueToCap = 0;
-      for (const filePath of candidateFiles) {
+      for (const filePath of validFiles) {
         if (existingFiles.has(filePath)) continue;
         if (card.linkedFiles.length >= MAX_CARD_LINKED_FILES) {
           skippedFilesDueToCap += 1;
@@ -729,7 +957,14 @@ export class GitService {
             `AgentRun "${input.runId}" not found for task "${card.id}".`,
           );
         }
-        if (
+
+        if (input.branch === null) {
+          if (run.gitBranch !== null) {
+            run.gitBranch = null;
+            runChanged = true;
+          }
+        } else if (
+          branchWasExplicitlyUpdated &&
           linkedBranch &&
           !isDetachedHeadBranch(linkedBranch) &&
           run.gitBranch !== linkedBranch
@@ -737,17 +972,25 @@ export class GitService {
           run.gitBranch = linkedBranch;
           runChanged = true;
         }
-        const latestSha =
-          addedCommits[0]?.sha ??
-          resolvedCommits[0]?.sha ??
-          repoStatus?.headSha ??
-          null;
-        if (latestSha && run.gitCommitSha !== latestSha) {
-          run.gitCommitSha = latestSha;
+
+        if (run.gitCommitSha && removedShasSet.has(run.gitCommitSha)) {
+          run.gitCommitSha = null;
           runChanged = true;
         }
+
+        const explicitCommitSha =
+          addedCommits[0]?.sha ?? resolvedCommits[0]?.sha ?? null;
+        if (
+          hasCommitInputs &&
+          explicitCommitSha &&
+          run.gitCommitSha !== explicitCommitSha
+        ) {
+          run.gitCommitSha = explicitCommitSha;
+          runChanged = true;
+        }
+
         const existingRunFiles = new Set(run.touchedFiles);
-        for (const filePath of addedFiles) {
+        for (const filePath of validFiles) {
           if (run.touchedFiles.length >= 100) break;
           if (!existingRunFiles.has(filePath)) {
             existingRunFiles.add(filePath);
@@ -790,13 +1033,16 @@ export class GitService {
       }
 
       return {
-        card,
-        linkedBranch,
-        addedCommits,
-        removedCommits,
-        addedFiles,
         changed,
-        warnings,
+        value: {
+          card,
+          linkedBranch,
+          addedCommits,
+          removedCommits,
+          addedFiles,
+          changed,
+          warnings,
+        },
       };
     });
   }

@@ -94,6 +94,8 @@ export interface LinkGitToCardInput {
   cardId: string;
   branch?: string | null;
   linkCurrentBranch?: boolean;
+  expectedBranch?: string | null;
+  expectedWorkspacePath?: string | null;
   commitShas?: string[];
   removeCommitShas?: string[];
   linkModifiedFiles?: boolean;
@@ -656,12 +658,13 @@ export function useKanbanApp() {
         setErrorMessage("Not connected to the Antigravity MCP host yet.");
         return null;
       }
+      const targetBoardId = view.activeBoardId;
       setIsMutating(true);
       try {
         const toolResult = await app.callServerTool({
           name: "git_link_card",
           arguments: {
-            boardId: view.activeBoardId,
+            boardId: targetBoardId,
             actor: "user",
             ...input,
           },
@@ -670,6 +673,9 @@ export function useKanbanApp() {
           const message = extractToolErrorMessage(toolResult);
           setErrorMessage(message);
           pushToast("Git link error", message, "amber");
+          if (activeBoardIdRef.current === targetBoardId) {
+            void refreshGitStatus(targetBoardId);
+          }
           return null;
         }
         const summaryParsed = GitLinkResultSummarySchema.safeParse(
@@ -682,10 +688,7 @@ export function useKanbanApp() {
           ? (summaryParsed.data.changed ?? true)
           : true;
 
-        const refreshed = await callTool("kanban_get_board", {
-          boardId: view.activeBoardId,
-        });
-        if (refreshed) {
+        const notifySuccess = () => {
           if (warnings.length > 0) {
             pushToast("Git context updated", warnings.join(" "), "amber");
           } else if (!changed) {
@@ -710,6 +713,27 @@ export function useKanbanApp() {
               "teal",
             );
           }
+        };
+
+        // Do not overwrite a newly selected board if the user switched boards while linking.
+        if (activeBoardIdRef.current !== targetBoardId) {
+          notifySuccess();
+          return null;
+        }
+
+        const refreshResult = await app.callServerTool({
+          name: "kanban_get_board",
+          arguments: { boardId: targetBoardId },
+        });
+        if (activeBoardIdRef.current !== targetBoardId) {
+          notifySuccess();
+          return null;
+        }
+
+        const refreshed = applyToolResult(refreshResult);
+        if (refreshed) {
+          notifySuccess();
+          void refreshGitStatus(targetBoardId);
         }
         return refreshed;
       } catch (err) {
@@ -721,7 +745,7 @@ export function useKanbanApp() {
         setIsMutating(false);
       }
     },
-    [app, view, callTool, pushToast],
+    [app, view, applyToolResult, pushToast, refreshGitStatus],
   );
 
   const convertIdeaToTask = useCallback(

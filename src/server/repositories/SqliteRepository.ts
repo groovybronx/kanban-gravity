@@ -18,7 +18,10 @@ import {
 } from "../../shared/types.js";
 import { loadJsonForSqliteMigration } from "../migrations/jsonToSqlite.js";
 import { KanbanStoreError } from "../store.js";
-import type { StoreRepository } from "./StoreRepository.js";
+import type {
+  ConditionalUpdateResult,
+  StoreRepository,
+} from "./StoreRepository.js";
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS store_meta (
@@ -293,15 +296,30 @@ export class SqliteRepository implements StoreRepository {
   public async update<T>(
     mutator: (data: KanbanStoreData) => T | Promise<T>,
   ): Promise<T> {
+    return this.updateIfChanged(async (data) => ({
+      changed: true,
+      value: await mutator(data),
+    }));
+  }
+
+  public async updateIfChanged<T>(
+    mutator: (
+      data: KanbanStoreData,
+    ) => ConditionalUpdateResult<T> | Promise<ConditionalUpdateResult<T>>,
+  ): Promise<T> {
     return this.enqueue(async () => {
       const db = await this.ensureReady();
       db.exec("BEGIN IMMEDIATE");
       try {
         const data = this.readStoreFromDb(db);
         const result = await mutator(data);
-        this.writeStoreToDb(db, data);
-        db.exec("COMMIT");
-        return result;
+        if (result.changed) {
+          this.writeStoreToDb(db, data);
+          db.exec("COMMIT");
+        } else {
+          db.exec("ROLLBACK");
+        }
+        return result.value;
       } catch (err) {
         try {
           db.exec("ROLLBACK");

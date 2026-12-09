@@ -639,6 +639,8 @@ export function CardModal({
                             void onLinkGit({
                               cardId: card.id,
                               linkCurrentBranch: true,
+                              expectedBranch: gitStatus.branch,
+                              expectedWorkspacePath: gitStatus.workspacePath,
                             })
                           }
                         >

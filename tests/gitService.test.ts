@@ -463,4 +463,200 @@ describe("GitService & Git persistence (DDD-10)", () => {
     expect(capped.addedFiles).toHaveLength(30);
     expect(capped.warnings.some((w) => w.includes("limit (30)"))).toBe(true);
   });
+
+  it("blocks repo-configured fsmonitor helpers, scopes subdirs, and handles untracked dirs & empty/abbrev commits", async () => {
+    await initTempRepo(repoDir);
+    await git(repoDir, ["config", "core.abbrev", "40"]);
+
+    // Commit with empty subject
+    await fs.writeFile(
+      path.join(repoDir, "empty-msg.ts"),
+      "export const e = 1;\n",
+    );
+    await git(repoDir, ["add", "empty-msg.ts"]);
+    await git(repoDir, ["commit", "--allow-empty-message", "-m", ""]);
+
+    // Configure core.fsmonitor after setup commits so only GitService is tested
+    const markerPath = path.join(tempDir, "fsmonitor-executed");
+    await git(repoDir, [
+      "config",
+      "core.fsmonitor",
+      `touch "${markerPath}" && false`,
+    ]);
+
+    // Subdirectory workspace with sibling changes and nested untracked folder
+    const appDir = path.join(repoDir, "packages", "app");
+    const siblingDir = path.join(repoDir, "packages", "other");
+    await fs.mkdir(path.join(appDir, "newdir"), { recursive: true });
+    await fs.mkdir(siblingDir, { recursive: true });
+    await fs.writeFile(
+      path.join(appDir, "newdir", "nested.ts"),
+      "export const n = 1;\n",
+    );
+    await fs.writeFile(
+      path.join(siblingDir, "ignored.ts"),
+      "export const s = 1;\n",
+    );
+
+    await store.updateBoard({
+      boardId: "board-default",
+      workspacePath: appDir,
+    });
+
+    const status = await gitService.getWorkspaceStatus();
+    expect(status.available).toBe(true);
+    // core.fsmonitor must NOT execute
+    await expect(fs.stat(markerPath)).rejects.toThrow();
+    // Subdirectory scoping & --untracked-files=all
+    expect(status.modifiedFiles.map((f) => f.path)).toEqual([
+      "newdir/nested.ts",
+    ]);
+    // Empty commit subject & shortSha derived from full sha
+    expect(status.recentCommits[0]?.subject).toBe("(no commit message)");
+    expect(status.recentCommits[0]?.shortSha).toHaveLength(7);
+  });
+
+  it("rejects hex ref spoofing, stale expectedBranch, long-path failures, and no-op DB rewrites", async () => {
+    const firstSha = await initTempRepo(repoDir);
+    // Create a branch whose name looks like hex but does not match firstSha
+    const fakeHexRef = firstSha.startsWith("dead") ? "cafebabe" : "deadbeef";
+    await git(repoDir, ["branch", fakeHexRef, firstSha]);
+
+    await store.updateBoard({
+      boardId: "board-default",
+      workspacePath: repoDir,
+    });
+
+    const { card: task } = await cardService.createCard({
+      type: "task",
+      title: "Hex & no-op guardrails",
+    });
+
+    await expect(
+      gitService.linkGitToCard({
+        cardId: task.id,
+        commitShas: [fakeHexRef],
+      }),
+    ).rejects.toMatchObject({
+      name: "KanbanStoreError",
+      code: "INVALID_INPUT",
+    });
+
+    await expect(
+      gitService.linkGitToCard({
+        cardId: task.id,
+        linkCurrentBranch: true,
+        expectedBranch: "some-other-branch",
+      }),
+    ).rejects.toMatchObject({
+      name: "KanbanStoreError",
+      code: "INVALID_STATE",
+    });
+
+    // Long (>500 char) path is skipped with warning while valid path succeeds
+    const tooLongPath = `${"a/".repeat(260)}file.ts`;
+    const res = await gitService.linkGitToCard({
+      cardId: task.id,
+      files: [tooLongPath, "valid.ts"],
+    });
+    expect(res.addedFiles).toEqual(["valid.ts"]);
+    expect(res.warnings.some((w) => w.includes("500 characters"))).toBe(true);
+
+    // No-op call must not rewrite store file
+    const statBefore = await fs.stat(store.getFilePath());
+    await new Promise((r) => setTimeout(r, 20));
+    const noOp = await gitService.linkGitToCard({
+      cardId: task.id,
+      files: ["valid.ts"],
+    });
+    expect(noOp.changed).toBe(false);
+    const statAfter = await fs.stat(store.getFilePath());
+    expect(statAfter.mtimeMs).toBe(statBefore.mtimeMs);
+  });
+
+  it("keeps AgentRun Git snapshots consistent across branch switches, detached HEAD, long branches, and unlinking", async () => {
+    const firstSha = await initTempRepo(repoDir);
+    await git(repoDir, ["checkout", "-b", "feat/start-branch"]);
+    await fs.writeFile(path.join(repoDir, "a.ts"), "export const a = 1;\n");
+    await git(repoDir, ["add", "a.ts"]);
+    await git(repoDir, ["commit", "-m", "feat: a"]);
+    const secondSha = await git(repoDir, ["rev-parse", "HEAD"]);
+
+    await store.updateBoard({
+      boardId: "board-default",
+      workspacePath: repoDir,
+    });
+
+    const { card: task } = await cardService.createCard({
+      type: "task",
+      title: "Run sync & unlink precision",
+    });
+
+    // Start run on feat/start-branch, then switch to feat/end-branch before completion
+    const run = await agentService.startRun({ taskId: task.id });
+    expect(run.gitBranch).toBe("feat/start-branch");
+    expect(run.gitCommitSha).toBe(secondSha);
+
+    await git(repoDir, ["checkout", "-b", "feat/end-branch"]);
+    await fs.writeFile(path.join(repoDir, "b.ts"), "export const b = 2;\n");
+    await git(repoDir, ["add", "b.ts"]);
+    await git(repoDir, ["commit", "-m", "feat: b"]);
+    const thirdSha = await git(repoDir, ["rev-parse", "HEAD"]);
+
+    const completed = await agentService.completeRun({
+      runId: run.id,
+      summary: "Done on end branch",
+    });
+    expect(completed.gitBranch).toBe("feat/end-branch");
+    expect(completed.gitCommitSha).toBe(thirdSha);
+
+    // Prepopulate card file, then link files-only to run -> run receives file without overwriting run branch/sha
+    await gitService.linkGitToCard({
+      cardId: task.id,
+      files: ["preexisting.ts"],
+    });
+    await gitService.linkGitToCard({
+      cardId: task.id,
+      files: ["preexisting.ts"],
+      runId: run.id,
+    });
+    const boardAfterFiles = await store.getBoard();
+    const runAfterFiles = boardAfterFiles.agentRuns.find(
+      (r) => r.id === run.id,
+    );
+    expect(runAfterFiles?.touchedFiles).toContain("preexisting.ts");
+    expect(runAfterFiles?.gitBranch).toBe("feat/end-branch");
+    expect(runAfterFiles?.gitCommitSha).toBe(thirdSha);
+
+    // Explicit branch: null and commit removal scoped to runId clears run metadata
+    await gitService.linkGitToCard({
+      cardId: task.id,
+      commitShas: [thirdSha],
+    });
+    await gitService.linkGitToCard({
+      cardId: task.id,
+      branch: null,
+      removeCommitShas: [thirdSha],
+      runId: run.id,
+    });
+    const boardAfterUnlink = await store.getBoard();
+    const runAfterUnlink = boardAfterUnlink.agentRuns.find(
+      (r) => r.id === run.id,
+    );
+    expect(runAfterUnlink?.gitBranch).toBeNull();
+    expect(runAfterUnlink?.gitCommitSha).toBeNull();
+
+    // Long (>200 char) branch name must not break AgentRun creation
+    const longBranch = `feat/${"x".repeat(210)}`;
+    await git(repoDir, ["checkout", "-b", longBranch]);
+    const longRun = await agentService.startRun({ taskId: task.id });
+    expect(longRun.gitBranch).toBeNull();
+    expect(longRun.gitCommitSha).toBe(thirdSha);
+
+    // Detached HEAD must store null branch on AgentRun
+    await git(repoDir, ["checkout", "--detach", firstSha]);
+    const detachedRun = await agentService.startRun({ taskId: task.id });
+    expect(detachedRun.gitBranch).toBeNull();
+    expect(detachedRun.gitCommitSha).toBe(firstSha);
+  });
 });
