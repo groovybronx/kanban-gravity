@@ -9,6 +9,7 @@ import {
   inferTaskStatusFromColumnId,
 } from "../shared/defaults.js";
 import { formatCardId } from "../shared/template.js";
+import { writeRotatedBackup } from "./migrations/jsonToSqlite.js";
 import { moveTaskCardInBoard } from "./services/taskStageTransition.js";
 import {
   ActionRunSchema,
@@ -334,17 +335,7 @@ export class KanbanStore implements StoreRepository {
 
   private async writeBackupIfMissing(rawV1Json: string): Promise<void> {
     await fs.mkdir(this.dataDir, { recursive: true });
-    try {
-      await fs.writeFile(this.v1BackupPath, rawV1Json, {
-        encoding: "utf8",
-        flag: "wx",
-      });
-    } catch (err) {
-      if (isErrnoException(err) && err.code === "EEXIST") {
-        return;
-      }
-      throw err;
-    }
+    await writeRotatedBackup(this.v1BackupPath, rawV1Json);
   }
 
   private async writeAtomically(data: KanbanStoreData): Promise<void> {

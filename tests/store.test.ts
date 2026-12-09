@@ -290,4 +290,46 @@ describe("KanbanStore", () => {
     );
     expect(ideaAfterDispatch?.ideaStatus).toBe("exploring");
   });
+
+  it("rotates v1 backup files non-destructively when boards.v1.bak.json already exists", async () => {
+    const existingBakPath = path.join(tempDir, "boards.v1.bak.json");
+    await fs.writeFile(existingBakPath, '{"legacy":"keep-me"}\n', "utf8");
+
+    const v1Payload = {
+      version: 1,
+      activeBoardId: "board-1",
+      boards: [
+        {
+          id: "board-1",
+          name: "Legacy Board",
+          description: "",
+          columns: [
+            { id: "backlog", title: "Backlog", color: "slate", order: 0 },
+          ],
+          cards: [],
+          actionHistory: [],
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    await fs.writeFile(
+      path.join(tempDir, "boards.json"),
+      JSON.stringify(v1Payload),
+      "utf8",
+    );
+
+    const store = new KanbanStore(tempDir);
+    const data = await store.read();
+    expect(data.version).toBe(2);
+
+    const keptOriginal = await fs.readFile(existingBakPath, "utf8");
+    expect(keptOriginal).toBe('{"legacy":"keep-me"}\n');
+
+    const files = await fs.readdir(tempDir);
+    const rotated = files.filter(
+      (f) => f.startsWith("boards.v1.bak.") && f !== "boards.v1.bak.json",
+    );
+    expect(rotated.length).toBe(1);
+  });
 });

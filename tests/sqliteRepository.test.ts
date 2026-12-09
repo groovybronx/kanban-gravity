@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -207,6 +208,97 @@ describe("SqliteRepository & Controlled Migrations", () => {
     } finally {
       await client.close();
       await server.close();
+      repo.close();
+    }
+  });
+
+  it("handles concurrent cold-start initialization and archives boards.json after COMMIT", async () => {
+    const jsonStore = new KanbanStore(tempDir);
+    const seeded = await jsonStore.read();
+    seeded.boards[0]!.name = "Concurrent Seed Board";
+    await jsonStore.update((data) => {
+      data.boards[0]!.name = "Concurrent Seed Board";
+    });
+
+    const repos = Array.from(
+      { length: 4 },
+      () => new SqliteRepository(tempDir),
+    );
+    try {
+      const results = await Promise.all(repos.map((r) => r.read()));
+      for (const res of results) {
+        expect(res.boards[0]?.name).toBe("Concurrent Seed Board");
+      }
+
+      const files = await fs.readdir(tempDir);
+      expect(files).not.toContain("boards.json");
+      expect(files.some((f) => f.startsWith("boards.migrated."))).toBe(true);
+      expect(files).toContain("kanban.db");
+    } finally {
+      for (const r of repos) {
+        r.close();
+      }
+    }
+  });
+
+  it("surfaces LOCK_TIMEOUT during cold-start lock contention without unlinking kanban.db", async () => {
+    const dbPath = path.join(tempDir, "kanban.db");
+    const locker = new DatabaseSync(dbPath);
+    locker.exec("BEGIN EXCLUSIVE;");
+
+    const repo = new SqliteRepository(tempDir, { busyTimeoutMs: 50 });
+    try {
+      await expect(repo.read()).rejects.toMatchObject({
+        name: "KanbanStoreError",
+        code: "LOCK_TIMEOUT",
+      });
+      await expect(fs.access(dbPath)).resolves.toBeUndefined();
+    } finally {
+      repo.close();
+      try {
+        locker.exec("ROLLBACK;");
+      } catch {
+        // Ignore rollback error.
+      }
+      locker.close();
+    }
+  });
+
+  it("surfaces CORRUPT_STORE on malformed JSON columns without silent fallback", async () => {
+    const repo = new SqliteRepository(tempDir);
+    await repo.read();
+    repo.close();
+
+    const db = new DatabaseSync(path.join(tempDir, "kanban.db"));
+    db.exec("UPDATE cards SET tags_json = '{malformed-json';");
+    db.close();
+
+    const repo2 = new SqliteRepository(tempDir);
+    try {
+      await expect(repo2.read()).rejects.toMatchObject({
+        name: "KanbanStoreError",
+        code: "CORRUPT_STORE",
+        message: expect.stringContaining("cards.tags_json"),
+      });
+    } finally {
+      repo2.close();
+    }
+  });
+
+  it("does not archive boards.json or unlink db if migration validation fails", async () => {
+    const jsonPath = path.join(tempDir, "boards.json");
+    await fs.writeFile(jsonPath, "{corrupt json", "utf8");
+
+    const repo = new SqliteRepository(tempDir);
+    try {
+      await expect(repo.read()).rejects.toMatchObject({
+        name: "KanbanStoreError",
+        code: "CORRUPT_STORE",
+      });
+      const files = await fs.readdir(tempDir);
+      expect(files).toContain("boards.json");
+      expect(files.some((f) => f.startsWith("boards.migrated."))).toBe(false);
+    } finally {
       repo.close();
     }
   });

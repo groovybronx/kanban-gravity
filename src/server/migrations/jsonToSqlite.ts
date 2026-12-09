@@ -11,18 +11,115 @@ function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
   return typeof err === "object" && err !== null && "code" in err;
 }
 
-async function writeExclusiveBackup(
+function buildRotatedBackupPath(
+  backupPath: string,
+  timestamp: number,
+  attempt: number,
+): string {
+  const dir = path.dirname(backupPath);
+  const ext = path.extname(backupPath);
+  const base = path.basename(backupPath, ext);
+  const suffix = attempt === 0 ? `${timestamp}` : `${timestamp}.${attempt}`;
+  return path.join(dir, `${base}.${suffix}${ext}`);
+}
+
+/**
+ * Writes `content` to `backupPath` without overwriting any existing file.
+ * If `backupPath` already exists (`EEXIST`), rotates to a unique timestamped
+ * sibling file and returns the path that was written.
+ */
+export async function writeRotatedBackup(
   backupPath: string,
   content: string,
-): Promise<void> {
+): Promise<string> {
   try {
     await fs.writeFile(backupPath, content, { encoding: "utf8", flag: "wx" });
+    return backupPath;
   } catch (err) {
-    if (isErrnoException(err) && err.code === "EEXIST") {
-      return;
+    if (!isErrnoException(err) || err.code !== "EEXIST") {
+      throw err;
+    }
+  }
+
+  const timestamp = Date.now();
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    const rotatedPath = buildRotatedBackupPath(backupPath, timestamp, attempt);
+    try {
+      await fs.writeFile(rotatedPath, content, {
+        encoding: "utf8",
+        flag: "wx",
+      });
+      return rotatedPath;
+    } catch (err) {
+      if (isErrnoException(err) && err.code === "EEXIST") {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new KanbanStoreError(
+    "IO_ERROR",
+    `Unable to create rotated backup for "${backupPath}" after 1000 attempts.`,
+  );
+}
+
+/**
+ * Archives `boards.json` after a successful SQLite migration `COMMIT` so
+ * subsequent startups or `--storage=json` switches do not treat stale JSON
+ * as unmigrated data. Never overwrites an existing archive file.
+ */
+export async function markJsonMigratedToSqlite(
+  dataDir: string,
+): Promise<string | null> {
+  const jsonPath = path.join(dataDir, "boards.json");
+  try {
+    await fs.access(jsonPath);
+  } catch (err) {
+    if (isErrnoException(err) && err.code === "ENOENT") {
+      return null;
     }
     throw err;
   }
+
+  const timestamp = Date.now();
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    const suffix = attempt === 0 ? `${timestamp}` : `${timestamp}.${attempt}`;
+    const archivePath = path.join(dataDir, `boards.migrated.${suffix}.json`);
+    try {
+      await fs.link(jsonPath, archivePath);
+      await fs.unlink(jsonPath);
+      return archivePath;
+    } catch (err) {
+      if (!isErrnoException(err)) {
+        throw err;
+      }
+      if (err.code === "EEXIST") {
+        continue;
+      }
+      if (err.code === "ENOENT") {
+        return null;
+      }
+      if (err.code === "EXDEV" || err.code === "EPERM") {
+        try {
+          await fs.access(archivePath);
+          continue;
+        } catch (accessErr) {
+          if (isErrnoException(accessErr) && accessErr.code === "ENOENT") {
+            await fs.rename(jsonPath, archivePath);
+            return archivePath;
+          }
+          throw accessErr;
+        }
+      }
+      throw err;
+    }
+  }
+
+  throw new KanbanStoreError(
+    "IO_ERROR",
+    `Unable to archive migrated JSON file "${jsonPath}" after 1000 attempts.`,
+  );
 }
 
 /**
@@ -72,9 +169,9 @@ export async function loadJsonForSqliteMigration(
           .join("; ")}`,
       );
     }
-    await writeExclusiveBackup(path.join(dataDir, "boards.v1.bak.json"), raw);
+    await writeRotatedBackup(path.join(dataDir, "boards.v1.bak.json"), raw);
     const migrated = migrateV1ToV2(validatedV1.data);
-    await writeExclusiveBackup(
+    await writeRotatedBackup(
       path.join(dataDir, "boards.v2.bak.json"),
       `${JSON.stringify(migrated, null, 2)}\n`,
     );
@@ -91,6 +188,6 @@ export async function loadJsonForSqliteMigration(
     );
   }
 
-  await writeExclusiveBackup(path.join(dataDir, "boards.v2.bak.json"), raw);
+  await writeRotatedBackup(path.join(dataDir, "boards.v2.bak.json"), raw);
   return validated.data;
 }
