@@ -193,13 +193,11 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  className={`kg-btn kg-btn-icon ${activeTab === "activity" && navTarget.source === "actions" ? "kg-btn-primary" : ""}`}
-                  title="Action execution log"
-                  aria-pressed={
-                    activeTab === "activity" && navTarget.source === "actions"
-                  }
+                  className={`kg-btn kg-btn-icon ${activeTab === "activity" ? "kg-btn-primary" : ""}`}
+                  title="Activity timeline & action log"
+                  aria-pressed={activeTab === "activity"}
                   onClick={() =>
-                    setNavTarget({ tab: "activity", source: "actions" })
+                    setNavTarget({ tab: "activity", source: "events" })
                   }
                 >
                   🕓
@@ -310,18 +308,6 @@ export function App() {
                     {computeNotificationCounts(board).pendingInstructions}
                   </span>
                 )}
-              </button>
-              <button
-                type="button"
-                className={`kg-tab ${activeTab === "activity" ? "active" : ""}`}
-                onClick={() =>
-                  setNavTarget({ tab: "activity", source: "events" })
-                }
-              >
-                Activity{" "}
-                <span className="kg-tab-count">
-                  {board.activityEvents.length}
-                </span>
               </button>
             </nav>
             {(() => {

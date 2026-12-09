@@ -4,7 +4,6 @@ import type {
   CardPriority,
   GitWorkspaceStatus,
   IdeaStatus,
-  TaskStatus,
 } from "../../../shared/types.js";
 import type {
   LinkGitToCardInput,
@@ -47,7 +46,6 @@ export type CardDraftField =
   | "priority"
   | "tagsText"
   | "notes"
-  | "taskStatus"
   | "ideaStatus"
   | "pinned"
   | "favorite"
@@ -59,7 +57,6 @@ export interface CardDraftState {
   priority: CardPriority;
   tagsText: string;
   notes: string;
-  taskStatus: TaskStatus;
   ideaStatus: IdeaStatus;
   pinned: boolean;
   favorite: boolean;
@@ -74,7 +71,6 @@ export function createInitialCardDraft(card: Card): CardDraftState {
     priority: card.priority,
     tagsText: card.tags.join(", "),
     notes: card.notes,
-    taskStatus: card.taskStatus,
     ideaStatus: card.ideaStatus,
     pinned: card.pinned,
     favorite: card.favorite,
@@ -102,9 +98,6 @@ export function mergeCardDraftWithRemote(
       ? draft.tagsText
       : remote.tags.join(", "),
     notes: dirtyFields.has("notes") ? draft.notes : remote.notes,
-    taskStatus: dirtyFields.has("taskStatus")
-      ? draft.taskStatus
-      : remote.taskStatus,
     ideaStatus: dirtyFields.has("ideaStatus")
       ? draft.ideaStatus
       : remote.ideaStatus,
@@ -157,10 +150,6 @@ export function buildPartialCardUpdate(
   }
   if (dirtyFields.has("notes")) {
     payload.notes = draft.notes;
-    hasField = true;
-  }
-  if (card.type === "task" && dirtyFields.has("taskStatus")) {
-    payload.taskStatus = draft.taskStatus;
     hasField = true;
   }
   if (card.type === "task" && dirtyFields.has("blockedUnit")) {

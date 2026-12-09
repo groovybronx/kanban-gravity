@@ -4,7 +4,6 @@ import type {
   CardPriority,
   Column,
   IdeaStatus,
-  TaskStatus,
 } from "../../../shared/types.js";
 import { PRIORITY_TOKENS } from "../../theme.js";
 import type { CardDraftField, CardDraftState } from "./cardDraftHelpers.js";
@@ -158,40 +157,18 @@ export function CardMetadataForm({
       </label>
 
       {card.type === "task" && (
-        <div className="kg-grid-2">
-          <label className="kg-field">
-            <span className="kg-label">Task status</span>
-            <select
-              className="kg-form-select"
-              value={draft.taskStatus}
+        <div className="kg-field">
+          <span className="kg-label">Blocker</span>
+          <label className="kg-checklist-label">
+            <input
+              type="checkbox"
+              checked={draft.blocked}
               onChange={(e) =>
-                onUpdateDraft(
-                  { taskStatus: e.target.value as TaskStatus },
-                  "taskStatus",
-                )
+                onUpdateDraft({ blocked: e.target.checked }, "blockedUnit")
               }
-            >
-              <option value="todo">To do</option>
-              <option value="preparing">Preparing</option>
-              <option value="in_progress">In progress</option>
-              <option value="review">Review</option>
-              <option value="done">Done</option>
-            </select>
+            />
+            <span>Task is blocked</span>
           </label>
-
-          <div className="kg-field">
-            <span className="kg-label">Blocker</span>
-            <label className="kg-checklist-label">
-              <input
-                type="checkbox"
-                checked={draft.blocked}
-                onChange={(e) =>
-                  onUpdateDraft({ blocked: e.target.checked }, "blockedUnit")
-                }
-              />
-              <span>Task is blocked</span>
-            </label>
-          </div>
         </div>
       )}
 

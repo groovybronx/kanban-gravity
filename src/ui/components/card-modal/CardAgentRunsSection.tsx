@@ -31,7 +31,7 @@ export function CardAgentRunsSection({
     [board.agentRuns, card.id],
   );
 
-  if (card.type !== "task" && agentRuns.length === 0) {
+  if (agentRuns.length === 0) {
     return null;
   }
 

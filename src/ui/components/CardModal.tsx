@@ -66,6 +66,9 @@ export function CardModal({
   );
   const lastCardIdRef = useRef(card.id);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [activeTab, setActiveTab] = useState<
+    "details" | "context" | "activity"
+  >("details");
 
   useEffect(() => {
     const cardChanged = lastCardIdRef.current !== card.id;
@@ -74,6 +77,7 @@ export function CardModal({
       setDraft(createInitialCardDraft(card));
       setDirtyFields(new Set());
       setConfirmDelete(false);
+      setActiveTab("details");
       return;
     }
     setDraft((prev) => mergeCardDraftWithRemote(prev, card, dirtyFields));
@@ -113,6 +117,17 @@ export function CardModal({
     () => board.actionHistory.filter((run) => run.cardId === card.id),
     [board.actionHistory, card.id],
   );
+  const contextCount =
+    card.linkedCardIds.length +
+    card.gitCommits.length +
+    (card.gitBranch ? 1 : 0);
+  const activityCount = useMemo(
+    () =>
+      board.messages.filter((m) => m.cardId === card.id).length +
+      board.agentRuns.filter((r) => r.taskId === card.id).length +
+      cardRuns.length,
+    [board.messages, board.agentRuns, card.id, cardRuns.length],
+  );
 
   const actionBtnStyle = {
     "--btn-bg": colorToken.btnBg,
@@ -148,56 +163,104 @@ export function CardModal({
         <div className="kg-modal-body">
           <ErrorBanner message={errorMessage} onDismiss={onClearError} />
 
-          <CardMetadataForm
-            card={card}
-            sortedColumns={sortedColumns}
-            draft={draft}
-            isMutating={isMutating}
-            onUpdateDraft={handleUpdateDraft}
-            onMoveCard={onMoveCard}
-            onSubmit={handleSaveDetails}
-          />
+          <div
+            className="kg-filter-pills"
+            role="tablist"
+            aria-label="Card sections"
+            style={{ marginBottom: 12 }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "details"}
+              className={`kg-filter-pill ${activeTab === "details" ? "active" : ""}`}
+              onClick={() => setActiveTab("details")}
+            >
+              Details
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "context"}
+              className={`kg-filter-pill ${activeTab === "context" ? "active" : ""}`}
+              onClick={() => setActiveTab("context")}
+            >
+              Context &amp; Git{contextCount > 0 ? ` (${contextCount})` : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "activity"}
+              className={`kg-filter-pill ${activeTab === "activity" ? "active" : ""}`}
+              onClick={() => setActiveTab("activity")}
+            >
+              Discussion &amp; Runs
+              {activityCount > 0 ? ` (${activityCount})` : ""}
+            </button>
+          </div>
 
-          <CardChecklistAndFiles
-            card={card}
-            onUpdateCard={onUpdateCard}
-            onOpenLinkedFile={onOpenLinkedFile}
-          />
+          {activeTab === "details" && (
+            <>
+              <CardMetadataForm
+                card={card}
+                sortedColumns={sortedColumns}
+                draft={draft}
+                isMutating={isMutating}
+                onUpdateDraft={handleUpdateDraft}
+                onMoveCard={onMoveCard}
+                onSubmit={handleSaveDetails}
+              />
 
-          <CardGitSection
-            card={card}
-            gitStatus={gitStatus}
-            isMutating={isMutating}
-            onLinkGit={onLinkGit}
-          />
+              <CardChecklistAndFiles
+                card={card}
+                onUpdateCard={onUpdateCard}
+                onOpenLinkedFile={onOpenLinkedFile}
+              />
+            </>
+          )}
 
-          <CardLinkedCardsSection
-            board={board}
-            card={card}
-            isMutating={isMutating}
-            onSelectCard={onSelectCard}
-            onLinkCards={onLinkCards}
-          />
+          {activeTab === "context" && (
+            <>
+              <CardGitSection
+                card={card}
+                gitStatus={gitStatus}
+                isMutating={isMutating}
+                onLinkGit={onLinkGit}
+              />
 
-          <CardAgentRunsSection
-            board={board}
-            card={card}
-            isMutating={isMutating}
-            onApproveAgentRun={onApproveAgentRun}
-            onRequestAgentRunChanges={onRequestAgentRunChanges}
-            onOpenLinkedFile={onOpenLinkedFile}
-          />
+              <CardLinkedCardsSection
+                board={board}
+                card={card}
+                isMutating={isMutating}
+                onSelectCard={onSelectCard}
+                onLinkCards={onLinkCards}
+              />
+            </>
+          )}
 
-          <CardConversationSection
-            board={board}
-            card={card}
-            isMutating={isMutating}
-            canMessage={canMessage}
-            onSendMessage={onSendMessage}
-            onRetryInstruction={onRetryInstruction}
-          />
+          {activeTab === "activity" && (
+            <>
+              <CardConversationSection
+                board={board}
+                card={card}
+                isMutating={isMutating}
+                canMessage={canMessage}
+                onSendMessage={onSendMessage}
+                onRetryInstruction={onRetryInstruction}
+              />
 
-          <CardActionHistorySection cardRuns={cardRuns} />
+              <CardAgentRunsSection
+                board={board}
+                card={card}
+                isMutating={isMutating}
+                onApproveAgentRun={onApproveAgentRun}
+                onRequestAgentRunChanges={onRequestAgentRunChanges}
+                onOpenLinkedFile={onOpenLinkedFile}
+              />
+
+              <CardActionHistorySection cardRuns={cardRuns} />
+            </>
+          )}
         </div>
 
         <div className="kg-modal-footer">
