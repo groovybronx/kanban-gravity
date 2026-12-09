@@ -25,6 +25,46 @@ export function sortColumns<T extends Pick<Column, "order">>(
   return [...columns].sort((a, b) => a.order - b.order);
 }
 
+/** Trim each string in `items` and drop empty entries. */
+export function normalizeStringList(items: readonly string[]): string[] {
+  return items.map((item) => item.trim()).filter(Boolean);
+}
+
+/** Split a comma-separated tag input into trimmed, non-empty tags. */
+export function parseTagInput(raw: string): string[] {
+  return normalizeStringList(raw.split(","));
+}
+
+/** Canonical normalized tokens for terminal "done" columns. */
+export const DONE_COLUMN_TOKENS: readonly string[] = [
+  "complete",
+  "done",
+  "finished",
+  "closed",
+];
+
+/** Canonical normalized column aliases for automated workflow stages. */
+export const STAGE_COLUMN_ALIASES: Record<string, readonly string[]> = {
+  develop: [
+    "develop",
+    "in-progress",
+    "doing",
+    "dev",
+    "development",
+    "implement",
+    "implementation",
+  ],
+  test: [
+    "test",
+    "qa",
+    "review",
+    "testing",
+    "verify",
+    "verification",
+    "code-review",
+  ],
+};
+
 /**
  * Infer a semantic ColumnRole from an existing column's id/title when an
  * explicit `role` is not yet set (backward compatibility for legacy boards).
@@ -39,26 +79,13 @@ export function inferColumnRole(
     normalizeRoleToken(column.id),
     normalizeRoleToken(column.title),
   ];
+  const developAliases = STAGE_COLUMN_ALIASES.develop ?? [];
+  const testAliases = STAGE_COLUMN_ALIASES.test ?? [];
   for (const token of tokens) {
-    if (
-      token === "complete" ||
-      token === "done" ||
-      token === "finished" ||
-      token === "closed"
-    ) {
+    if (DONE_COLUMN_TOKENS.includes(token)) {
       return "done";
     }
-    if (
-      token === "uat" ||
-      token === "test" ||
-      token === "testing" ||
-      token === "qa" ||
-      token === "deploy" ||
-      token === "review" ||
-      token === "verify" ||
-      token === "verification" ||
-      token === "code-review"
-    ) {
+    if (token === "uat" || token === "deploy" || testAliases.includes(token)) {
       return "review";
     }
     if (
@@ -73,13 +100,7 @@ export function inferColumnRole(
     if (
       token === "plan" ||
       token === "preparing" ||
-      token === "develop" ||
-      token === "in-progress" ||
-      token === "doing" ||
-      token === "dev" ||
-      token === "development" ||
-      token === "implement" ||
-      token === "implementation"
+      developAliases.includes(token)
     ) {
       return "active";
     }

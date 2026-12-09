@@ -12,7 +12,10 @@ import {
   mergeCardDraftWithRemote,
   type CardDraftField,
 } from "../src/ui/components/CardModal.js";
-import { runGuardedFocusRefresh } from "../src/ui/hooks/useKanbanApp.js";
+import {
+  runGuardedBoardSelection,
+  runGuardedFocusRefresh,
+} from "../src/ui/hooks/useKanbanApp.js";
 
 function makeView(boardId: string, boardName: string): KanbanViewPayload {
   const now = "2026-12-09T04:00:00.000Z";
@@ -288,5 +291,89 @@ describe("DDD-46 code review fixes: focus refresh & partial CardModal drafts", (
       blocked: true,
       blockerReason: "Waiting for API",
     });
+  });
+
+  it("restores activeBoardId after failed board switch so proposals on rendered board refresh", async () => {
+    let renderedView: KanbanViewPayload = makeView("board-a", "Board A");
+    let activeBoardId: string | undefined = renderedView.activeBoardId;
+    let generation = 1;
+
+    const guards = {
+      getLastCommittedBoardId: () => renderedView.activeBoardId,
+      setActiveBoardId: (nextId: string | undefined) => {
+        activeBoardId = nextId;
+      },
+      nextGeneration: () => {
+        generation += 1;
+        return generation;
+      },
+      getGeneration: () => generation,
+    };
+
+    // Attempt to switch to board-b, which fails and returns null without committing.
+    const switchResult = await runGuardedBoardSelection(
+      "board-b",
+      async () => null,
+      guards,
+    );
+
+    expect(switchResult).toBeNull();
+    expect(renderedView.activeBoardId).toBe("board-a");
+    expect(activeBoardId).toBe("board-a");
+
+    // Submit a proposal on the still-rendered board-a, guarded like mutateAndRefresh + runBoardMutation.
+    const submitProposalOnRenderedBoard =
+      async (): Promise<KanbanViewPayload | null> => {
+        const expectedBoardId = renderedView.activeBoardId;
+        const writeSucceeded = true;
+        if (!writeSucceeded || activeBoardId !== expectedBoardId) {
+          return null;
+        }
+        const refreshed = makeView("board-a", "Board A (updated)");
+        renderedView = refreshed;
+        activeBoardId = refreshed.activeBoardId;
+        generation += 1;
+        return refreshed;
+      };
+
+    const proposalResult = await submitProposalOnRenderedBoard();
+    expect(proposalResult).not.toBeNull();
+    expect(proposalResult?.activeBoardId).toBe("board-a");
+    expect(proposalResult?.board.name).toBe("Board A (updated)");
+  });
+
+  it("does not overwrite a newer board selection when an older selection fails", async () => {
+    const lastCommitted = "board-a";
+    let activeBoardId: string | undefined = lastCommitted;
+    let generation = 1;
+
+    let resolveOlderSwitch!: (value: KanbanViewPayload | null) => void;
+    const olderSwitch = runGuardedBoardSelection(
+      "board-b",
+      () =>
+        new Promise<KanbanViewPayload | null>((resolve) => {
+          resolveOlderSwitch = resolve;
+        }),
+      {
+        getLastCommittedBoardId: () => lastCommitted,
+        setActiveBoardId: (nextId) => {
+          activeBoardId = nextId;
+        },
+        nextGeneration: () => {
+          generation += 1;
+          return generation;
+        },
+        getGeneration: () => generation,
+      },
+    );
+
+    // User starts a newer switch to board-c before board-b fails.
+    generation += 1;
+    activeBoardId = "board-c";
+
+    resolveOlderSwitch(null);
+    const result = await olderSwitch;
+    expect(result).toBeNull();
+    expect(activeBoardId).toBe("board-c");
   });
 });

@@ -1,18 +1,12 @@
-import type { CSSProperties, DragEvent } from "react";
+import type { DragEvent } from "react";
 import type { AgentRun, Card, Column } from "../../shared/types.js";
-import { PRIORITY_TOKENS, STAGE_COLORS } from "../theme.js";
-
-const RUN_STATUS_BADGES: Record<
-  AgentRun["status"],
-  { label: string; chipClass: string }
-> = {
-  queued: { label: "Run queued", chipClass: "chip-slate" },
-  running: { label: "Agent running", chipClass: "chip-blue" },
-  awaiting_review: { label: "Awaiting review", chipClass: "chip-violet" },
-  approved: { label: "Run approved", chipClass: "chip-emerald" },
-  failed: { label: "Run failed", chipClass: "chip-amber" },
-  blocked: { label: "Run blocked", chipClass: "chip-amber" },
-};
+import {
+  AGENT_RUN_BADGE,
+  getStageAccentStyle,
+  PRIORITY_TOKENS,
+  STAGE_COLORS,
+} from "../theme.js";
+import { StageActionButton } from "./StageActionButton.js";
 
 export interface CardItemProps {
   card: Card;
@@ -46,17 +40,7 @@ export function CardItem({
   const doneChecks = card.checklist.filter((item) => item.done).length;
   const totalChecks = card.checklist.length;
 
-  const cardStyle = {
-    "--accent-color": colorToken.hex,
-    "--accent-glow": colorToken.glow,
-  } as CSSProperties;
-
-  const actionBtnStyle = {
-    "--btn-bg": colorToken.btnBg,
-    "--btn-border": colorToken.btnBorder,
-    "--btn-text": colorToken.btnText,
-    "--btn-glow": colorToken.glow,
-  } as CSSProperties;
+  const cardStyle = getStageAccentStyle(colorToken);
 
   return (
     <article
@@ -89,10 +73,12 @@ export function CardItem({
           )}
           {latestRun && (
             <span
-              className={`chip ${RUN_STATUS_BADGES[latestRun.status].chipClass}`}
+              className={`chip ${AGENT_RUN_BADGE[latestRun.status].chipClass}`}
               title={latestRun.summary || latestRun.status}
             >
-              🤖 {RUN_STATUS_BADGES[latestRun.status].label}
+              🤖{" "}
+              {AGENT_RUN_BADGE[latestRun.status].compactLabel ??
+                AGENT_RUN_BADGE[latestRun.status].label}
             </span>
           )}
         </div>
@@ -146,22 +132,12 @@ export function CardItem({
         </div>
 
         {column.action && (
-          <button
-            type="button"
-            disabled={isBusy}
-            className="kg-action-btn"
-            style={actionBtnStyle}
+          <StageActionButton
+            action={column.action}
+            colorToken={colorToken}
+            isBusy={isBusy}
             onClick={() => onRunAction(card)}
-          >
-            <span>
-              {isBusy
-                ? "…"
-                : column.action.kind === "shell_command"
-                  ? "⌘"
-                  : "▶"}
-            </span>
-            <span>{isBusy ? "Running..." : column.action.label}</span>
-          </button>
+          />
         )}
       </div>
     </article>

@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
+import { normalizeStringList } from "../../shared/defaults.js";
 import {
+  getDecisionGraphChain,
   searchBoardKnowledge,
   type SearchKnowledgeOptions,
   type SearchKnowledgeResult,
@@ -7,6 +9,7 @@ import {
 import type {
   ActivityEvent,
   AgentRun,
+  Board,
   Decision,
   DecisionStatus,
   KnowledgeCategory,
@@ -21,6 +24,7 @@ import {
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
+import { findCardOrThrow } from "./cardDomainHelpers.js";
 
 export type { SearchKnowledgeOptions, SearchKnowledgeResult };
 
@@ -89,6 +93,62 @@ function scoreContextRelevance(
   return score;
 }
 
+function findDecisionOrThrow(
+  board: Board,
+  decisionId: string,
+  notFoundMessage?: string,
+): Decision {
+  const decision = board.decisions.find((d) => d.id === decisionId);
+  if (!decision) {
+    throw new KanbanStoreError(
+      "DECISION_NOT_FOUND",
+      notFoundMessage ?? `Decision "${decisionId}" not found.`,
+    );
+  }
+  return decision;
+}
+
+function transitionProposedDecision(
+  board: Board,
+  activity: ActivityService,
+  decisionId: string,
+  options: {
+    targetStatus: "approved" | "rejected";
+    actor: string;
+    eventType: "DecisionApproved" | "DecisionRejected";
+    actionVerb: string;
+  },
+): Decision {
+  const decision = findDecisionOrThrow(board, decisionId);
+  if (decision.status !== "proposed") {
+    throw new KanbanStoreError(
+      "INVALID_STATE",
+      `Decision "${decisionId}" cannot be ${options.actionVerb} from status "${decision.status}".`,
+    );
+  }
+
+  const now = new Date().toISOString();
+  const normalizedActor = options.actor.trim() || "user";
+  decision.status = options.targetStatus;
+  decision.approvedBy =
+    options.targetStatus === "approved" ? normalizedActor : null;
+  decision.updatedAt = now;
+  board.updatedAt = now;
+
+  activity.appendEvent(
+    board,
+    {
+      cardId: null,
+      eventType: options.eventType,
+      actor: normalizedActor,
+      payload: { decisionId: decision.id, title: decision.title },
+    },
+    now,
+  );
+
+  return decision;
+}
+
 export class KnowledgeService {
   private readonly repo: StoreRepository;
   private readonly activity: ActivityService;
@@ -125,7 +185,7 @@ export class KnowledgeService {
         proposedBy: input.proposedBy.trim() || "agent",
         approvedBy: null,
         supersededById: null,
-        tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
+        tags: normalizeStringList(input.tags ?? []),
         createdAt: now,
         updatedAt: now,
       };
@@ -155,38 +215,12 @@ export class KnowledgeService {
   ): Promise<Decision> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const decision = board.decisions.find((d) => d.id === decisionId);
-      if (!decision) {
-        throw new KanbanStoreError(
-          "DECISION_NOT_FOUND",
-          `Decision "${decisionId}" not found.`,
-        );
-      }
-      if (decision.status !== "proposed") {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Decision "${decisionId}" cannot be approved from status "${decision.status}".`,
-        );
-      }
-
-      const now = new Date().toISOString();
-      decision.status = "approved";
-      decision.approvedBy = approvedBy.trim() || "user";
-      decision.updatedAt = now;
-      board.updatedAt = now;
-
-      this.activity.appendEvent(
-        board,
-        {
-          cardId: null,
-          eventType: "DecisionApproved",
-          actor: decision.approvedBy,
-          payload: { decisionId: decision.id, title: decision.title },
-        },
-        now,
-      );
-
-      return decision;
+      return transitionProposedDecision(board, this.activity, decisionId, {
+        targetStatus: "approved",
+        actor: approvedBy,
+        eventType: "DecisionApproved",
+        actionVerb: "approved",
+      });
     });
   }
 
@@ -197,38 +231,12 @@ export class KnowledgeService {
   ): Promise<Decision> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const decision = board.decisions.find((d) => d.id === decisionId);
-      if (!decision) {
-        throw new KanbanStoreError(
-          "DECISION_NOT_FOUND",
-          `Decision "${decisionId}" not found.`,
-        );
-      }
-      if (decision.status !== "proposed") {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Decision "${decisionId}" cannot be rejected from status "${decision.status}".`,
-        );
-      }
-
-      const now = new Date().toISOString();
-      decision.status = "rejected";
-      decision.approvedBy = null;
-      decision.updatedAt = now;
-      board.updatedAt = now;
-
-      this.activity.appendEvent(
-        board,
-        {
-          cardId: null,
-          eventType: "DecisionRejected",
-          actor: rejectedBy.trim() || "user",
-          payload: { decisionId: decision.id, title: decision.title },
-        },
-        now,
-      );
-
-      return decision;
+      return transitionProposedDecision(board, this.activity, decisionId, {
+        targetStatus: "rejected",
+        actor: rejectedBy,
+        eventType: "DecisionRejected",
+        actionVerb: "rejected",
+      });
     });
   }
 
@@ -245,26 +253,18 @@ export class KnowledgeService {
           "A decision cannot supersede itself.",
         );
       }
-      const decision = board.decisions.find((d) => d.id === decisionId);
-      if (!decision) {
-        throw new KanbanStoreError(
-          "DECISION_NOT_FOUND",
-          `Decision "${decisionId}" not found.`,
-        );
-      }
+      const decision = findDecisionOrThrow(board, decisionId);
       if (decision.status !== "approved") {
         throw new KanbanStoreError(
           "INVALID_STATE",
           `Only approved decisions can be superseded (got "${decision.status}").`,
         );
       }
-      const replacement = board.decisions.find((d) => d.id === supersededById);
-      if (!replacement) {
-        throw new KanbanStoreError(
-          "DECISION_NOT_FOUND",
-          `Superseding decision "${supersededById}" not found.`,
-        );
-      }
+      const replacement = findDecisionOrThrow(
+        board,
+        supersededById,
+        `Superseding decision "${supersededById}" not found.`,
+      );
       if (replacement.status !== "approved") {
         throw new KanbanStoreError(
           "INVALID_STATE",
@@ -274,21 +274,19 @@ export class KnowledgeService {
 
       // Defense-in-depth for corrupted or imported data where an approved
       // replacement might already carry a stale supersededById reference.
-      const visited = new Set<string>([replacement.id]);
-      let cursorId: string | null = replacement.supersededById;
-      while (cursorId) {
-        if (cursorId === decision.id) {
-          throw new KanbanStoreError(
-            "INVALID_STATE",
-            `Superseding decision "${decision.id}" with "${replacement.id}" would create a cycle.`,
-          );
-        }
-        if (visited.has(cursorId)) {
-          break;
-        }
-        visited.add(cursorId);
-        const nextDecision = board.decisions.find((d) => d.id === cursorId);
-        cursorId = nextDecision?.supersededById ?? null;
+      const replacementChain = getDecisionGraphChain(
+        board.decisions,
+        replacement.id,
+      );
+      if (
+        replacementChain.hasCycle ||
+        replacementChain.predecessors.some((d) => d.id === decision.id) ||
+        replacementChain.successors.some((d) => d.id === decision.id)
+      ) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Superseding decision "${decision.id}" with "${replacement.id}" would create a cycle.`,
+        );
       }
 
       const now = new Date().toISOString();
@@ -327,16 +325,7 @@ export class KnowledgeService {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
 
-    const activeTask = taskId
-      ? (board.cards.find((c) => c.id === taskId) ?? null)
-      : null;
-
-    if (taskId && !activeTask) {
-      throw new KanbanStoreError(
-        "CARD_NOT_FOUND",
-        `Card "${taskId}" not found in board "${board.name}".`,
-      );
-    }
+    const activeTask = taskId ? findCardOrThrow(board, taskId) : null;
 
     const activeTags = new Set(
       (activeTask?.tags ?? []).map((t) => t.toLowerCase()),
@@ -344,51 +333,41 @@ export class KnowledgeService {
     const activeCategory = activeTask?.category ?? null;
     const linkedIdSet = new Set(activeTask?.linkedCardIds ?? []);
 
-    const allLinkedCards = board.cards
+    const scoredLinkedCards = board.cards
       .filter((c) => linkedIdSet.has(c.id) && c.archivedAt === null)
-      .sort(
-        (a, b) =>
-          scoreContextRelevance(
-            b.tags,
-            b.category,
-            activeTags,
-            activeCategory,
-            b.pinned || b.favorite,
-            b.updatedAt,
-          ) -
-          scoreContextRelevance(
-            a.tags,
-            a.category,
-            activeTags,
-            activeCategory,
-            a.pinned || a.favorite,
-            a.updatedAt,
-          ),
-      );
+      .map((item) => ({
+        item,
+        score: scoreContextRelevance(
+          item.tags,
+          item.category,
+          activeTags,
+          activeCategory,
+          item.pinned || item.favorite,
+          item.updatedAt,
+        ),
+      }))
+      .sort((a, b) => b.score - a.score);
+    const allLinkedCards = scoredLinkedCards.map((entry) => entry.item);
 
-    const allApprovedDecisions = board.decisions
+    const scoredApprovedDecisions = board.decisions
       .filter((d) => d.status === "approved")
-      .sort(
-        (a, b) =>
-          scoreContextRelevance(
-            b.tags,
-            b.category,
-            activeTags,
-            activeCategory,
-            false,
-            b.updatedAt,
-          ) -
-          scoreContextRelevance(
-            a.tags,
-            a.category,
-            activeTags,
-            activeCategory,
-            false,
-            a.updatedAt,
-          ),
-      );
+      .map((item) => ({
+        item,
+        score: scoreContextRelevance(
+          item.tags,
+          item.category,
+          activeTags,
+          activeCategory,
+          false,
+          item.updatedAt,
+        ),
+      }))
+      .sort((a, b) => b.score - a.score);
+    const allApprovedDecisions = scoredApprovedDecisions.map(
+      (entry) => entry.item,
+    );
 
-    const allPinnedNotes = board.cards
+    const scoredPinnedNotes = board.cards
       .filter(
         (c) =>
           c.type === "note" &&
@@ -396,25 +375,19 @@ export class KnowledgeService {
           (c.pinned || c.favorite) &&
           !linkedIdSet.has(c.id),
       )
-      .sort(
-        (a, b) =>
-          scoreContextRelevance(
-            b.tags,
-            b.category,
-            activeTags,
-            activeCategory,
-            true,
-            b.updatedAt,
-          ) -
-          scoreContextRelevance(
-            a.tags,
-            a.category,
-            activeTags,
-            activeCategory,
-            true,
-            a.updatedAt,
-          ),
-      );
+      .map((item) => ({
+        item,
+        score: scoreContextRelevance(
+          item.tags,
+          item.category,
+          activeTags,
+          activeCategory,
+          true,
+          item.updatedAt,
+        ),
+      }))
+      .sort((a, b) => b.score - a.score);
+    const allPinnedNotes = scoredPinnedNotes.map((entry) => entry.item);
 
     const allRecentMessages = (
       activeTask
@@ -502,43 +475,20 @@ export class KnowledgeService {
       | { kind: "decision"; item: Decision; score: number };
 
     const rankedKnowledge: RankedKnowledgeEntry[] = [
-      ...allLinkedCards.map((item) => ({
+      ...scoredLinkedCards.map(({ item, score }) => ({
         kind: "linked" as const,
         item,
-        score:
-          20 +
-          scoreContextRelevance(
-            item.tags,
-            item.category,
-            activeTags,
-            activeCategory,
-            item.pinned || item.favorite,
-            item.updatedAt,
-          ),
+        score: 20 + score,
       })),
-      ...allPinnedNotes.slice(0, 10).map((item) => ({
+      ...scoredPinnedNotes.slice(0, 10).map(({ item, score }) => ({
         kind: "note" as const,
         item,
-        score: scoreContextRelevance(
-          item.tags,
-          item.category,
-          activeTags,
-          activeCategory,
-          true,
-          item.updatedAt,
-        ),
+        score,
       })),
-      ...allApprovedDecisions.slice(0, 15).map((item) => ({
+      ...scoredApprovedDecisions.slice(0, 15).map(({ item, score }) => ({
         kind: "decision" as const,
         item,
-        score: scoreContextRelevance(
-          item.tags,
-          item.category,
-          activeTags,
-          activeCategory,
-          false,
-          item.updatedAt,
-        ),
+        score,
       })),
     ].sort((a, b) => b.score - a.score);
 

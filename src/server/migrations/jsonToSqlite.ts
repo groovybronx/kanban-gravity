@@ -3,8 +3,8 @@ import path from "node:path";
 import type { KanbanStoreData } from "../../shared/types.js";
 import {
   isErrnoException,
-  KanbanStoreError,
   loadAndMigrateJsonStore,
+  withTimestampedRetry,
   writeRotatedBackup,
 } from "../storageUtils.js";
 
@@ -28,43 +28,38 @@ export async function markJsonMigratedToSqlite(
     throw err;
   }
 
-  const timestamp = Date.now();
-  for (let attempt = 0; attempt < 1000; attempt += 1) {
-    const suffix = attempt === 0 ? `${timestamp}` : `${timestamp}.${attempt}`;
-    const archivePath = path.join(dataDir, `boards.migrated.${suffix}.json`);
-    try {
-      await fs.link(jsonPath, archivePath);
-      await fs.unlink(jsonPath);
-      return archivePath;
-    } catch (err) {
-      if (!isErrnoException(err)) {
+  return withTimestampedRetry<string | null>(
+    (suffix) => path.join(dataDir, `boards.migrated.${suffix}.json`),
+    async (archivePath) => {
+      try {
+        await fs.link(jsonPath, archivePath);
+        await fs.unlink(jsonPath);
+        return archivePath;
+      } catch (err) {
+        if (!isErrnoException(err)) {
+          throw err;
+        }
+        if (err.code === "ENOENT") {
+          return null;
+        }
+        if (err.code === "EXDEV" || err.code === "EPERM") {
+          try {
+            await fs.access(archivePath);
+            throw Object.assign(new Error("Archive path exists"), {
+              code: "EEXIST",
+            });
+          } catch (accessErr) {
+            if (isErrnoException(accessErr) && accessErr.code === "ENOENT") {
+              await fs.rename(jsonPath, archivePath);
+              return archivePath;
+            }
+            throw accessErr;
+          }
+        }
         throw err;
       }
-      if (err.code === "EEXIST") {
-        continue;
-      }
-      if (err.code === "ENOENT") {
-        return null;
-      }
-      if (err.code === "EXDEV" || err.code === "EPERM") {
-        try {
-          await fs.access(archivePath);
-          continue;
-        } catch (accessErr) {
-          if (isErrnoException(accessErr) && accessErr.code === "ENOENT") {
-            await fs.rename(jsonPath, archivePath);
-            return archivePath;
-          }
-          throw accessErr;
-        }
-      }
-      throw err;
-    }
-  }
-
-  throw new KanbanStoreError(
-    "IO_ERROR",
-    `Unable to archive migrated JSON file "${jsonPath}" after 1000 attempts.`,
+    },
+    `archive migrated JSON file "${jsonPath}"`,
   );
 }
 

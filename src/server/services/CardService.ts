@@ -2,11 +2,15 @@ import crypto from "node:crypto";
 import {
   inferTaskStatusFromColumn,
   normalizeCardOrders,
+  normalizeStringList,
+  sortColumns,
 } from "../../shared/defaults.js";
+import { getActiveTasks } from "../../shared/notifications.js";
 import { buildViewPayload, createDefaultCardFields } from "../seedDefaults.js";
 import { formatCardId } from "../../shared/template.js";
 import {
   ActionRunSchema,
+  MAX_ACTION_HISTORY,
   type ActionRun,
   type Board,
   type CardPriority,
@@ -22,6 +26,9 @@ import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 import {
+  findActiveTaskOrThrow,
+  findCardOrThrow,
+  findColumnOrThrow,
   sanitizeLinkedFiles,
   setCardBlockedState,
 } from "./cardDomainHelpers.js";
@@ -121,19 +128,6 @@ export interface RecordActionRunInput {
   conversationId?: string | null;
 }
 
-const MAX_ACTION_HISTORY = 200;
-
-function findCardOrThrow(board: Board, cardId: string): ProjectCard {
-  const card = board.cards.find((c) => c.id === cardId);
-  if (!card) {
-    throw new KanbanStoreError(
-      "CARD_NOT_FOUND",
-      `Card "${cardId}" not found in board "${board.name}".`,
-    );
-  }
-  return card;
-}
-
 export class CardService {
   private readonly repo: StoreRepository;
   private readonly activity: ActivityService;
@@ -166,17 +160,15 @@ export class CardService {
         );
       }
 
-      const sortedColumns = [...board.columns].sort(
-        (a, b) => a.order - b.order,
-      );
+      const sortedColumns = sortColumns(board.columns);
       const targetColumn = input.columnId
-        ? sortedColumns.find((col) => col.id === input.columnId)
+        ? findColumnOrThrow(board, input.columnId)
         : sortedColumns[0];
 
       if (!targetColumn) {
         throw new KanbanStoreError(
           "COLUMN_NOT_FOUND",
-          `Column "${input.columnId ?? "default"}" not found in board "${board.name}".`,
+          `Column "default" not found in board "${board.name}".`,
         );
       }
 
@@ -184,10 +176,7 @@ export class CardService {
       const cardId = formatCardId(board.keyPrefix, board.nextCardNumber);
       board.nextCardNumber += 1;
 
-      const existingInColumn = board.cards.filter(
-        (c) =>
-          c.type === "task" && c.columnId === targetColumn.id && !c.archivedAt,
-      );
+      const existingInColumn = getActiveTasks(board, targetColumn.id);
 
       const card = createDefaultCardFields({
         id: cardId,
@@ -197,12 +186,10 @@ export class CardService {
         title: trimmedTitle,
         description: (input.content ?? input.description ?? "").trim(),
         priority: input.priority ?? "medium",
-        tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
+        tags: normalizeStringList(input.tags ?? []),
         category: input.category?.trim() || null,
         linkedFiles: sanitizeLinkedFiles(input.linkedFiles ?? []).files,
-        linkedCardIds: (input.linkedCardIds ?? [])
-          .map((id) => id.trim())
-          .filter(Boolean),
+        linkedCardIds: normalizeStringList(input.linkedCardIds ?? []),
         checklist: input.checklist ?? [],
         notes: input.notes?.trim() ?? "",
         pinned: input.pinned ?? false,
@@ -259,15 +246,13 @@ export class CardService {
         card.priority = input.priority;
       }
       if (input.tags !== undefined) {
-        card.tags = input.tags.map((t) => t.trim()).filter(Boolean);
+        card.tags = normalizeStringList(input.tags);
       }
       if (input.category !== undefined) {
         card.category = input.category?.trim() || null;
       }
       if (input.linkedFiles !== undefined) {
-        card.linkedFiles = input.linkedFiles
-          .map((f) => f.trim())
-          .filter(Boolean);
+        card.linkedFiles = normalizeStringList(input.linkedFiles);
       }
       if (input.checklist !== undefined) {
         card.checklist = input.checklist;
@@ -339,29 +324,13 @@ export class CardService {
   ): Promise<{ card: ProjectCard; view: KanbanViewPayload }> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
-      const card = findCardOrThrow(board, input.cardId);
-      if (card.type !== "task") {
-        throw new KanbanStoreError(
-          "INVALID_CARD_TYPE",
-          `Only task cards can be moved across Kanban columns (got "${card.type}").`,
-        );
-      }
-      if (card.archivedAt !== null) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Archived task "${card.id}" cannot be moved.`,
-        );
-      }
-
-      const targetColumn = board.columns.find(
-        (col) => col.id === input.targetColumnId,
+      const card = findActiveTaskOrThrow(
+        board,
+        input.cardId,
+        `Only task cards can be moved across Kanban columns.`,
       );
-      if (!targetColumn) {
-        throw new KanbanStoreError(
-          "COLUMN_NOT_FOUND",
-          `Column "${input.targetColumnId}" not found in board "${board.name}".`,
-        );
-      }
+
+      const targetColumn = findColumnOrThrow(board, input.targetColumnId);
 
       const now = new Date().toISOString();
       moveTaskCardInBoard(board, card, targetColumn, {
@@ -380,15 +349,9 @@ export class CardService {
   ): Promise<KanbanViewPayload> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const index = board.cards.findIndex((c) => c.id === cardId);
-      if (index === -1) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Card "${cardId}" not found in board "${board.name}".`,
-        );
-      }
-      const removed = board.cards[index];
-      board.cards.splice(index, 1);
+      const card = findCardOrThrow(board, cardId);
+      const index = board.cards.indexOf(card);
+      const [removed] = board.cards.splice(index, 1);
       for (const remaining of board.cards) {
         if (remaining.linkedCardIds.includes(cardId)) {
           remaining.linkedCardIds = remaining.linkedCardIds.filter(
@@ -410,12 +373,7 @@ export class CardService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const card = findCardOrThrow(board, input.cardId);
-      if (!board.columns.some((col) => col.id === input.columnId)) {
-        throw new KanbanStoreError(
-          "COLUMN_NOT_FOUND",
-          `Column "${input.columnId}" not found in board "${board.name}".`,
-        );
-      }
+      findColumnOrThrow(board, input.columnId);
       const now = new Date().toISOString();
 
       const run = ActionRunSchema.parse({
@@ -636,9 +594,7 @@ export class CardService {
           `Archived idea "${idea.id}" cannot be converted.`,
         );
       }
-      const sortedColumns = [...board.columns].sort(
-        (a, b) => a.order - b.order,
-      );
+      const sortedColumns = sortColumns(board.columns);
       const defaultColumn = sortedColumns[0];
       if (!defaultColumn) {
         throw new KanbanStoreError(
@@ -659,24 +615,13 @@ export class CardService {
           );
         }
         const targetColumn = spec.columnId
-          ? sortedColumns.find((col) => col.id === spec.columnId)
+          ? findColumnOrThrow(board, spec.columnId)
           : defaultColumn;
-        if (!targetColumn) {
-          throw new KanbanStoreError(
-            "COLUMN_NOT_FOUND",
-            `Column "${spec.columnId ?? "default"}" not found in board "${board.name}".`,
-          );
-        }
 
         const taskId = formatCardId(board.keyPrefix, board.nextCardNumber);
         board.nextCardNumber += 1;
 
-        const existingInColumn = board.cards.filter(
-          (c) =>
-            c.type === "task" &&
-            c.columnId === targetColumn.id &&
-            !c.archivedAt,
-        );
+        const existingInColumn = getActiveTasks(board, targetColumn.id);
 
         const task = createDefaultCardFields({
           id: taskId,
@@ -688,7 +633,7 @@ export class CardService {
           priority: spec.priority ?? idea.priority,
           tags:
             spec.tags !== undefined
-              ? spec.tags.map((t) => t.trim()).filter(Boolean)
+              ? normalizeStringList(spec.tags)
               : [...idea.tags],
           linkedCardIds: [idea.id],
           linkedFiles: [...idea.linkedFiles],

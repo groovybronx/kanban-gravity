@@ -17,6 +17,10 @@ import {
 import { executeShellAction } from "../actionRunner.js";
 import { formatCardDetailsText, formatCardSearchText } from "../formatters.js";
 import {
+  findCardOrThrow,
+  findColumnOrThrow,
+} from "../services/cardDomainHelpers.js";
+import {
   okJsonResult,
   okViewResult,
   withErrorHandling,
@@ -251,15 +255,8 @@ export function registerCardTools(
     },
     withErrorHandling(async ({ boardId, cardId }) => {
       const board = await boardService.getBoard(boardId);
-      const card = board.cards.find((c) => c.id === cardId);
-      if (!card) {
-        throw new Error(`Card "${cardId}" not found in board "${board.name}".`);
-      }
-
-      const column = board.columns.find((col) => col.id === card.columnId);
-      if (!column) {
-        throw new Error(`Column "${card.columnId}" not found.`);
-      }
+      const card = findCardOrThrow(board, cardId);
+      const column = findColumnOrThrow(board, card.columnId);
 
       if (!column.action || column.action.kind !== "shell_command") {
         throw new Error(

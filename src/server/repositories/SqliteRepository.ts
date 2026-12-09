@@ -315,6 +315,33 @@ function buildSafeFtsQuery(query: string): string | null {
   return tokens.map((t) => `"${t}"*`).join(" AND ");
 }
 
+const BOARD_CHILD_TABLES = [
+  "fts_entries",
+  "activity_events",
+  "action_history",
+  "agent_runs",
+  "decisions",
+  "pending_instructions",
+  "messages",
+  "card_links",
+  "cards",
+  "columns",
+] as const;
+
+function ensureColumn(
+  db: DatabaseSync,
+  table: string,
+  column: string,
+  sqlDef: string,
+): boolean {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as SqlRow[];
+  if (columns.some((col) => asString(col["name"]) === column)) {
+    return false;
+  }
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${sqlDef};`);
+  return true;
+}
+
 /**
  * SQLite-backed implementation of `StoreRepository` using Node's built-in
  * `node:sqlite` (`DatabaseSync`) with WAL mode, transactional updates,
@@ -601,66 +628,15 @@ export class SqliteRepository implements StoreRepository {
   }
 
   private runSchemaMigrations(db: DatabaseSync): void {
-    const decisionColumns = db
-      .prepare("PRAGMA table_info(decisions)")
-      .all() as SqlRow[];
-    if (!decisionColumns.some((col) => asString(col["name"]) === "category")) {
-      db.exec("ALTER TABLE decisions ADD COLUMN category TEXT;");
-    }
+    ensureColumn(db, "decisions", "category", "TEXT");
+    ensureColumn(db, "pending_instructions", "last_attempt_at", "TEXT");
+    ensureColumn(db, "pending_instructions", "next_retry_at", "TEXT");
+    ensureColumn(db, "cards", "git_branch", "TEXT");
+    ensureColumn(db, "cards", "git_commits_json", "TEXT NOT NULL DEFAULT '[]'");
+    ensureColumn(db, "agent_runs", "git_branch", "TEXT");
+    ensureColumn(db, "agent_runs", "git_commit_sha", "TEXT");
 
-    const instructionColumns = db
-      .prepare("PRAGMA table_info(pending_instructions)")
-      .all() as SqlRow[];
-    if (
-      !instructionColumns.some(
-        (col) => asString(col["name"]) === "last_attempt_at",
-      )
-    ) {
-      db.exec(
-        "ALTER TABLE pending_instructions ADD COLUMN last_attempt_at TEXT;",
-      );
-    }
-    if (
-      !instructionColumns.some(
-        (col) => asString(col["name"]) === "next_retry_at",
-      )
-    ) {
-      db.exec(
-        "ALTER TABLE pending_instructions ADD COLUMN next_retry_at TEXT;",
-      );
-    }
-
-    const cardColumns = db
-      .prepare("PRAGMA table_info(cards)")
-      .all() as SqlRow[];
-    if (!cardColumns.some((col) => asString(col["name"]) === "git_branch")) {
-      db.exec("ALTER TABLE cards ADD COLUMN git_branch TEXT;");
-    }
-    if (
-      !cardColumns.some((col) => asString(col["name"]) === "git_commits_json")
-    ) {
-      db.exec(
-        "ALTER TABLE cards ADD COLUMN git_commits_json TEXT NOT NULL DEFAULT '[]';",
-      );
-    }
-
-    const runColumns = db
-      .prepare("PRAGMA table_info(agent_runs)")
-      .all() as SqlRow[];
-    if (!runColumns.some((col) => asString(col["name"]) === "git_branch")) {
-      db.exec("ALTER TABLE agent_runs ADD COLUMN git_branch TEXT;");
-    }
-    if (!runColumns.some((col) => asString(col["name"]) === "git_commit_sha")) {
-      db.exec("ALTER TABLE agent_runs ADD COLUMN git_commit_sha TEXT;");
-    }
-
-    const colColumns = db
-      .prepare("PRAGMA table_info(columns)")
-      .all() as SqlRow[];
-    if (!colColumns.some((col) => asString(col["name"]) === "role")) {
-      db.exec(
-        "ALTER TABLE columns ADD COLUMN role TEXT NOT NULL DEFAULT 'active';",
-      );
+    if (ensureColumn(db, "columns", "role", "TEXT NOT NULL DEFAULT 'active'")) {
       const existingCols = db
         .prepare("SELECT board_id, id, title FROM columns")
         .all() as SqlRow[];
@@ -1002,35 +978,19 @@ export class SqliteRepository implements StoreRepository {
   }
 
   private deleteBoardFromDb(db: DatabaseSync, boardId: string): void {
-    db.prepare("DELETE FROM fts_entries WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM activity_events WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM action_history WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM agent_runs WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM decisions WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM pending_instructions WHERE board_id = ?").run(
-      boardId,
-    );
-    db.prepare("DELETE FROM messages WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM card_links WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM cards WHERE board_id = ?").run(boardId);
-    db.prepare("DELETE FROM columns WHERE board_id = ?").run(boardId);
+    for (const table of BOARD_CHILD_TABLES) {
+      db.prepare(`DELETE FROM ${table} WHERE board_id = ?`).run(boardId);
+    }
     db.prepare("DELETE FROM boards WHERE id = ?").run(boardId);
   }
 
   private writeStoreToDb(db: DatabaseSync, data: KanbanStoreData): void {
     const validated = KanbanStoreSchema.parse(data);
 
+    for (const table of BOARD_CHILD_TABLES) {
+      db.exec(`DELETE FROM ${table};`);
+    }
     db.exec(`
-      DELETE FROM fts_entries;
-      DELETE FROM activity_events;
-      DELETE FROM action_history;
-      DELETE FROM agent_runs;
-      DELETE FROM decisions;
-      DELETE FROM pending_instructions;
-      DELETE FROM messages;
-      DELETE FROM card_links;
-      DELETE FROM cards;
-      DELETE FROM columns;
       DELETE FROM boards;
       DELETE FROM store_meta;
     `);

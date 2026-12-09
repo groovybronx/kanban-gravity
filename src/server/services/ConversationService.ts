@@ -1,17 +1,19 @@
 import crypto from "node:crypto";
-import type {
-  Message,
-  MessageAuthorType,
-  PendingInstruction,
-  PrimitiveMetadata,
+import {
+  MAX_MESSAGES,
+  MAX_PENDING_INSTRUCTIONS,
+  type Board,
+  type Message,
+  type MessageAuthorType,
+  type PendingInstruction,
+  type PrimitiveMetadata,
 } from "../../shared/types.js";
 import { isPendingInstruction } from "../../shared/notifications.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
+import { findCardOrThrow } from "./cardDomainHelpers.js";
 
-const MAX_MESSAGES = 1000;
-const MAX_PENDING_INSTRUCTIONS = 500;
 const INSTRUCTION_BASE_RETRY_MS = 30_000;
 const INSTRUCTION_MAX_RETRY_MS = 15 * 60_000;
 
@@ -47,6 +49,29 @@ export interface QueueInstructionInput {
   actor?: string;
 }
 
+function findInstructionOrThrow(
+  board: Board,
+  instructionId: string,
+  options?: { forbidAcknowledgedAction?: string },
+): PendingInstruction {
+  const ins = board.pendingInstructions.find(
+    (item) => item.id === instructionId,
+  );
+  if (!ins) {
+    throw new KanbanStoreError(
+      "INSTRUCTION_NOT_FOUND",
+      `Pending instruction "${instructionId}" not found.`,
+    );
+  }
+  if (options?.forbidAcknowledgedAction && ins.status === "acknowledged") {
+    throw new KanbanStoreError(
+      "INVALID_STATE",
+      `Instruction "${instructionId}" is already acknowledged and cannot be ${options.forbidAcknowledgedAction}.`,
+    );
+  }
+  return ins;
+}
+
 export class ConversationService {
   private readonly repo: StoreRepository;
   private readonly activity: ActivityService;
@@ -68,13 +93,7 @@ export class ConversationService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       if (input.cardId) {
-        const cardExists = board.cards.some((c) => c.id === input.cardId);
-        if (!cardExists) {
-          throw new KanbanStoreError(
-            "CARD_NOT_FOUND",
-            `Card "${input.cardId}" not found in board "${board.name}".`,
-          );
-        }
+        findCardOrThrow(board, input.cardId);
       }
 
       const now = new Date().toISOString();
@@ -147,13 +166,7 @@ export class ConversationService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       if (input.taskId) {
-        const card = board.cards.find((c) => c.id === input.taskId);
-        if (!card) {
-          throw new KanbanStoreError(
-            "CARD_NOT_FOUND",
-            `Task "${input.taskId}" not found in board "${board.name}".`,
-          );
-        }
+        findCardOrThrow(board, input.taskId);
       }
       const now = new Date().toISOString();
       const instruction: PendingInstruction = {
@@ -213,21 +226,9 @@ export class ConversationService {
   ): Promise<PendingInstruction> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const ins = board.pendingInstructions.find(
-        (item) => item.id === instructionId,
-      );
-      if (!ins) {
-        throw new KanbanStoreError(
-          "INSTRUCTION_NOT_FOUND",
-          `Pending instruction "${instructionId}" not found.`,
-        );
-      }
-      if (ins.status === "acknowledged") {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Instruction "${instructionId}" is already acknowledged and cannot be marked delivered.`,
-        );
-      }
+      const ins = findInstructionOrThrow(board, instructionId, {
+        forbidAcknowledgedAction: "marked delivered",
+      });
       const now = new Date().toISOString();
       ins.status = "delivered";
       ins.deliveredAt = now;
@@ -258,15 +259,7 @@ export class ConversationService {
   ): Promise<PendingInstruction> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const ins = board.pendingInstructions.find(
-        (item) => item.id === instructionId,
-      );
-      if (!ins) {
-        throw new KanbanStoreError(
-          "INSTRUCTION_NOT_FOUND",
-          `Pending instruction "${instructionId}" not found.`,
-        );
-      }
+      const ins = findInstructionOrThrow(board, instructionId);
       if (ins.status === "acknowledged") {
         return ins;
       }
@@ -305,21 +298,9 @@ export class ConversationService {
   ): Promise<PendingInstruction> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const ins = board.pendingInstructions.find(
-        (item) => item.id === instructionId,
-      );
-      if (!ins) {
-        throw new KanbanStoreError(
-          "INSTRUCTION_NOT_FOUND",
-          `Pending instruction "${instructionId}" not found.`,
-        );
-      }
-      if (ins.status === "acknowledged") {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Instruction "${instructionId}" is already acknowledged and cannot be marked failed.`,
-        );
-      }
+      const ins = findInstructionOrThrow(board, instructionId, {
+        forbidAcknowledgedAction: "marked failed",
+      });
       const now = new Date().toISOString();
       ins.status = "failed";
       ins.retryCount += 1;

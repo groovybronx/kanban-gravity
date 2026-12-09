@@ -16,6 +16,12 @@ import {
   type ToastItem,
 } from "./kanbanHookTypes.js";
 
+export interface MutationSuccessToast {
+  title: string;
+  detail: string;
+  tone?: StageColor;
+}
+
 export interface BoardMutationOptions {
   /** Calls `kanban_get_board` after the tool succeeds (for entity-scoped tools). */
   refreshAfter?: boolean;
@@ -23,6 +29,10 @@ export interface BoardMutationOptions {
   expectedBoardId?: string;
   /** Toast title when an error occurs (defaults to "Tool error"). */
   errorToastTitle?: string;
+  /** Auto-inject `boardId: activeBoardIdRef.current` when `args.boardId` is omitted. */
+  injectBoardId?: boolean;
+  /** Optional toast shown when the mutation succeeds and is not discarded. */
+  successToast?: MutationSuccessToast;
 }
 
 export function useMcpHost() {
@@ -44,7 +54,6 @@ export function useMcpHost() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const activeBoardIdRef = useRef<string | undefined>(undefined);
-  activeBoardIdRef.current = view?.activeBoardId;
   const viewGenerationRef = useRef(0);
   const inFlightDirectCallsRef = useRef(0);
 
@@ -186,15 +195,15 @@ export function useMcpHost() {
   }, [app, isConnected]);
 
   /**
-   * Executes a server tool call with unified mutation tracking, error handling,
-   * and optional post-call board refresh.
+   * Shared tracked execution wrapper for server tool calls and board mutations.
+   * Handles `!app` guard, `inFlightDirectCallsRef` / `pendingMutations` tracking,
+   * and error/toast reporting.
    */
-  const executeToolCall = useCallback(
-    async (
-      name: string,
-      args: Record<string, unknown>,
-      options?: { errorToastTitle?: string },
-    ): Promise<CallToolResult | null> => {
+  const runTrackedTool = useCallback(
+    async <T>(
+      errorToastTitle: string | undefined,
+      runner: (connectedApp: NonNullable<typeof app>) => Promise<T | null>,
+    ): Promise<T | null> => {
       if (!app) {
         setErrorMessage("Not connected to the Antigravity MCP host yet.");
         return null;
@@ -202,20 +211,11 @@ export function useMcpHost() {
       inFlightDirectCallsRef.current += 1;
       beginMutation();
       try {
-        const result = await app.callServerTool({ name, arguments: args });
-        if (result.isError) {
-          const message = extractToolErrorMessage(result);
-          setErrorMessage(message);
-          if (options?.errorToastTitle) {
-            pushToast(options.errorToastTitle, message, "amber");
-          }
-          return null;
-        }
-        return result;
+        return await runner(app);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setErrorMessage(message);
-        pushToast(options?.errorToastTitle ?? "Tool error", message, "amber");
+        pushToast(errorToastTitle ?? "Tool error", message, "amber");
         return null;
       } finally {
         inFlightDirectCallsRef.current = Math.max(
@@ -228,6 +228,45 @@ export function useMcpHost() {
     [app, beginMutation, endMutation, pushToast],
   );
 
+  const callToolChecked = useCallback(
+    async (
+      connectedApp: NonNullable<typeof app>,
+      name: string,
+      args: Record<string, unknown>,
+      errorToastTitle?: string,
+    ): Promise<CallToolResult | null> => {
+      const result = await connectedApp.callServerTool({
+        name,
+        arguments: args,
+      });
+      if (result.isError) {
+        const message = extractToolErrorMessage(result);
+        setErrorMessage(message);
+        if (errorToastTitle) {
+          pushToast(errorToastTitle, message, "amber");
+        }
+        return null;
+      }
+      return result;
+    },
+    [pushToast],
+  );
+
+  /**
+   * Executes a server tool call with unified mutation tracking and error handling.
+   */
+  const executeToolCall = useCallback(
+    async (
+      name: string,
+      args: Record<string, unknown>,
+      options?: { errorToastTitle?: string },
+    ): Promise<CallToolResult | null> =>
+      runTrackedTool(options?.errorToastTitle, (connectedApp) =>
+        callToolChecked(connectedApp, name, args, options?.errorToastTitle),
+      ),
+    [runTrackedTool, callToolChecked],
+  );
+
   /**
    * Runs a board-mutating tool and returns the updated KanbanViewPayload,
    * refreshing via `kanban_get_board` when `refreshAfter` is set.
@@ -237,21 +276,21 @@ export function useMcpHost() {
       name: string,
       args: Record<string, unknown>,
       options?: BoardMutationOptions,
-    ): Promise<KanbanViewPayload | null> => {
-      if (!app) {
-        setErrorMessage("Not connected to the Antigravity MCP host yet.");
-        return null;
-      }
-      inFlightDirectCallsRef.current += 1;
-      beginMutation();
-      try {
-        const result = await app.callServerTool({ name, arguments: args });
-        if (result.isError) {
-          const message = extractToolErrorMessage(result);
-          setErrorMessage(message);
-          if (options?.errorToastTitle) {
-            pushToast(options.errorToastTitle, message, "amber");
-          }
+    ): Promise<KanbanViewPayload | null> =>
+      runTrackedTool(options?.errorToastTitle, async (connectedApp) => {
+        const currentBoardId = activeBoardIdRef.current;
+        const resolvedArgs =
+          options?.injectBoardId && args.boardId === undefined && currentBoardId
+            ? { boardId: currentBoardId, ...args }
+            : args;
+
+        const result = await callToolChecked(
+          connectedApp,
+          name,
+          resolvedArgs,
+          options?.errorToastTitle,
+        );
+        if (!result) {
           return null;
         }
         if (
@@ -260,36 +299,69 @@ export function useMcpHost() {
         ) {
           return null;
         }
+
+        let nextView: KanbanViewPayload | null;
         if (!options?.refreshAfter) {
-          return applyToolResult(result);
+          nextView = applyToolResult(result);
+        } else {
+          const targetBoardId =
+            options.expectedBoardId ?? activeBoardIdRef.current;
+          const refreshResult = await connectedApp.callServerTool({
+            name: "kanban_get_board",
+            arguments: targetBoardId ? { boardId: targetBoardId } : {},
+          });
+          if (
+            options.expectedBoardId &&
+            activeBoardIdRef.current !== options.expectedBoardId
+          ) {
+            return null;
+          }
+          nextView = applyToolResult(refreshResult);
         }
-        const targetBoardId =
-          options.expectedBoardId ?? activeBoardIdRef.current;
-        const refreshResult = await app.callServerTool({
-          name: "kanban_get_board",
-          arguments: targetBoardId ? { boardId: targetBoardId } : {},
-        });
-        if (
-          options.expectedBoardId &&
-          activeBoardIdRef.current !== options.expectedBoardId
-        ) {
-          return null;
+
+        if (nextView && options?.successToast) {
+          pushToast(
+            options.successToast.title,
+            options.successToast.detail,
+            options.successToast.tone ?? "teal",
+          );
         }
-        return applyToolResult(refreshResult);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        setErrorMessage(message);
-        pushToast(options?.errorToastTitle ?? "Tool error", message, "amber");
+        return nextView;
+      }),
+    [runTrackedTool, callToolChecked, applyToolResult, pushToast],
+  );
+
+  const renderedBoardId = view?.activeBoardId ?? null;
+
+  /**
+   * Runs an entity-scoped mutation against the rendered board, refreshes the
+   * board, and optionally displays a success toast.
+   */
+  const mutateAndRefresh = useCallback(
+    async (
+      name: string,
+      args: Record<string, unknown>,
+      successToast?: MutationSuccessToast,
+    ): Promise<KanbanViewPayload | null> => {
+      const boardId =
+        typeof args.boardId === "string" && args.boardId.length > 0
+          ? args.boardId
+          : renderedBoardId;
+      if (!boardId) {
         return null;
-      } finally {
-        inFlightDirectCallsRef.current = Math.max(
-          0,
-          inFlightDirectCallsRef.current - 1,
-        );
-        endMutation();
       }
+      return runBoardMutation(
+        name,
+        { boardId, ...args },
+        {
+          injectBoardId: true,
+          refreshAfter: true,
+          expectedBoardId: boardId,
+          ...(successToast ? { successToast } : {}),
+        },
+      );
     },
-    [app, applyToolResult, beginMutation, endMutation, pushToast],
+    [renderedBoardId, runBoardMutation],
   );
 
   const openLinkedFile = useCallback(
@@ -344,6 +416,7 @@ export function useMcpHost() {
     applyToolResult,
     executeToolCall,
     runBoardMutation,
+    mutateAndRefresh,
     openLinkedFile,
   };
 }

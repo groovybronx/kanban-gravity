@@ -2,12 +2,9 @@ import { type FormEvent, useMemo, useState } from "react";
 import type { Board, Card } from "../../../shared/types.js";
 import { useDeadlineClock } from "../../hooks/useDeadlineClock.js";
 import type { SendConversationMessageInput } from "../../hooks/useKanbanApp.js";
-import {
-  AUTHOR_BADGE,
-  formatRelativeTime,
-  formatRetryCooldown,
-  INSTRUCTION_BADGE,
-} from "../../theme.js";
+import { formatRetryCooldown, INSTRUCTION_BADGE } from "../../theme.js";
+import { InstructionRetryActions } from "../InstructionRetryActions.js";
+import { MessageList } from "../MessageList.js";
 
 interface CardConversationSectionProps {
   board: Board;
@@ -82,34 +79,16 @@ export function CardConversationSection({
         )}
       </div>
 
-      {cardMessages.length === 0 ? (
-        <span className="kg-section-meta">
-          No messages on this card yet. Send a message below to discuss with the
-          agent.
-        </span>
-      ) : (
-        <div className="kg-message-list kg-message-list-compact">
-          {cardMessages.map((msg) => {
-            const badge = AUTHOR_BADGE[msg.authorType];
-            return (
-              <div
-                key={msg.id}
-                className={`kg-message kg-message-${msg.authorType}`}
-              >
-                <div className="kg-message-meta">
-                  <span className={`chip ${badge.chipClass}`}>
-                    {badge.label}
-                  </span>
-                  <span className="kg-muted">
-                    {formatRelativeTime(msg.createdAt)}
-                  </span>
-                </div>
-                <div className="kg-message-body">{msg.content}</div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <MessageList
+        messages={cardMessages}
+        compact
+        emptyContent={
+          <span className="kg-section-meta">
+            No messages on this card yet. Send a message below to discuss with
+            the agent.
+          </span>
+        }
+      />
 
       {cardInstructions.length > 0 && (
         <div className="kg-list" style={{ marginTop: 6 }}>
@@ -123,30 +102,12 @@ export function CardConversationSection({
                   {ins.content}
                   {ins.nextRetryAt ? ` (${cooldown.label})` : ""}
                 </span>
-                {(ins.status === "queued" || ins.status === "failed") && (
-                  <>
-                    <button
-                      type="button"
-                      className="kg-btn kg-btn-sm"
-                      disabled={isMutating}
-                      onClick={() => void onRetryInstruction(ins.id)}
-                    >
-                      Retry
-                    </button>
-                    {cooldown.isCoolingDown && (
-                      <button
-                        type="button"
-                        className="kg-btn kg-btn-sm"
-                        disabled={isMutating}
-                        onClick={() =>
-                          void onRetryInstruction(ins.id, { force: true })
-                        }
-                      >
-                        Force retry
-                      </button>
-                    )}
-                  </>
-                )}
+                <InstructionRetryActions
+                  instruction={ins}
+                  isCoolingDown={cooldown.isCoolingDown}
+                  disabled={isMutating}
+                  onRetry={onRetryInstruction}
+                />
               </div>
             );
           })}

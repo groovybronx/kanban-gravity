@@ -20,6 +20,7 @@ export function useCardActions(host: McpHostContext) {
     pushToast,
     executeToolCall,
     runBoardMutation,
+    mutateAndRefresh,
   } = host;
 
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
@@ -56,32 +57,20 @@ export function useCardActions(host: McpHostContext) {
   );
 
   const archiveCard = useCallback(
-    async (cardId: string) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (cardId: string) =>
+      mutateAndRefresh(
         "card_archive",
-        {
-          boardId: view.activeBoardId,
-          cardId,
-          actor: "user",
-        },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Card archived", cardId, "slate");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+        { cardId, actor: "user" },
+        { title: "Card archived", detail: cardId, tone: "slate" },
+      ),
+    [mutateAndRefresh],
   );
 
   const convertIdeaToTask = useCallback(
-    async (input: ConvertIdeaInput) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (input: ConvertIdeaInput) =>
+      mutateAndRefresh(
         "card_convert",
         {
-          boardId: view.activeBoardId,
           ideaId: input.ideaId,
           actor: "user",
           tasks: [
@@ -93,34 +82,27 @@ export function useCardActions(host: McpHostContext) {
             },
           ],
         },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Idea converted", `${input.ideaId} → task`, "emerald");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+        {
+          title: "Idea converted",
+          detail: `${input.ideaId} → task`,
+          tone: "emerald",
+        },
+      ),
+    [mutateAndRefresh],
   );
 
   const linkCards = useCallback(
-    async (sourceCardId: string, targetCardId: string) => {
-      if (!view) return null;
-      const res = await runBoardMutation(
+    (sourceCardId: string, targetCardId: string) =>
+      mutateAndRefresh(
         "card_link",
+        { sourceCardId, targetCardId },
         {
-          boardId: view.activeBoardId,
-          sourceCardId,
-          targetCardId,
+          title: "Cards linked",
+          detail: `${sourceCardId} ↔ ${targetCardId}`,
+          tone: "teal",
         },
-        { refreshAfter: true, expectedBoardId: view.activeBoardId },
-      );
-      if (res) {
-        pushToast("Cards linked", `${sourceCardId} ↔ ${targetCardId}`, "teal");
-      }
-      return res;
-    },
-    [view, runBoardMutation, pushToast],
+      ),
+    [mutateAndRefresh],
   );
 
   const moveCard = useCallback(

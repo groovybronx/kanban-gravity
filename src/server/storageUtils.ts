@@ -23,16 +23,65 @@ export function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
   return typeof err === "object" && err !== null && "code" in err;
 }
 
-function buildRotatedBackupPath(
-  backupPath: string,
-  timestamp: number,
-  attempt: number,
-): string {
+/**
+ * Verify that `dirPath` exists and is a directory, returning its resolved path.
+ */
+export async function assertDirectoryExists(dirPath: string): Promise<string> {
+  const resolved = path.resolve(dirPath);
+  let stats: Awaited<ReturnType<typeof fs.stat>>;
+  try {
+    stats = await fs.stat(resolved);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new KanbanStoreError(
+      "INVALID_WORKSPACE_PATH",
+      `Workspace path "${resolved}" is not accessible (${detail}).`,
+    );
+  }
+  if (!stats.isDirectory()) {
+    throw new KanbanStoreError(
+      "INVALID_WORKSPACE_PATH",
+      `Workspace path "${resolved}" is not a directory.`,
+    );
+  }
+  return resolved;
+}
+
+function buildRotatedBackupPath(backupPath: string, suffix: string): string {
   const dir = path.dirname(backupPath);
   const ext = path.extname(backupPath);
   const base = path.basename(backupPath, ext);
-  const suffix = attempt === 0 ? `${timestamp}` : `${timestamp}.${attempt}`;
   return path.join(dir, `${base}.${suffix}${ext}`);
+}
+
+/**
+ * Retry a filesystem operation with timestamped path suffixes whenever it
+ * encounters `EEXIST`, up to `maxAttempts`.
+ */
+export async function withTimestampedRetry<T>(
+  buildPath: (suffix: string) => string,
+  operation: (targetPath: string) => Promise<T>,
+  errorLabel: string,
+  maxAttempts = 1000,
+): Promise<T> {
+  const timestamp = Date.now();
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const suffix = attempt === 0 ? `${timestamp}` : `${timestamp}.${attempt}`;
+    const candidatePath = buildPath(suffix);
+    try {
+      return await operation(candidatePath);
+    } catch (err) {
+      if (isErrnoException(err) && err.code === "EEXIST") {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new KanbanStoreError(
+    "IO_ERROR",
+    `Unable to ${errorLabel} after ${maxAttempts} attempts.`,
+  );
 }
 
 /**
@@ -53,26 +102,16 @@ export async function writeRotatedBackup(
     }
   }
 
-  const timestamp = Date.now();
-  for (let attempt = 0; attempt < 1000; attempt += 1) {
-    const rotatedPath = buildRotatedBackupPath(backupPath, timestamp, attempt);
-    try {
+  return withTimestampedRetry(
+    (suffix) => buildRotatedBackupPath(backupPath, suffix),
+    async (rotatedPath) => {
       await fs.writeFile(rotatedPath, content, {
         encoding: "utf8",
         flag: "wx",
       });
       return rotatedPath;
-    } catch (err) {
-      if (isErrnoException(err) && err.code === "EEXIST") {
-        continue;
-      }
-      throw err;
-    }
-  }
-
-  throw new KanbanStoreError(
-    "IO_ERROR",
-    `Unable to create rotated backup for "${backupPath}" after 1000 attempts.`,
+    },
+    `create rotated backup for "${backupPath}"`,
   );
 }
 

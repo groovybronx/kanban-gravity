@@ -1,5 +1,6 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { sortColumns } from "../../shared/defaults.js";
+import { getActiveTasks } from "../../shared/notifications.js";
 import type { Board, Card } from "../../shared/types.js";
 import type { TaskFilterState } from "../hooks/useTaskFilters.js";
 import { latestRunByTask, STAGE_COLORS } from "../theme.js";
@@ -35,9 +36,7 @@ export function BoardTab({
   const [dropColumnId, setDropColumnId] = useState<string | null>(null);
 
   const runsByTask = useMemo(() => latestRunByTask(board), [board]);
-  const boardTasks = board.cards.filter(
-    (c) => c.type === "task" && c.archivedAt === null,
-  );
+  const boardTasks = getActiveTasks(board);
   const visibleTasks = filters.filterTasks(boardTasks, runsByTask);
 
   const sortedColumns = useMemo(

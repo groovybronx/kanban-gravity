@@ -1,9 +1,13 @@
 import {
+  DONE_COLUMN_TOKENS,
   inferColumnRole,
   inferTaskStatusFromColumn,
   normalizeCardOrders,
   normalizeRoleToken,
+  STAGE_COLUMN_ALIASES,
+  sortColumns,
 } from "../../shared/defaults.js";
+import { isActiveTask } from "../../shared/notifications.js";
 import type {
   Board,
   Card,
@@ -90,9 +94,7 @@ export function moveTaskCardInBoard(
 
   let wipWarning: string | undefined;
   if (moved && targetColumn.wipLimit !== null) {
-    const activeCount = destinationCards.filter(
-      (c) => c.type === "task" && c.archivedAt === null,
-    ).length;
+    const activeCount = destinationCards.filter(isActiveTask).length;
     if (activeCount > targetColumn.wipLimit) {
       wipWarning = `Column "${targetColumn.title}" has exceeded its WIP limit (${activeCount}/${targetColumn.wipLimit}).`;
     }
@@ -109,27 +111,6 @@ export function moveTaskCardInBoard(
     wipWarning,
   };
 }
-
-const STAGE_COLUMN_ALIASES: Record<string, readonly string[]> = {
-  develop: [
-    "develop",
-    "in-progress",
-    "doing",
-    "dev",
-    "development",
-    "implement",
-    "implementation",
-  ],
-  test: [
-    "test",
-    "qa",
-    "review",
-    "testing",
-    "verify",
-    "verification",
-    "code-review",
-  ],
-};
 
 const STAGE_TARGET_ROLES: Record<string, ColumnRole> = {
   develop: "active",
@@ -158,9 +139,7 @@ function resolveTargetColumn(
 
   const normalizedTarget = normalizeRoleToken(targetColumnId);
   const aliases = STAGE_COLUMN_ALIASES[normalizedTarget];
-  const sorted = [...columns]
-    .filter((col) => !isTerminalColumn(col))
-    .sort((a, b) => a.order - b.order);
+  const sorted = sortColumns(columns.filter((col) => !isTerminalColumn(col)));
 
   if (aliases) {
     const byAlias =
@@ -201,12 +180,27 @@ export function getNextSequentialColumn(
   columns: Column[],
   currentColumnId: string,
 ): Column | undefined {
-  const sorted = [...columns].sort((a, b) => a.order - b.order);
+  const sorted = sortColumns(columns);
   const currentIndex = sorted.findIndex((col) => col.id === currentColumnId);
   if (currentIndex === -1 || currentIndex + 1 >= sorted.length) {
     return undefined;
   }
   return sorted[currentIndex + 1];
+}
+
+export function noTransitionResult(
+  card: Pick<Card, "columnId" | "taskStatus">,
+  skippedReason: StageTransitionResult["skippedReason"],
+  toColumnTitle?: string,
+): StageTransitionResult {
+  return {
+    moved: false,
+    fromColumnId: card.columnId,
+    toColumnId: card.columnId,
+    ...(toColumnTitle !== undefined ? { toColumnTitle } : {}),
+    taskStatus: card.taskStatus,
+    skippedReason,
+  };
 }
 
 /**
@@ -224,35 +218,16 @@ export function advanceTaskToNextStageInBoard(
   },
 ): StageTransitionResult {
   if (card.blocked) {
-    return {
-      moved: false,
-      fromColumnId: card.columnId,
-      toColumnId: card.columnId,
-      taskStatus: card.taskStatus,
-      skippedReason: "task_blocked",
-    };
+    return noTransitionResult(card, "task_blocked");
   }
 
   const nextColumn = getNextSequentialColumn(board.columns, card.columnId);
   if (!nextColumn) {
-    return {
-      moved: false,
-      fromColumnId: card.columnId,
-      toColumnId: card.columnId,
-      taskStatus: card.taskStatus,
-      skippedReason: "missing_column",
-    };
+    return noTransitionResult(card, "missing_column");
   }
 
   if (isTerminalColumn(nextColumn) && !options.allowDone) {
-    return {
-      moved: false,
-      fromColumnId: card.columnId,
-      toColumnId: card.columnId,
-      toColumnTitle: nextColumn.title,
-      taskStatus: card.taskStatus,
-      skippedReason: "opted_out",
-    };
+    return noTransitionResult(card, "opted_out", nextColumn.title);
   }
 
   const res = moveTaskCardInBoard(board, card, nextColumn, {
@@ -285,47 +260,26 @@ export function advanceTaskStageInBoard(
   },
 ): StageTransitionResult {
   const normalizedTarget = normalizeRoleToken(targetColumnId);
-  if (normalizedTarget === "complete" || normalizedTarget === "done") {
-    return {
-      moved: false,
-      fromColumnId: card.columnId,
-      toColumnId: card.columnId,
-      taskStatus: card.taskStatus,
-      skippedReason: "opted_out",
-    };
+  if (DONE_COLUMN_TOKENS.includes(normalizedTarget)) {
+    return noTransitionResult(card, "opted_out");
   }
 
   if (card.blocked) {
-    return {
-      moved: false,
-      fromColumnId: card.columnId,
-      toColumnId: card.columnId,
-      taskStatus: card.taskStatus,
-      skippedReason: "task_blocked",
-    };
+    return noTransitionResult(card, "task_blocked");
   }
 
   const targetColumn = resolveTargetColumn(board.columns, targetColumnId);
   if (!targetColumn) {
-    return {
-      moved: false,
-      fromColumnId: card.columnId,
-      toColumnId: card.columnId,
-      taskStatus: card.taskStatus,
-      skippedReason: "missing_column",
-    };
+    return noTransitionResult(card, "missing_column");
   }
 
   const currentColumn = board.columns.find((col) => col.id === card.columnId);
   if (currentColumn && targetColumn.order <= currentColumn.order) {
-    return {
-      moved: false,
-      fromColumnId: card.columnId,
-      toColumnId: card.columnId,
-      toColumnTitle: targetColumn.title,
-      taskStatus: card.taskStatus,
-      skippedReason: "already_at_or_beyond_target",
-    };
+    return noTransitionResult(
+      card,
+      "already_at_or_beyond_target",
+      targetColumn.title,
+    );
   }
 
   const res = moveTaskCardInBoard(board, card, targetColumn, {

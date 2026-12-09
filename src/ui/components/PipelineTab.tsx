@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { sortColumns } from "../../shared/defaults.js";
+import { getActiveTasks } from "../../shared/notifications.js";
 import type { Board, Card, CardType } from "../../shared/types.js";
 import type { TaskFilterState } from "../hooks/useTaskFilters.js";
 import { latestRunByTask, STAGE_COLORS } from "../theme.js";
@@ -29,9 +30,7 @@ export function PipelineTab({
 }: PipelineTabProps) {
   const runsByTask = useMemo(() => latestRunByTask(board), [board]);
   const sortedColumns = sortColumns(board.columns);
-  const tasks = board.cards.filter(
-    (card) => card.type === "task" && card.archivedAt === null,
-  );
+  const tasks = getActiveTasks(board);
   const countByCol = new Map<string, number>();
   for (const col of sortedColumns) {
     countByCol.set(

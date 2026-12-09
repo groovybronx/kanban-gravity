@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { inferColumnRole, sortColumns } from "../../shared/defaults.js";
 import type {
   AgentTarget,
@@ -7,7 +7,12 @@ import type {
   ColumnRole,
   StageColor,
 } from "../../shared/types.js";
-import { STAGE_COLOR_KEYS, STAGE_COLORS } from "../theme.js";
+import {
+  getStageAccentStyle,
+  STAGE_COLOR_KEYS,
+  STAGE_COLORS,
+} from "../theme.js";
+import { ConfirmButton } from "./ConfirmButton.js";
 
 export interface ActionsTabProps {
   board: Board;
@@ -76,9 +81,6 @@ export function ActionsTab({
   const [newColTitle, setNewColTitle] = useState("");
   const [newColRole, setNewColRole] = useState<ColumnRole>("active");
   const [newColColor, setNewColColor] = useState<StageColor>("blue");
-  const [confirmDeleteColId, setConfirmDeleteColId] = useState<string | null>(
-    null,
-  );
 
   useEffect(() => {
     if (initialEditingColumnId) {
@@ -91,7 +93,6 @@ export function ActionsTab({
   }, [initialEditingColumnId]);
 
   const startEditing = (col: Column) => {
-    setConfirmDeleteColId(null);
     if (editingId === col.id) {
       setEditingId(null);
       setDraft(null);
@@ -244,11 +245,7 @@ export function ActionsTab({
           ).length;
           const isEditing = editingId === col.id && draft !== null;
 
-          const cardStyle = {
-            "--accent-color": token.hex,
-            "--accent-glow": token.glow,
-            cursor: "default",
-          } as CSSProperties;
+          const cardStyle = getStageAccentStyle(token, { cursor: "default" });
 
           return (
             <div key={col.id} className="kg-card" style={cardStyle}>
@@ -510,42 +507,17 @@ export function ActionsTab({
                   )}
 
                   <div className="kg-section-head" style={{ paddingTop: 4 }}>
-                    {confirmDeleteColId === col.id ? (
-                      <div className="kg-card-badges">
-                        <button
-                          type="button"
-                          className="kg-btn kg-btn-danger kg-btn-sm"
-                          disabled={cardCount > 0 || sortedColumns.length <= 1}
-                          onClick={() => {
-                            setConfirmDeleteColId(null);
-                            void handleDeleteColumn(col.id);
-                          }}
-                        >
-                          Confirm remove
-                        </button>
-                        <button
-                          type="button"
-                          className="kg-btn kg-btn-sm"
-                          onClick={() => setConfirmDeleteColId(null)}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="kg-btn kg-btn-danger kg-btn-sm"
-                        disabled={cardCount > 0 || sortedColumns.length <= 1}
-                        title={
-                          cardCount > 0
-                            ? "Move or delete all cards in this column before removing it"
-                            : "Remove column"
-                        }
-                        onClick={() => setConfirmDeleteColId(col.id)}
-                      >
-                        Remove column
-                      </button>
-                    )}
+                    <ConfirmButton
+                      label="Remove column"
+                      confirmLabel="Confirm remove"
+                      disabled={cardCount > 0 || sortedColumns.length <= 1}
+                      title={
+                        cardCount > 0
+                          ? "Move or delete all cards in this column before removing it"
+                          : "Remove column"
+                      }
+                      onConfirm={() => void handleDeleteColumn(col.id)}
+                    />
 
                     <button type="submit" className="kg-btn kg-btn-primary">
                       Save stage

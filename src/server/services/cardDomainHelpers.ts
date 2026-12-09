@@ -2,6 +2,7 @@ import {
   MAX_CARD_LINKED_FILES,
   MAX_LINKED_FILE_PATH_LENGTH,
   type Board,
+  type Column,
   type ProjectCard,
 } from "../../shared/types.js";
 import { KanbanStoreError } from "../storageUtils.js";
@@ -113,4 +114,60 @@ export function assertWorkspaceUnchanged(
       "Board workspacePath changed while inspecting Git; retry the operation.",
     );
   }
+}
+
+/**
+ * Find a card by ID on a board or throw `CARD_NOT_FOUND`.
+ */
+export function findCardOrThrow(board: Board, cardId: string): ProjectCard {
+  const card = board.cards.find((c) => c.id === cardId);
+  if (!card) {
+    throw new KanbanStoreError(
+      "CARD_NOT_FOUND",
+      `Card "${cardId}" not found in board "${board.name}".`,
+    );
+  }
+  return card;
+}
+
+/**
+ * Find a non-archived task card by ID on a board or throw
+ * `CARD_NOT_FOUND`, `INVALID_CARD_TYPE`, or `INVALID_STATE`.
+ */
+export function findActiveTaskOrThrow(
+  board: Board,
+  cardId: string,
+  errorMessage?: string,
+): ProjectCard {
+  const card = findCardOrThrow(board, cardId);
+  if (card.type !== "task") {
+    const base = errorMessage
+      ? errorMessage.replace(/\.$/, "")
+      : "Operation only applies to task cards";
+    throw new KanbanStoreError(
+      "INVALID_CARD_TYPE",
+      `${base} (got "${card.type}").`,
+    );
+  }
+  if (card.archivedAt !== null) {
+    throw new KanbanStoreError(
+      "INVALID_STATE",
+      `Archived task "${card.id}" cannot be modified.`,
+    );
+  }
+  return card;
+}
+
+/**
+ * Find a column by ID on a board or throw `COLUMN_NOT_FOUND`.
+ */
+export function findColumnOrThrow(board: Board, columnId: string): Column {
+  const column = board.columns.find((col) => col.id === columnId);
+  if (!column) {
+    throw new KanbanStoreError(
+      "COLUMN_NOT_FOUND",
+      `Column "${columnId}" not found in board "${board.name}".`,
+    );
+  }
+  return column;
 }

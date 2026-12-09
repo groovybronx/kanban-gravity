@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { parseTagInput } from "../../shared/defaults.js";
 import { getDecisionGraphChain } from "../../shared/knowledgeSearch.js";
 import type {
   Board,
@@ -8,6 +9,7 @@ import type {
 } from "../../shared/types.js";
 import type { ProposeDecisionInput } from "../hooks/useKanbanApp.js";
 import { formatRelativeTime } from "../theme.js";
+import { ConfirmButton } from "./ConfirmButton.js";
 
 const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = [
   "goals",
@@ -115,7 +117,6 @@ export function KnowledgePanel({
   const [category, setCategory] = useState<"" | KnowledgeCategory>("");
   const [tagsText, setTagsText] = useState("");
   const [supersedingId, setSupersedingId] = useState<string | null>(null);
-  const [confirmRejectId, setConfirmRejectId] = useState<string | null>(null);
   const [replacementId, setReplacementId] = useState<string>("");
   const [expandedChainId, setExpandedChainId] = useState<string | null>(null);
 
@@ -201,10 +202,7 @@ export function KnowledgePanel({
     e.preventDefault();
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
-    const tags = tagsText
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
+    const tags = parseTagInput(tagsText);
     const res = await onProposeDecision({
       title: trimmedTitle,
       description: description.trim(),
@@ -433,38 +431,12 @@ export function KnowledgePanel({
                         >
                           Approve
                         </button>
-                        {confirmRejectId === decision.id ? (
-                          <>
-                            <button
-                              type="button"
-                              className="kg-btn kg-btn-danger kg-btn-sm"
-                              disabled={isMutating}
-                              onClick={() => {
-                                setConfirmRejectId(null);
-                                void onRejectDecision(decision.id);
-                              }}
-                            >
-                              Confirm reject
-                            </button>
-                            <button
-                              type="button"
-                              className="kg-btn kg-btn-sm"
-                              disabled={isMutating}
-                              onClick={() => setConfirmRejectId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            className="kg-btn kg-btn-danger kg-btn-sm"
-                            disabled={isMutating}
-                            onClick={() => setConfirmRejectId(decision.id)}
-                          >
-                            Reject
-                          </button>
-                        )}
+                        <ConfirmButton
+                          label="Reject"
+                          confirmLabel="Confirm reject"
+                          disabled={isMutating}
+                          onConfirm={() => void onRejectDecision(decision.id)}
+                        />
                       </>
                     )}
                     {decision.status === "approved" &&

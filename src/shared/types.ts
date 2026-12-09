@@ -165,13 +165,26 @@ export const MAX_CARD_LINKED_FILES = 30;
 export const MAX_LINKED_FILE_PATH_LENGTH = 500;
 export const MAX_AGENT_RUN_SUMMARY = 5000;
 export const MAX_AGENT_RUN_ERROR = 5000;
+export const MAX_AGENT_RUNS = 500;
+export const MAX_ACTION_HISTORY = 200;
+export const MAX_MESSAGES = 1000;
+export const MAX_PENDING_INSTRUCTIONS = 500;
+export const MAX_ACTIVITY_EVENTS = 1000;
+export const MAX_CARD_COMMITS = 50;
+export const MAX_RUN_BRANCH_LENGTH = 200;
+export const MAX_RUN_SHA_LENGTH = 64;
+export const MAX_RUN_TOUCHED_FILES = 100;
 
+export const EntityIdSchema = z.string().trim().min(1).max(64);
 export const CardTagSchema = z.string().trim().min(1).max(MAX_CARD_TAG_LENGTH);
 export const CardLinkedFileSchema = z
   .string()
   .trim()
   .min(1)
   .max(MAX_LINKED_FILE_PATH_LENGTH);
+export const GitBranchSchema = z.string().trim().max(MAX_RUN_BRANCH_LENGTH);
+export const GitCommitShaSchema = z.string().trim().max(MAX_RUN_SHA_LENGTH);
+export const ActorNameSchema = z.string().trim().min(1).max(100);
 
 export const CardSchema = z.object({
   id: z.string().trim().min(1).max(64),
@@ -204,8 +217,8 @@ export const CardSchema = z.object({
   dueDate: z.string().datetime().nullable().default(null),
   acceptanceCriteria: z.string().max(5000).default(""),
   assignee: z.string().trim().max(100).nullable().default(null),
-  gitBranch: z.string().trim().max(200).nullable().default(null),
-  gitCommits: z.array(GitCommitLinkSchema).max(50).default([]),
+  gitBranch: GitBranchSchema.nullable().default(null),
+  gitCommits: z.array(GitCommitLinkSchema).max(MAX_CARD_COMMITS).default([]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   archivedAt: z.string().datetime().nullable().default(null),
@@ -318,9 +331,12 @@ export const AgentRunSchema = z.object({
   result: z.string().max(10000).nullable().default(null),
   error: z.string().max(MAX_AGENT_RUN_ERROR).nullable().default(null),
   blockerReason: z.string().max(2000).nullable().default(null),
-  touchedFiles: z.array(CardLinkedFileSchema).max(100).default([]),
-  gitBranch: z.string().trim().max(200).nullable().default(null),
-  gitCommitSha: z.string().trim().max(64).nullable().default(null),
+  touchedFiles: z
+    .array(CardLinkedFileSchema)
+    .max(MAX_RUN_TOUCHED_FILES)
+    .default([]),
+  gitBranch: GitBranchSchema.nullable().default(null),
+  gitCommitSha: GitCommitShaSchema.nullable().default(null),
   conversationId: z.string().trim().nullable().default(null),
 });
 export type AgentRun = z.infer<typeof AgentRunSchema>;
@@ -369,7 +385,7 @@ export const BoardV1Schema = z.object({
   nextCardNumber: z.number().int().min(1).default(1),
   columns: z.array(ColumnSchema).min(1),
   cards: z.array(CardV1Schema),
-  actionHistory: z.array(ActionRunSchema).max(200).default([]),
+  actionHistory: z.array(ActionRunSchema).max(MAX_ACTION_HISTORY).default([]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -392,12 +408,18 @@ export const BoardSchema = z.object({
   nextCardNumber: z.number().int().min(1).default(1),
   columns: z.array(ColumnSchema).min(1),
   cards: z.array(CardSchema),
-  actionHistory: z.array(ActionRunSchema).max(200).default([]),
-  messages: z.array(MessageSchema).max(1000).default([]),
-  pendingInstructions: z.array(PendingInstructionSchema).max(500).default([]),
+  actionHistory: z.array(ActionRunSchema).max(MAX_ACTION_HISTORY).default([]),
+  messages: z.array(MessageSchema).max(MAX_MESSAGES).default([]),
+  pendingInstructions: z
+    .array(PendingInstructionSchema)
+    .max(MAX_PENDING_INSTRUCTIONS)
+    .default([]),
   decisions: z.array(DecisionSchema).default([]),
-  agentRuns: z.array(AgentRunSchema).max(500).default([]),
-  activityEvents: z.array(ActivityEventSchema).max(1000).default([]),
+  agentRuns: z.array(AgentRunSchema).max(MAX_AGENT_RUNS).default([]),
+  activityEvents: z
+    .array(ActivityEventSchema)
+    .max(MAX_ACTIVITY_EVENTS)
+    .default([]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });

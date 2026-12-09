@@ -42,13 +42,30 @@ export interface NotificationCounts {
   totalAttention: number;
 }
 
+/** Return whether a card is an active (non-archived) task card. */
+export function isActiveTask(card: Pick<Card, "type" | "archivedAt">): boolean {
+  return card.type === "task" && card.archivedAt === null;
+}
+
+/**
+ * Return active (non-archived) task cards on a board, optionally filtered to a column.
+ */
+export function getActiveTasks(
+  board: Pick<Board, "cards">,
+  columnId?: string,
+): Card[] {
+  return board.cards.filter(
+    (card) =>
+      isActiveTask(card) &&
+      (columnId === undefined || card.columnId === columnId),
+  );
+}
+
 /**
  * Return active (non-archived) task cards that are currently marked blocked.
  */
 export function getActiveBlockedTasks(board: Board): Card[] {
-  return board.cards.filter(
-    (card) => !card.archivedAt && card.type === "task" && card.blocked,
-  );
+  return board.cards.filter((card) => isActiveTask(card) && card.blocked);
 }
 
 /**

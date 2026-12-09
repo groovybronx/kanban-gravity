@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import fs from "node:fs/promises";
-import path from "node:path";
+import { assertDirectoryExists } from "./storageUtils.js";
 
 export interface ShellExecutionRequest {
   command: string;
@@ -77,20 +76,13 @@ export async function executeShellAction(
     throw new ActionRunnerError("Shell command cannot be empty.");
   }
 
-  const resolvedCwd = path.resolve(request.cwd);
-  let stats: Awaited<ReturnType<typeof fs.stat>>;
+  let resolvedCwd: string;
   try {
-    stats = await fs.stat(resolvedCwd);
+    resolvedCwd = await assertDirectoryExists(request.cwd);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new ActionRunnerError(
-      `Workspace path "${resolvedCwd}" is not accessible (${detail}). Update the board's workspacePath in settings.`,
-    );
-  }
-
-  if (!stats.isDirectory()) {
-    throw new ActionRunnerError(
-      `Workspace path "${resolvedCwd}" is not a directory. Set a valid project folder in board settings.`,
+      `${detail} Update the board's workspacePath in settings.`,
     );
   }
 
