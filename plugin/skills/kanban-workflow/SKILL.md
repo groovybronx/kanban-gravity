@@ -1,92 +1,52 @@
 ---
 name: kanban-workflow
 description: >-
-  Collaborate with the user on their Kanban Gravity project companion: inspect
-  project overview and context, manage ideas, notes, and tasks, exchange
-  messages and acknowledge pending instructions, propose decisions, and track
-  agent execution runs.
+  Proactively use Kanban Gravity whenever starting work on a project, picking up
+  or implementing a task, checking pending instructions or project decisions,
+  linking Git branches/commits, or reporting progress. Provides the autonomous
+  execution loop for session start, AgentRun tracking, checklist/card updates,
+  and decision proposals.
 ---
 
-# Kanban Gravity Workflow
+# Kanban Gravity Autonomous Workflow
 
-Use the `kanban-gravity` MCP tools to collaborate with the user across all features of the side-pane (`aux_pane`) and full-page (`global`) companion UI.
+Follow this deterministic loop whenever collaborating on a project tracked in Kanban Gravity. Every tool accepts an optional `boardId` (defaults to the active board).
 
----
+## 1. Session Start (Always First)
 
-## 1. Multi-Board Navigation & Project Context
+1. Call `project_get_context({ boardId?, taskId?, tokenBudget? })` to load approved decisions, pinned reference notes, active runs, and the target task.
+2. Call `instruction_get_pending({ boardId? })` to check queued or delivered user instructions.
+3. If the board has a `workspacePath`, call `git_get_status({ boardId? })` to inspect branch, dirty files, and recent commits (skip gracefully if Git is unavailable).
 
-- **Boards (`boardId`)**: Every tool accepts an optional `boardId` (defaults to the active board). Call `kanban_list_boards({})` to discover all projects/boards, and `kanban_get_board({ boardId? })` to inspect columns, cards, and active state without changing the user's active board.
-- **UI Refresh**: Call `open_kanban({ boardId? })` when the user asks to open/view the board or after major updates when the UI is visible.
-- **Overview**: Call `project_get_overview({ boardId? })` for a quick health snapshot (active task/idea/note counts, pipeline column counts, blocked tasks, active agent runs, pending instructions, proposed decisions, and recent activity).
-- **Context Bundle**: **Always call `project_get_context({ boardId?, taskId? })` before starting work on a task.** It bundles approved decisions, pinned reference notes, the target task, linked cards, recent conversation messages, pending instructions, and active runs.
+## 2. Task Pickup & 7-Stage Pipeline
 
----
+Tasks flow through 7 stages: `Backlog` -> `Plan` -> `Develop` -> `Test` -> `UAT` -> `Deploy` -> `Complete`.
 
-## 2. Ideas & Notes Library
+- **Ideas & Notes**: Exploratory concepts belong in `type: "idea"` (`card_convert` promotes ready ideas to tasks); durable specs belong in `type: "note"` (`pinned: true` surfaces them in `project_get_context`).
+- **Start Implementation (`agent_start_run`)**: Before editing code for a task, call `agent_start_run({ boardId?, taskId, runId?, summary?, gitBranch?, autoAdvance? })`.
+  - If the UI injected a `runId` in the prompt, pass it so the existing queued run is promoted rather than duplicated.
+  - Starting a run automatically advances `backlog`/`plan` tasks to `develop` (`taskStatus: "in_progress"`), unless `autoAdvance: false`.
+  - Use `git_link_card({ cardId, linkCurrentBranch: true, runId? })` when working on a feature branch.
 
-Ideas and notes live in **Ideas & Notes** and **never** clutter the Kanban Board columns.
+## 3. Execution, Progress & Decisions
 
-- **Capturing Ideas (`type: "idea"`)**: Use `kanban_create_card({ type: "idea", title, description?, priority?, tags? })` for exploratory concepts, hypotheses, or future enhancements. Update `ideaStatus` (`inbox` -> `exploring` -> `planned`) via `kanban_update_card`.
-- **Converting Ideas to Tasks**: When an idea is ready for execution, call `card_convert({ boardId?, ideaId, tasks: [{ title, description?, columnId?, priority?, tags?, acceptanceCriteria? }] })`. This creates one or more `task` cards on the Board while keeping the original idea intact (`ideaStatus: "converted"`) and bidirectionally linked.
-- **Durable Reference Notes (`type: "note"`)**: Use `kanban_create_card({ type: "note", title, description, tags?, pinned?: true })` to record architecture specs, conventions, or findings. Setting `pinned: true` (or `favorite: true`) surfaces the note in `project_get_context`.
-- **Linking & Searching**:
-  - `card_search({ boardId?, type?, query?, tags?, category?, includeArchived?, pinnedOnly?, blockedOnly? })`: Find cards across the project.
-  - `card_link({ boardId?, sourceCardId, targetCardId })`: Link related ideas, notes, and tasks bidirectionally.
-  - `card_get({ boardId?, cardId })`: Read full card details, checklist, notes, and links.
-- **Archiving (Never Delete)**: `kanban_delete_card` is UI-only. Agents must use `card_archive({ boardId?, cardId, actor? })` to archive obsolete cards while preserving history.
+- **Track Progress**: Call `agent_update_run({ runId, summary?, touchedFiles?, gitBranch?, gitCommitSha? })` at meaningful milestones.
+- **Update Cards Safely**: Before updating `linkedFiles` or `checklist` with `kanban_update_card`, call `card_get({ cardId })` so existing items are preserved. Omit `checklist`, `description`, or `notes` when you do not intend to replace them.
+- **Persist Plans**: When drafting a plan in `Plan`, save it to `docs/plans/YYYY-MM-DD_NN-<slug>-plan.md` (or a linked `note` if no workspace is linked), append the path to `linkedFiles`, and add a summary via `conversation_add_message`.
+- **Propose Decisions**: When making an architectural or design choice, call `knowledge_propose_decision({ title, description?, rationale?, category?, linkedCardIds? })`. Decisions always start as `proposed` and require human approval.
+- **Blockers**: If stuck on an external dependency or ambiguity, call `agent_report_blocker({ taskId, runId?, blockerReason })`.
 
----
+## 4. Completion & Strict HITL Gate
 
-## 3. Kanban Board & Task Execution
+- **Finish Run**: When implementation and checks pass, call `agent_complete_run({ runId, status: "awaiting_review", summary, result?, touchedFiles? })`. This syncs `touchedFiles` to `linkedFiles` and auto-advances `develop` -> `test`.
+- **Acknowledge Instructions**: Call `instruction_acknowledge({ instructionId, status: "acknowledged" })` for every pending instruction you handled.
+- **Human-in-the-Loop (HITL) Invariants**:
+  - **Never** move a task to `Complete` (`taskStatus: "done"`) without explicit user confirmation.
+  - **Never** auto-approve `Decision` records (`agent_approve_run` and `knowledge_approve_decision` are human actions).
 
-Tasks (`type: "task"`) flow through the Board pipeline stages (e.g., `Backlog` -> `Plan` -> `Develop` -> `Test` -> `UAT` -> `Complete`).
+## 5. Token Budget & Anti-Duplication Rules
 
-- **Creating & Updating Tasks**: When calling `kanban_create_card` or `kanban_update_card` for a task, populate:
-  - `title`: Concise, action-oriented summary (max 200 chars).
-  - `description`: Problem context, scope, and goal.
-  - `notes`: Explicit acceptance criteria, edge cases, and verification steps.
-  - `priority`: `low` | `medium` | `high` | `critical`.
-  - `tags`: 1–4 short lowercase labels (e.g., `["mcp", "storage"]`).
-  - `linkedFiles`: Project-relative paths to affected files (e.g., `["src/server/store.ts"]`).
-  - `checklist`: Actionable sub-steps (`{ id, text, done }`).
-  - **Preserve Array Fields**: `kanban_update_card` replaces `checklist`, `linkedFiles`, and `tags` when provided. Always call `card_get` first to inspect existing items and omit any array field you do not intend to replace.
-- **Persisting Plans (`Draft Plan`)**: When drafting an implementation plan for a card, save it to `docs/plans/YYYY-MM-DD_NN-<card-slug>-plan.md` (or as a linked `note` card if no workspace is linked), append the path to `linkedFiles` without overwriting `checklist`, and log a summary via `conversation_add_message`.
-- **Moving Tasks**: Use `kanban_move_card({ boardId?, cardId, targetColumnId, targetOrder?, actor?: "agent" })` to advance a task between stages (automatically updates `taskStatus` to match the target stage). Pass `actor: "agent"` for agent-initiated moves.
-  - **Never** move a task to `complete` (`done`) without explicit human confirmation.
-- **Stage Actions**: Columns may have user-configured `agent_prompt` or `shell_command` actions triggered from the UI. `shell_command` execution (`kanban_run_shell_action`) and column editing (`kanban_save_columns`) are UI-only.
-
----
-
-## 4. Conversations & Asynchronous Instructions
-
-Kanban Gravity separates **project-general** threads (`conversationId: "project:general"`, `cardId: null`) from **task/idea-scoped** threads (`conversationId: "card:<cardId>"`, `cardId: "<cardId>"`).
-
-- **Reading & Posting**:
-  - `conversation_get({ boardId?, cardId?, conversationId? })`: Read messages for a specific card or `"project:general"`.
-  - `conversation_add_message({ boardId?, cardId?, conversationId?, authorType?, content, metadata? })`: Post progress updates, questions, or summaries (`authorType` defaults to `"agent"`).
-- **Pending Instruction Queue**: Because Antigravity cannot wake an idle agent from a background MCP server, instructions sent from the UI while you were unavailable are stored in the pending queue:
-  1. Call `instruction_get_pending({ boardId?, includeDelivered? })` to fetch `queued`, `delivered`, and `failed` instructions.
-  2. Call `instruction_acknowledge({ boardId?, instructionId, actor? })` as soon as you pick up an instruction.
-  3. **Never** claim an instruction is executed merely because it was queued or delivered—execute the work first, then report results.
-  4. Use `instruction_queue({ boardId?, taskId?, conversationId?, content, actor? })` only if you need to queue a follow-up instruction for durable tracking.
-
----
-
-## 5. Project Knowledge & Decisions
-
-- **Search Knowledge**: Call `knowledge_search({ boardId?, query?, status? })` to inspect past architectural/product decisions (`proposed`, `approved`, `rejected`, `superseded`) and active notes.
-- **Propose Decisions**: Call `knowledge_propose_decision({ boardId?, title, description?, rationale?, proposedBy?, tags? })` whenever an architectural choice or trade-off should be recorded.
-- **Human Approval Rule**: Proposed decisions **always** start as `proposed` and can only be `approved`, `rejected`, or `superseded` by the user in the UI. Never assume a proposed decision is approved without confirmation.
-
----
-
-## 6. Agent Execution Tracking (`AgentRun`)
-
-Track significant implementation work on a **task** (runs cannot be started on ideas, notes, or archived cards):
-
-1. **Start**: `agent_start_run({ boardId?, taskId, agentSessionId?, conversationId?, summary?, autoAdvance? })` -> creates a `running` run and automatically advances tasks in `backlog`/`plan` to `develop` (`taskStatus: "in_progress"`), unless `autoAdvance: false` or the task is already further ahead.
-2. **Progress**: `agent_update_run({ boardId?, runId, status?, summary?, touchedFiles?, error? })` -> updates `summary`, `touchedFiles`, or status (`queued` | `running` | `blocked`).
-3. **Complete**: `agent_complete_run({ boardId?, runId, status?, summary, result?, error?, touchedFiles?, autoAdvance? })` -> transitions to `awaiting_review` (default) or `failed`.
-   - When `status` is `awaiting_review`, tasks in `backlog`/`plan`/`develop` automatically advance to `test` (`taskStatus: "review"`), unless `autoAdvance: false`, another run is still active on the task, or the column is missing. Failed runs never advance the card.
-   - `AgentRun` status is independent of `taskStatus`: completing a run does **not** mark the task `done` (`complete`) or auto-approve the run. Only the user can approve a run in the UI (`Approve` / `Request changes`).
-4. **Blockers**: If stuck on missing input, credentials, or external dependencies, call `agent_report_blocker({ boardId?, runId?, taskId, blockerReason, summary? })` to flag both the task and the active run as `blocked` without advancing the column.
+- Search with `card_search({ query?, type?, tags? })` before calling `kanban_create_card` to avoid duplicate cards.
+- Use `card_archive({ cardId })` instead of deleting so project history is preserved.
+- Keep `project_get_context` calls scoped (`taskId` + reasonable `tokenBudget`) and prefer `card_get` for single-card inspection.
+- Call `open_kanban({ boardId? })` only when the user asks to view the board or after major UI-visible changes.

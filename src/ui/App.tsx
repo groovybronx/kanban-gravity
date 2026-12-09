@@ -410,6 +410,8 @@ export function App() {
                 onSelectCard={setSelectedCardId}
                 onOpenBoard={() => setActiveTab("board")}
                 onOpenIdeas={() => setActiveTab("ideas")}
+                onApproveRun={kanban.approveAgentRun}
+                onFailRun={kanban.failAgentRun}
               />
             )}
 

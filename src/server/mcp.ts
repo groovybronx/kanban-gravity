@@ -26,6 +26,7 @@ import {
   formatCardDetailsText,
   formatCardSearchText,
   formatConversationText,
+  formatGitStatusText,
   formatKnowledgeSearchText,
   formatPendingInstructionsText,
   formatProjectContextText,
@@ -55,13 +56,24 @@ function formatBoardSummaryText(view: KanbanViewPayload): string {
     return `${col.title}: ${count}`;
   });
 
+  const activeRunsCount = board.agentRuns.filter(
+    (r) =>
+      r.status === "queued" ||
+      r.status === "running" ||
+      r.status === "awaiting_review" ||
+      r.status === "blocked",
+  ).length;
+  const pendingInstructionsCount = board.pendingInstructions.filter(
+    (ins) => ins.status === "queued" || ins.status === "delivered",
+  ).length;
+
   const lines = [
     `Board: ${board.name} (${board.id})`,
     board.workspacePath
       ? `Workspace: ${board.workspacePath}`
       : "Workspace: (not linked)",
     `Pipeline: ${counts.join(" | ")}`,
-    `Total tasks: ${activeTasks.length} (Total cards: ${board.cards.length})`,
+    `Total tasks: ${activeTasks.length} (Total cards: ${board.cards.length}) | Active runs: ${activeRunsCount} | Pending instructions: ${pendingInstructionsCount}`,
   ];
 
   if (activeTasks.length > 0) {
@@ -113,13 +125,28 @@ function findColumnTitle(board: Board, columnId: string): string {
   return board.columns.find((c) => c.id === columnId)?.title ?? columnId;
 }
 
+const KANBAN_MCP_INSTRUCTIONS = [
+  "Kanban Gravity is the project's live companion for tasks, ideas, notes, decisions, and agent run tracking.",
+  "Autonomous workflow:",
+  "1. Session start: call `project_get_context` (with `taskId` if known) and `instruction_get_pending` to load approved decisions, pinned notes, active runs, and queued user instructions.",
+  "2. Task pickup: before editing code for a task, call `agent_start_run` (passing `runId` if provided in the prompt; this auto-advances `backlog`/`plan` tasks to `develop`). Use `git_link_card` when working on a branch.",
+  "3. Progress & decisions: call `agent_update_run` as files change, `kanban_update_card` to tick checklist items (preserve existing items), and `knowledge_propose_decision` for architectural/design choices (always starts `proposed`; never auto-approve).",
+  "4. Completion & HITL: call `agent_complete_run` when implementation & checks finish (auto-advances `develop` -> `test`), and `instruction_acknowledge` for handled instructions. Never move a task to `complete`/`done` without explicit user confirmation.",
+  "5. Hygiene: search with `card_search` before creating cards, use `card_archive` instead of deleting, and use `agent_report_blocker` if blocked.",
+].join("\n");
+
 export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
   const { store, resolveAppHtml } = options;
 
-  const server = new McpServer({
-    name: "kanban-gravity",
-    version: "1.0.0",
-  });
+  const server = new McpServer(
+    {
+      name: "kanban-gravity",
+      version: "1.0.0",
+    },
+    {
+      instructions: KANBAN_MCP_INSTRUCTIONS,
+    },
+  );
 
   const activityService = new ActivityService(store);
   const gitService = new GitService(store, activityService);
@@ -351,7 +378,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Move Kanban card",
       description:
-        "Move a Kanban card to another pipeline stage or reorder it within its column.",
+        "Move a Kanban card to another pipeline stage or reorder it within its column. Never move to 'complete' without explicit human confirmation.",
       inputSchema: {
         boardId: z.string().optional(),
         cardId: z.string().min(1),
@@ -793,7 +820,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Get project context",
       description:
-        "Build a structured context bundle for an agent (approved decisions, pinned notes, active task, linked cards, recent messages, pending instructions, active runs).",
+        "Call at session start or before working on a task to load approved decisions, pinned notes, active task details, linked cards, recent messages, pending instructions, and active runs.",
       inputSchema: {
         boardId: z.string().optional(),
         taskId: z.string().optional(),
@@ -1086,7 +1113,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Get pending instructions",
       description:
-        "Fetch queued or delivered instructions awaiting agent acknowledgement.",
+        "Call at session start to fetch queued or delivered user instructions awaiting agent acknowledgement.",
       inputSchema: {
         boardId: z.string().optional(),
         includeDelivered: z.boolean().optional(),
@@ -1262,7 +1289,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Propose decision",
       description:
-        "Propose a project decision. Always starts as 'proposed' and requires human approval.",
+        "Record an architectural or design decision discovered during work. Always starts as 'proposed' and requires human approval.",
       inputSchema: {
         boardId: z.string().optional(),
         title: z.string().trim().min(1).max(200),
@@ -1393,10 +1420,13 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     "agent_start_run",
     {
       title: "Start agent run",
-      description: "Record the start of an agent execution run on a task.",
+      description:
+        "Call when starting implementation on a task (pass runId if provided in the prompt) to track execution and auto-advance backlog/plan tasks to develop.",
       inputSchema: {
         boardId: z.string().optional(),
         taskId: z.string().min(1),
+        runId: z.string().min(1).optional(),
+        status: z.enum(["queued", "running"]).optional(),
         agentSessionId: z.string().nullable().optional(),
         conversationId: z.string().nullable().optional(),
         summary: z.string().optional(),
@@ -1442,7 +1472,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Update agent run",
       description:
-        "Update progress, touched files, or status of an active agent run.",
+        "Call during execution to record progress summaries, touchedFiles, branch/commit refs, or blocked status on an active run.",
       inputSchema: {
         boardId: z.string().optional(),
         runId: z.string().min(1),
@@ -1476,7 +1506,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Complete agent run",
       description:
-        "Complete an agent run (defaults to awaiting_review) with summary, result, and touched files.",
+        "Call when task work finishes (defaults to awaiting_review, auto-advancing develop -> test) or fails, with summary, result, and touchedFiles.",
       inputSchema: {
         boardId: z.string().optional(),
         runId: z.string().min(1),
@@ -1585,7 +1615,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Get workspace Git status",
       description:
-        "Inspect read-only Git branch, dirty state, modified files, and recent commits for the board's workspacePath.",
+        "Inspect read-only Git branch, dirty state, modified files, and recent commits for the board's workspacePath before branching or linking.",
       inputSchema: {
         boardId: z.string().optional(),
         commitLimit: z.number().int().min(1).max(30).optional(),
@@ -1599,18 +1629,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         const status = await gitService.getWorkspaceStatus(boardId, {
           commitLimit,
         });
-        if (!status.available) {
-          return okJsonResult(
-            `Git unavailable: ${status.error ?? "No Git repository found."}`,
-            { ...status },
-          );
-        }
-        const summary = [
-          `Git branch: ${status.branch ?? "(unknown)"} (${status.isDirty ? `${status.modifiedFiles.length} modified` : "clean"})`,
-          `HEAD: ${status.headSha ? status.headSha.slice(0, 8) : "(no commits)"} | ahead ${status.ahead}, behind ${status.behind}`,
-          `Recent commits: ${status.recentCommits.length}`,
-        ].join("\n");
-        return okJsonResult(summary, { ...status });
+        return okJsonResult(formatGitStatusText(status), { ...status });
       } catch (err) {
         return formatErrorResult(err);
       }
@@ -1623,7 +1642,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     {
       title: "Link Git context to task",
       description:
-        "Link or unlink a Git branch, attach or remove verified commit SHAs, and/or link modified working-tree files to a Task card (and optionally an AgentRun).",
+        "Link a Git branch, verified commit SHAs, and/or modified working-tree files to a Task card (and optionally an AgentRun) during execution.",
       inputSchema: {
         boardId: z.string().optional(),
         cardId: z.string().min(1),

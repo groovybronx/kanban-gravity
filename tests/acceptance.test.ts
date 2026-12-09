@@ -755,4 +755,148 @@ describe("Kanban Gravity V1 Acceptance Tests (A–I)", () => {
       await fs.rm(corruptDir, { recursive: true, force: true });
     }
   });
+
+  it("Test J — Autonomous Agent Workflow Loop (DDD-49): context, queued->running dedup, decision, complete, HITL", async () => {
+    const { client, close } = await createConnectedPair(tempDir);
+    try {
+      // Create a task in Plan
+      const createRes = await client.callTool({
+        name: "kanban_create_card",
+        arguments: {
+          type: "task",
+          title: "Autonomous workflow task",
+          columnId: "plan",
+        },
+      });
+      const task = KanbanViewPayloadSchema.parse(
+        createRes.structuredContent,
+      ).board.cards.find((c) => c.title === "Autonomous workflow task")!;
+
+      // Queue a user instruction for the task
+      const queueInsRes = await client.callTool({
+        name: "instruction_queue",
+        arguments: {
+          taskId: task.id,
+          content: "Use strict TypeScript and add tests.",
+        },
+      });
+      const insId = (
+        queueInsRes.structuredContent as { instruction: { id: string } }
+      ).instruction.id;
+
+      // 1. Session start: context + pending instructions
+      const ctxRes = await client.callTool({
+        name: "project_get_context",
+        arguments: { taskId: task.id },
+      });
+      expect(ctxRes.isError).not.toBe(true);
+      const pendingRes = await client.callTool({
+        name: "instruction_get_pending",
+        arguments: {},
+      });
+      expect(
+        (pendingRes.structuredContent as { count: number }).count,
+      ).toBeGreaterThanOrEqual(1);
+
+      // 2. UI pre-queues run without advancing stage out of Plan
+      const uiQueued = await client.callTool({
+        name: "agent_start_run",
+        arguments: {
+          taskId: task.id,
+          status: "queued",
+          autoAdvance: false,
+          summary: "Plan: Draft Plan",
+        },
+      });
+      const queuedRunId = (
+        uiQueued.structuredContent as { run: { id: string } }
+      ).run.id;
+
+      const cardAfterQueue = (
+        (
+          await client.callTool({
+            name: "card_get",
+            arguments: { cardId: task.id },
+          })
+        ).structuredContent as { card: { columnId: string } }
+      ).card;
+      expect(cardAfterQueue.columnId).toBe("plan");
+
+      // 3. Agent promotes queued run by taskId (no runId needed) -> advances to develop
+      const agentStart = await client.callTool({
+        name: "agent_start_run",
+        arguments: {
+          taskId: task.id,
+          summary: "Implementing autonomous task",
+        },
+      });
+      const startedRun = (
+        agentStart.structuredContent as { run: { id: string; status: string } }
+      ).run;
+      expect(startedRun.id).toBe(queuedRunId);
+      expect(startedRun.status).toBe("running");
+
+      // 4. Progress update + propose decision (remains proposed)
+      await client.callTool({
+        name: "agent_update_run",
+        arguments: {
+          runId: queuedRunId,
+          touchedFiles: ["src/server/mcp.ts"],
+          summary: "Updated MCP instructions",
+        },
+      });
+      const decRes = await client.callTool({
+        name: "knowledge_propose_decision",
+        arguments: {
+          title: "Expose MCP initialization instructions",
+          rationale: "Agents discover workflow automatically",
+          linkedCardIds: [task.id],
+        },
+      });
+      expect(
+        (decRes.structuredContent as { decision: { status: string } }).decision
+          .status,
+      ).toBe("proposed");
+
+      // 5. Complete run -> advances to Test (review) and syncs touchedFiles
+      const completeRes = await client.callTool({
+        name: "agent_complete_run",
+        arguments: {
+          runId: queuedRunId,
+          summary: "Implemented and tested",
+          touchedFiles: ["src/server/mcp.ts"],
+        },
+      });
+      expect(
+        (completeRes.structuredContent as { run: { status: string } }).run
+          .status,
+      ).toBe("awaiting_review");
+
+      await client.callTool({
+        name: "instruction_acknowledge",
+        arguments: { instructionId: insId, status: "acknowledged" },
+      });
+
+      // 6. Approve run -> HITL invariant: card stays in Test/review (not done)
+      await client.callTool({
+        name: "agent_approve_run",
+        arguments: { runId: queuedRunId },
+      });
+      const finalCard = (
+        (
+          await client.callTool({
+            name: "card_get",
+            arguments: { cardId: task.id },
+          })
+        ).structuredContent as {
+          card: { columnId: string; taskStatus: string; linkedFiles: string[] };
+        }
+      ).card;
+      expect(finalCard.columnId).toBe("test");
+      expect(finalCard.taskStatus).toBe("review");
+      expect(finalCard.linkedFiles).toContain("src/server/mcp.ts");
+    } finally {
+      await close();
+    }
+  });
 });

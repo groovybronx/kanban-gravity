@@ -1172,6 +1172,25 @@ export function useKanbanApp() {
     [view, callThenRefresh, pushToast],
   );
 
+  const failAgentRun = useCallback(
+    async (runId: string, reason = "Cancelled by user") => {
+      if (!view) return null;
+      const res = await callThenRefresh("agent_complete_run", {
+        boardId: view.activeBoardId,
+        runId,
+        status: "failed",
+        summary: reason,
+        error: reason,
+        autoAdvance: false,
+      });
+      if (res) {
+        pushToast("Agent run closed", runId, "amber");
+      }
+      return res;
+    },
+    [view, callThenRefresh, pushToast],
+  );
+
   const requestAgentRunChanges = useCallback(
     async (input: RequestRunChangesInput) => {
       const trimmed = input.feedback.trim();
@@ -1258,12 +1277,38 @@ export function useKanbanApp() {
           return;
         }
 
+        let queuedRunId: string | null = null;
+        if (card.type === "task") {
+          try {
+            const queuedRes = await app.callServerTool({
+              name: "agent_start_run",
+              arguments: {
+                boardId: view.activeBoardId,
+                taskId: card.id,
+                status: "queued",
+                autoAdvance: false,
+                summary: `${column.title}: ${column.action.label}`,
+              },
+            });
+            const structuredRun = (
+              queuedRes.structuredContent as
+                { run?: { id?: unknown } } | undefined
+            )?.run;
+            if (typeof structuredRun?.id === "string") {
+              queuedRunId = structuredRun.id;
+            }
+          } catch {
+            // Non-fatal: still dispatch prompt even if pre-queuing failed.
+          }
+        }
+
         const renderedPrompt = renderActionTemplate(
           column.action.promptTemplate,
           {
             board: view.board,
             column,
             card,
+            runId: queuedRunId,
           },
         );
         const effectiveTarget: AgentTarget =
@@ -1433,6 +1478,7 @@ export function useKanbanApp() {
     rejectDecision,
     supersedeDecision,
     approveAgentRun,
+    failAgentRun,
     requestAgentRunChanges,
     moveCard,
     deleteCard,
