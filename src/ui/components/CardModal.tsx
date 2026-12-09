@@ -1,14 +1,10 @@
-import {
-  type CSSProperties,
-  type FormEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { sortColumns } from "../../shared/defaults.js";
 import { STAGE_COLORS } from "../theme.js";
+import { ConfirmButton } from "./ConfirmButton.js";
+import { StageActionButton } from "./StageActionButton.js";
 import { ErrorBanner } from "./ErrorBanner.js";
+import { ModalShell } from "./ModalShell.js";
 import { CardActionHistorySection } from "./card-modal/CardActionHistorySection.js";
 import { CardAgentRunsSection } from "./card-modal/CardAgentRunsSection.js";
 import { CardChecklistAndFiles } from "./card-modal/CardChecklistAndFiles.js";
@@ -65,7 +61,6 @@ export function CardModal({
     () => new Set(),
   );
   const lastCardIdRef = useRef(card.id);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [activeTab, setActiveTab] = useState<
     "details" | "context" | "activity"
   >("details");
@@ -76,7 +71,6 @@ export function CardModal({
     if (cardChanged) {
       setDraft(createInitialCardDraft(card));
       setDirtyFields(new Set());
-      setConfirmDelete(false);
       setActiveTab("details");
       return;
     }
@@ -129,210 +123,164 @@ export function CardModal({
     [board.messages, board.agentRuns, card.id, cardRuns.length],
   );
 
-  const actionBtnStyle = {
-    "--btn-bg": colorToken.btnBg,
-    "--btn-border": colorToken.btnBorder,
-    "--btn-text": colorToken.btnText,
-    "--btn-glow": colorToken.glow,
-  } as CSSProperties;
-
   return (
-    <div className="kg-modal-backdrop" onClick={onClose}>
-      <div className="kg-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="kg-modal-header">
-          <div className="kg-card-badges">
-            <span className={`chip chip-mono ${colorToken.chipClass}`}>
-              {card.id}
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={`Card details for ${card.id}`}
+      closeLabel="Close card details"
+      header={
+        <div className="kg-card-badges">
+          <span className={`chip chip-mono ${colorToken.chipClass}`}>
+            {card.id}
+          </span>
+          {column && (
+            <span className={`chip ${colorToken.chipClass}`}>
+              {column.title}
             </span>
-            {column && (
-              <span className={`chip ${colorToken.chipClass}`}>
-                {column.title}
-              </span>
-            )}
-          </div>
+          )}
+        </div>
+      }
+    >
+      <div className="kg-modal-body">
+        <ErrorBanner message={errorMessage} onDismiss={onClearError} />
+
+        <div
+          className="kg-filter-pills"
+          role="tablist"
+          aria-label="Card sections"
+          style={{ marginBottom: 12 }}
+        >
           <button
             type="button"
-            className="kg-btn kg-btn-sm kg-btn-icon"
-            onClick={onClose}
-            aria-label="Close card details"
+            role="tab"
+            aria-selected={activeTab === "details"}
+            className={`kg-filter-pill ${activeTab === "details" ? "active" : ""}`}
+            onClick={() => setActiveTab("details")}
           >
-            ✕
+            Details
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "context"}
+            className={`kg-filter-pill ${activeTab === "context" ? "active" : ""}`}
+            onClick={() => setActiveTab("context")}
+          >
+            Context &amp; Git{contextCount > 0 ? ` (${contextCount})` : ""}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "activity"}
+            className={`kg-filter-pill ${activeTab === "activity" ? "active" : ""}`}
+            onClick={() => setActiveTab("activity")}
+          >
+            Discussion &amp; Runs
+            {activityCount > 0 ? ` (${activityCount})` : ""}
           </button>
         </div>
 
-        <div className="kg-modal-body">
-          <ErrorBanner message={errorMessage} onDismiss={onClearError} />
+        {activeTab === "details" && (
+          <>
+            <CardMetadataForm
+              card={card}
+              sortedColumns={sortedColumns}
+              draft={draft}
+              isMutating={isMutating}
+              onUpdateDraft={handleUpdateDraft}
+              onMoveCard={onMoveCard}
+              onSubmit={handleSaveDetails}
+            />
 
-          <div
-            className="kg-filter-pills"
-            role="tablist"
-            aria-label="Card sections"
-            style={{ marginBottom: 12 }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "details"}
-              className={`kg-filter-pill ${activeTab === "details" ? "active" : ""}`}
-              onClick={() => setActiveTab("details")}
-            >
-              Details
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "context"}
-              className={`kg-filter-pill ${activeTab === "context" ? "active" : ""}`}
-              onClick={() => setActiveTab("context")}
-            >
-              Context &amp; Git{contextCount > 0 ? ` (${contextCount})` : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "activity"}
-              className={`kg-filter-pill ${activeTab === "activity" ? "active" : ""}`}
-              onClick={() => setActiveTab("activity")}
-            >
-              Discussion &amp; Runs
-              {activityCount > 0 ? ` (${activityCount})` : ""}
-            </button>
-          </div>
+            <CardChecklistAndFiles
+              card={card}
+              onUpdateCard={onUpdateCard}
+              onOpenLinkedFile={onOpenLinkedFile}
+            />
+          </>
+        )}
 
-          {activeTab === "details" && (
-            <>
-              <CardMetadataForm
-                card={card}
-                sortedColumns={sortedColumns}
-                draft={draft}
-                isMutating={isMutating}
-                onUpdateDraft={handleUpdateDraft}
-                onMoveCard={onMoveCard}
-                onSubmit={handleSaveDetails}
-              />
+        {activeTab === "context" && (
+          <>
+            <CardGitSection
+              card={card}
+              gitStatus={gitStatus}
+              isMutating={isMutating}
+              onLinkGit={onLinkGit}
+            />
 
-              <CardChecklistAndFiles
-                card={card}
-                onUpdateCard={onUpdateCard}
-                onOpenLinkedFile={onOpenLinkedFile}
-              />
-            </>
-          )}
+            <CardLinkedCardsSection
+              board={board}
+              card={card}
+              isMutating={isMutating}
+              onSelectCard={onSelectCard}
+              onLinkCards={onLinkCards}
+            />
+          </>
+        )}
 
-          {activeTab === "context" && (
-            <>
-              <CardGitSection
-                card={card}
-                gitStatus={gitStatus}
-                isMutating={isMutating}
-                onLinkGit={onLinkGit}
-              />
+        {activeTab === "activity" && (
+          <>
+            <CardConversationSection
+              board={board}
+              card={card}
+              isMutating={isMutating}
+              canMessage={canMessage}
+              onSendMessage={onSendMessage}
+              onRetryInstruction={onRetryInstruction}
+            />
 
-              <CardLinkedCardsSection
-                board={board}
-                card={card}
-                isMutating={isMutating}
-                onSelectCard={onSelectCard}
-                onLinkCards={onLinkCards}
-              />
-            </>
-          )}
+            <CardAgentRunsSection
+              board={board}
+              card={card}
+              isMutating={isMutating}
+              onApproveAgentRun={onApproveAgentRun}
+              onRequestAgentRunChanges={onRequestAgentRunChanges}
+              onOpenLinkedFile={onOpenLinkedFile}
+            />
 
-          {activeTab === "activity" && (
-            <>
-              <CardConversationSection
-                board={board}
-                card={card}
-                isMutating={isMutating}
-                canMessage={canMessage}
-                onSendMessage={onSendMessage}
-                onRetryInstruction={onRetryInstruction}
-              />
-
-              <CardAgentRunsSection
-                board={board}
-                card={card}
-                isMutating={isMutating}
-                onApproveAgentRun={onApproveAgentRun}
-                onRequestAgentRunChanges={onRequestAgentRunChanges}
-                onOpenLinkedFile={onOpenLinkedFile}
-              />
-
-              <CardActionHistorySection cardRuns={cardRuns} />
-            </>
-          )}
-        </div>
-
-        <div className="kg-modal-footer">
-          <div className="kg-card-badges">
-            {confirmDelete ? (
-              <>
-                <button
-                  type="button"
-                  disabled={isMutating}
-                  className="kg-btn kg-btn-danger kg-btn-sm"
-                  onClick={async () => {
-                    const res = await onDeleteCard(card.id);
-                    if (res) onClose();
-                  }}
-                >
-                  Confirm delete
-                </button>
-                <button
-                  type="button"
-                  disabled={isMutating}
-                  className="kg-btn kg-btn-sm"
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                disabled={isMutating}
-                className="kg-btn kg-btn-danger kg-btn-sm"
-                onClick={() => setConfirmDelete(true)}
-              >
-                Delete card
-              </button>
-            )}
-
-            {onArchiveCard && card.archivedAt === null && (
-              <button
-                type="button"
-                disabled={isMutating}
-                className="kg-btn kg-btn-sm"
-                onClick={async () => {
-                  const res = await onArchiveCard(card.id);
-                  if (res) onClose();
-                }}
-              >
-                Archive
-              </button>
-            )}
-          </div>
-
-          {card.type === "task" && column?.action && (
-            <button
-              type="button"
-              disabled={isBusy}
-              className="kg-action-btn"
-              style={actionBtnStyle}
-              onClick={() => onRunAction(card)}
-            >
-              <span>
-                {isBusy
-                  ? "…"
-                  : column.action.kind === "shell_command"
-                    ? "⌘"
-                    : "▶"}
-              </span>
-              <span>{isBusy ? "Running..." : column.action.label}</span>
-            </button>
-          )}
-        </div>
+            <CardActionHistorySection cardRuns={cardRuns} />
+          </>
+        )}
       </div>
-    </div>
+
+      <div className="kg-modal-footer">
+        <div className="kg-card-badges">
+          <ConfirmButton
+            key={card.id}
+            label="Delete card"
+            confirmLabel="Confirm delete"
+            disabled={isMutating}
+            onConfirm={async () => {
+              const res = await onDeleteCard(card.id);
+              if (res) onClose();
+            }}
+          />
+
+          {onArchiveCard && card.archivedAt === null && (
+            <button
+              type="button"
+              disabled={isMutating}
+              className="kg-btn kg-btn-sm"
+              onClick={async () => {
+                const res = await onArchiveCard(card.id);
+                if (res) onClose();
+              }}
+            >
+              Archive
+            </button>
+          )}
+        </div>
+
+        {card.type === "task" && column?.action && (
+          <StageActionButton
+            action={column.action}
+            colorToken={colorToken}
+            isBusy={isBusy}
+            onClick={() => onRunAction(card)}
+          />
+        )}
+      </div>
+    </ModalShell>
   );
 }

@@ -3,7 +3,7 @@ import {
   getActiveBlockedTasks,
 } from "../../shared/notifications.js";
 import type { ActivityEvent, AgentRun, Board } from "../../shared/types.js";
-import { formatRelativeTime } from "../theme.js";
+import { AGENT_RUN_BADGE, formatRelativeTime } from "../theme.js";
 
 export interface OverviewTabProps {
   board: Board;
@@ -19,15 +19,6 @@ const ACTIVE_RUN_STATUSES: ReadonlyArray<AgentRun["status"]> = [
   "running",
   "awaiting_review",
 ];
-
-const RUN_STATUS_LABELS: Record<AgentRun["status"], string> = {
-  queued: "Queued",
-  running: "Running",
-  awaiting_review: "Awaiting review",
-  approved: "Approved",
-  failed: "Failed",
-  blocked: "Blocked",
-};
 
 function describeEvent(event: ActivityEvent): string {
   const title = event.payload["title"];
@@ -157,7 +148,7 @@ export function OverviewTab({
                       <span className="chip chip-blue chip-mono">
                         {run.taskId}
                       </span>
-                      <span>{RUN_STATUS_LABELS[run.status]}</span>
+                      <span>{AGENT_RUN_BADGE[run.status].label}</span>
                       {stale && <span className="chip chip-amber">Stale</span>}
                       <span className="kg-muted">
                         {run.summary || formatRelativeTime(run.startedAt)}

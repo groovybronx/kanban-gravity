@@ -1,5 +1,6 @@
 import type { CardPriority } from "../../shared/types.js";
 import type { TaskFilterState } from "../hooks/useTaskFilters.js";
+import { PRIORITY_TOKENS } from "../theme.js";
 
 interface TaskFilterBarProps {
   filters: TaskFilterState;
@@ -25,10 +26,11 @@ export function TaskFilterBar({ filters }: TaskFilterBarProps) {
         }
       >
         <option value="all">All priorities</option>
-        <option value="critical">Critical</option>
-        <option value="high">High</option>
-        <option value="medium">Medium</option>
-        <option value="low">Low</option>
+        {(Object.keys(PRIORITY_TOKENS) as CardPriority[]).map((p) => (
+          <option key={p} value={p}>
+            {PRIORITY_TOKENS[p].label}
+          </option>
+        ))}
       </select>
       <label className="kg-check">
         <input

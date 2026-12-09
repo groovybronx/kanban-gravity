@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type {
   AgentRun,
   AgentRunStatus,
@@ -114,15 +115,61 @@ export const PRIORITY_TOKENS: Record<
 
 export const AGENT_RUN_BADGE: Record<
   AgentRunStatus,
-  { label: string; chipClass: string }
+  { label: string; compactLabel?: string; chipClass: string }
 > = {
-  queued: { label: "Queued", chipClass: "chip-slate" },
-  running: { label: "Running", chipClass: "chip-blue" },
-  awaiting_review: { label: "Awaiting Review", chipClass: "chip-amber" },
-  approved: { label: "Approved", chipClass: "chip-emerald" },
-  failed: { label: "Failed", chipClass: "chip-rose" },
-  blocked: { label: "Blocked", chipClass: "chip-rose" },
+  queued: {
+    label: "Queued",
+    compactLabel: "Run queued",
+    chipClass: "chip-slate",
+  },
+  running: {
+    label: "Running",
+    compactLabel: "Agent running",
+    chipClass: "chip-blue",
+  },
+  awaiting_review: {
+    label: "Awaiting Review",
+    compactLabel: "Awaiting review",
+    chipClass: "chip-amber",
+  },
+  approved: {
+    label: "Approved",
+    compactLabel: "Run approved",
+    chipClass: "chip-emerald",
+  },
+  failed: {
+    label: "Failed",
+    compactLabel: "Run failed",
+    chipClass: "chip-rose",
+  },
+  blocked: {
+    label: "Blocked",
+    compactLabel: "Run blocked",
+    chipClass: "chip-rose",
+  },
 };
+
+export function getStageAccentStyle(
+  token: Pick<StagePalette, "hex" | "glow">,
+  extra?: CSSProperties,
+): CSSProperties {
+  return {
+    "--accent-color": token.hex,
+    "--accent-glow": token.glow,
+    ...extra,
+  } as CSSProperties;
+}
+
+export function getActionBtnStyle(
+  token: Pick<StagePalette, "btnBg" | "btnBorder" | "btnText" | "glow">,
+): CSSProperties {
+  return {
+    "--btn-bg": token.btnBg,
+    "--btn-border": token.btnBorder,
+    "--btn-text": token.btnText,
+    "--btn-glow": token.glow,
+  } as CSSProperties;
+}
 
 export const INSTRUCTION_BADGE: Record<
   PendingInstructionStatus,
