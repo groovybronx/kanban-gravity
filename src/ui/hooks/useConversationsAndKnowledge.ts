@@ -184,7 +184,15 @@ export function useConversationsAndKnowledge(host: McpHostContext) {
           ...(options?.allowResendUnknown ? { allowResendUnknown: true } : {}),
         });
         if (!sendingRes) {
-          return "failed";
+          // The reply may have been lost after the server committed `sending`.
+          // Record the uncertainty (never auto-resend); the user must confirm a resend.
+          await executeToolCall("instruction_mark_delivery_unknown", {
+            boardId: targetBoardId,
+            instructionId: instruction.id,
+            error:
+              "Could not confirm the sending transition; delivery outcome is uncertain.",
+          });
+          return "delivery_unknown";
         }
 
         if (capabilities.canUpdateContext) {
