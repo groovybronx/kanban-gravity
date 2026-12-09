@@ -141,10 +141,12 @@ export function findActiveTaskOrThrow(
 ): ProjectCard {
   const card = findCardOrThrow(board, cardId);
   if (card.type !== "task") {
+    const base = errorMessage
+      ? errorMessage.replace(/\.$/, "")
+      : "Operation only applies to task cards";
     throw new KanbanStoreError(
       "INVALID_CARD_TYPE",
-      errorMessage ??
-        `Operation only applies to task cards (got "${card.type}").`,
+      `${base} (got "${card.type}").`,
     );
   }
   if (card.archivedAt !== null) {

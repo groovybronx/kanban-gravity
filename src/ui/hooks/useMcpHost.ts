@@ -332,8 +332,10 @@ export function useMcpHost() {
     [runTrackedTool, callToolChecked, applyToolResult, pushToast],
   );
 
+  const renderedBoardId = view?.activeBoardId ?? null;
+
   /**
-   * Runs an entity-scoped mutation against the active board, refreshes the
+   * Runs an entity-scoped mutation against the rendered board, refreshes the
    * board, and optionally displays a success toast.
    */
   const mutateAndRefresh = useCallback(
@@ -342,18 +344,25 @@ export function useMcpHost() {
       args: Record<string, unknown>,
       successToast?: MutationSuccessToast,
     ): Promise<KanbanViewPayload | null> => {
-      const boardId = activeBoardIdRef.current;
+      const boardId =
+        typeof args.boardId === "string" && args.boardId.length > 0
+          ? args.boardId
+          : renderedBoardId;
       if (!boardId) {
         return null;
       }
-      return runBoardMutation(name, args, {
-        injectBoardId: true,
-        refreshAfter: true,
-        expectedBoardId: boardId,
-        ...(successToast ? { successToast } : {}),
-      });
+      return runBoardMutation(
+        name,
+        { boardId, ...args },
+        {
+          injectBoardId: true,
+          refreshAfter: true,
+          expectedBoardId: boardId,
+          ...(successToast ? { successToast } : {}),
+        },
+      );
     },
-    [runBoardMutation],
+    [renderedBoardId, runBoardMutation],
   );
 
   const openLinkedFile = useCallback(

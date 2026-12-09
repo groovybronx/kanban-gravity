@@ -38,7 +38,6 @@ export function ConfirmButton({
         <button
           type="button"
           className="kg-btn kg-btn-sm"
-          disabled={disabled}
           onClick={() => setConfirming(false)}
         >
           {cancelLabel}

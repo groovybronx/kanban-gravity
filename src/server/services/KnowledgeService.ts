@@ -278,7 +278,11 @@ export class KnowledgeService {
         board.decisions,
         replacement.id,
       );
-      if (replacementChain.successors.some((d) => d.id === decision.id)) {
+      if (
+        replacementChain.hasCycle ||
+        replacementChain.predecessors.some((d) => d.id === decision.id) ||
+        replacementChain.successors.some((d) => d.id === decision.id)
+      ) {
         throw new KanbanStoreError(
           "INVALID_STATE",
           `Superseding decision "${decision.id}" with "${replacement.id}" would create a cycle.`,

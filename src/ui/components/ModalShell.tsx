@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 export interface ModalShellProps {
   onClose: () => void;
@@ -19,11 +19,19 @@ export function ModalShell({
   ariaLabel,
   closeLabel = "Close",
 }: ModalShellProps) {
+  const backdropRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        onClose();
+      if (e.key !== "Escape" || e.isComposing) return;
+      const dialogs = document.querySelectorAll<HTMLElement>(
+        '[role="dialog"][aria-modal="true"]',
+      );
+      const topmost = dialogs.item(dialogs.length - 1);
+      if (topmost && backdropRef.current && topmost !== backdropRef.current) {
+        return;
       }
+      onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -31,6 +39,7 @@ export function ModalShell({
 
   return (
     <div
+      ref={backdropRef}
       className="kg-modal-backdrop"
       role="dialog"
       aria-modal="true"
