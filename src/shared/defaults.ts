@@ -182,6 +182,8 @@ export function createDefaultCardFields(
     dueDate: overrides.dueDate ?? null,
     acceptanceCriteria: overrides.acceptanceCriteria ?? "",
     assignee: overrides.assignee ?? null,
+    gitBranch: overrides.gitBranch ?? null,
+    gitCommits: overrides.gitCommits ?? [],
     createdAt: overrides.createdAt,
     updatedAt: overrides.updatedAt,
     archivedAt: overrides.archivedAt ?? null,

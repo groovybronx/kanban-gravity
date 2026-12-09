@@ -44,7 +44,7 @@ const SAFE_ENV_KEYS = [
   "LOCALAPPDATA",
 ] as const;
 
-function buildSafeEnv(
+export function buildSafeEnv(
   extraEnv?: Record<string, string>,
 ): Record<string, string> {
   const filtered: Record<string, string> = {};

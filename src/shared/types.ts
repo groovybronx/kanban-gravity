@@ -122,6 +122,36 @@ export const CardV1Schema = z.object({
 });
 export type CardV1 = z.infer<typeof CardV1Schema>;
 
+export const GitCommitLinkSchema = z.object({
+  sha: z.string().trim().min(7).max(64),
+  shortSha: z.string().trim().min(4).max(16),
+  subject: z.string().trim().min(1).max(300),
+  author: z.string().trim().max(120).default(""),
+  committedAt: z.string().datetime({ offset: true }),
+  branch: z.string().trim().max(200).nullable().default(null),
+});
+export type GitCommitLink = z.infer<typeof GitCommitLinkSchema>;
+
+export const GitModifiedFileSchema = z.object({
+  path: z.string().trim().min(1).max(500),
+  status: z.string().trim().min(1).max(16),
+});
+export type GitModifiedFile = z.infer<typeof GitModifiedFileSchema>;
+
+export const GitWorkspaceStatusSchema = z.object({
+  available: z.boolean(),
+  workspacePath: z.string().nullable(),
+  branch: z.string().nullable().default(null),
+  headSha: z.string().nullable().default(null),
+  isDirty: z.boolean().default(false),
+  ahead: z.number().int().min(0).default(0),
+  behind: z.number().int().min(0).default(0),
+  modifiedFiles: z.array(GitModifiedFileSchema).default([]),
+  recentCommits: z.array(GitCommitLinkSchema).default([]),
+  error: z.string().nullable().default(null),
+});
+export type GitWorkspaceStatus = z.infer<typeof GitWorkspaceStatusSchema>;
+
 export const CardSchema = z.object({
   id: z.string().trim().min(1).max(64),
   type: CardTypeSchema.default("task"),
@@ -150,6 +180,8 @@ export const CardSchema = z.object({
   dueDate: z.string().datetime().nullable().default(null),
   acceptanceCriteria: z.string().max(5000).default(""),
   assignee: z.string().trim().max(100).nullable().default(null),
+  gitBranch: z.string().trim().max(200).nullable().default(null),
+  gitCommits: z.array(GitCommitLinkSchema).max(50).default([]),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   archivedAt: z.string().datetime().nullable().default(null),
@@ -263,6 +295,8 @@ export const AgentRunSchema = z.object({
   error: z.string().max(5000).nullable().default(null),
   blockerReason: z.string().max(2000).nullable().default(null),
   touchedFiles: z.array(z.string().trim().min(1).max(500)).max(100).default([]),
+  gitBranch: z.string().trim().max(200).nullable().default(null),
+  gitCommitSha: z.string().trim().max(64).nullable().default(null),
   conversationId: z.string().trim().nullable().default(null),
 });
 export type AgentRun = z.infer<typeof AgentRunSchema>;
@@ -271,6 +305,7 @@ export const ActivityEventTypeSchema = z.enum([
   "ProjectCreated",
   "CardCreated",
   "CardUpdated",
+  "CardGitLinked",
   "CardArchived",
   "CardConverted",
   "TaskMoved",
