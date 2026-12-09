@@ -59,6 +59,39 @@ export async function runGuardedFocusRefresh(
   }
 }
 
+export interface BoardSelectionGuards {
+  getLastCommittedBoardId: () => string | undefined;
+  setActiveBoardId: (boardId: string | undefined) => void;
+  nextGeneration: () => number;
+  getGeneration: () => number;
+}
+
+/**
+ * Selects a target board while guarding `activeBoardId` against failed loads.
+ * If the request fails (returns `null` or throws) while still the latest
+ * selection/commit generation, restores `activeBoardId` to the last committed board.
+ */
+export async function runGuardedBoardSelection(
+  boardId: string,
+  fetchBoard: () => Promise<KanbanViewPayload | null>,
+  guards: BoardSelectionGuards,
+): Promise<KanbanViewPayload | null> {
+  const selectionGeneration = guards.nextGeneration();
+  guards.setActiveBoardId(boardId);
+  try {
+    const result = await fetchBoard();
+    if (!result && guards.getGeneration() === selectionGeneration) {
+      guards.setActiveBoardId(guards.getLastCommittedBoardId());
+    }
+    return result;
+  } catch (error) {
+    if (guards.getGeneration() === selectionGeneration) {
+      guards.setActiveBoardId(guards.getLastCommittedBoardId());
+    }
+    throw error;
+  }
+}
+
 export function useBoardSync(
   host: McpHostContext,
   onAfterRefresh?: (boardId: string) => void,
@@ -75,6 +108,8 @@ export function useBoardSync(
     runBoardMutation,
   } = host;
   const isRefreshingRef = useRef(false);
+  const lastCommittedBoardIdRef = useRef<string | undefined>(undefined);
+  lastCommittedBoardIdRef.current = view?.activeBoardId;
 
   // Initial hydration once connected to the host.
   useEffect(() => {
@@ -112,6 +147,7 @@ export function useBoardSync(
           getGeneration: () => viewGenerationRef.current,
           commitRefreshView: (payload) => {
             viewGenerationRef.current += 1;
+            lastCommittedBoardIdRef.current = payload.activeBoardId;
             activeBoardIdRef.current = payload.activeBoardId;
             setView(payload);
           },
@@ -150,11 +186,22 @@ export function useBoardSync(
   }, [runBoardMutation, view, onAfterRefresh, pushToast]);
 
   const selectBoard = useCallback(
-    async (boardId: string) => {
-      viewGenerationRef.current += 1;
-      activeBoardIdRef.current = boardId;
-      return runBoardMutation("kanban_get_board", { boardId });
-    },
+    async (boardId: string) =>
+      runGuardedBoardSelection(
+        boardId,
+        () => runBoardMutation("kanban_get_board", { boardId }),
+        {
+          getLastCommittedBoardId: () => lastCommittedBoardIdRef.current,
+          setActiveBoardId: (nextId) => {
+            activeBoardIdRef.current = nextId;
+          },
+          nextGeneration: () => {
+            viewGenerationRef.current += 1;
+            return viewGenerationRef.current;
+          },
+          getGeneration: () => viewGenerationRef.current,
+        },
+      ),
     [runBoardMutation, viewGenerationRef, activeBoardIdRef],
   );
 

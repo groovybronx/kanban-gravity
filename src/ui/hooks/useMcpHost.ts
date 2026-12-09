@@ -54,7 +54,6 @@ export function useMcpHost() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const activeBoardIdRef = useRef<string | undefined>(undefined);
-  activeBoardIdRef.current = view?.activeBoardId;
   const viewGenerationRef = useRef(0);
   const inFlightDirectCallsRef = useRef(0);
 

@@ -17,7 +17,9 @@ export type {
   UpdateCardInput,
 } from "./kanbanHookTypes.js";
 export {
+  runGuardedBoardSelection,
   runGuardedFocusRefresh,
+  type BoardSelectionGuards,
   type FocusRefreshTracker,
 } from "./useBoardSync.js";
 
