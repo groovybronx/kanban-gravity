@@ -1,14 +1,16 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { sortColumns } from "../../shared/defaults.js";
-import { matchesCardQuery } from "../../shared/knowledgeSearch.js";
-import type { Board, Card, CardPriority } from "../../shared/types.js";
+import type { Board, Card } from "../../shared/types.js";
+import type { TaskFilterState } from "../hooks/useTaskFilters.js";
 import { latestRunByTask, STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
+import { TaskFilterBar } from "./TaskFilterBar.js";
 
 export { latestRunByTask };
 
 export interface BoardTabProps {
   board: Board;
+  filters: TaskFilterState;
   busyCardId: string | null;
   onSelectCard: (cardId: string) => void;
   onMoveDirection: (cardId: string, direction: -1 | 1) => void;
@@ -20,6 +22,7 @@ export interface BoardTabProps {
 
 export function BoardTab({
   board,
+  filters,
   busyCardId,
   onSelectCard,
   onMoveDirection,
@@ -30,33 +33,12 @@ export function BoardTab({
 }: BoardTabProps) {
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
   const [dropColumnId, setDropColumnId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState<CardPriority | "all">(
-    "all",
-  );
-  const [blockedOnly, setBlockedOnly] = useState(false);
-  const [activeRunsOnly, setActiveRunsOnly] = useState(false);
 
   const runsByTask = useMemo(() => latestRunByTask(board), [board]);
-  const normalizedQuery = query.trim().toLowerCase();
   const boardTasks = board.cards.filter(
     (c) => c.type === "task" && c.archivedAt === null,
   );
-  const visibleTasks = boardTasks.filter((c) => {
-    if (!matchesCardQuery(c, normalizedQuery)) return false;
-    if (priorityFilter !== "all" && c.priority !== priorityFilter) return false;
-    if (blockedOnly && !c.blocked) return false;
-    if (activeRunsOnly) {
-      const status = runsByTask.get(c.id)?.status;
-      if (status !== "running" && status !== "awaiting_review") return false;
-    }
-    return true;
-  });
-  const hasFilters =
-    normalizedQuery !== "" ||
-    priorityFilter !== "all" ||
-    blockedOnly ||
-    activeRunsOnly;
+  const visibleTasks = filters.filterTasks(boardTasks, runsByTask);
 
   const sortedColumns = useMemo(
     () => sortColumns(board.columns),
@@ -98,60 +80,7 @@ export function BoardTab({
         </span>
       </div>
 
-      <div className="kg-filter-bar">
-        <input
-          className="kg-input"
-          type="search"
-          aria-label="Search tasks"
-          placeholder="Search tasks by id, title, tag…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <select
-          className="kg-form-select"
-          aria-label="Filter by priority"
-          value={priorityFilter}
-          onChange={(e) =>
-            setPriorityFilter(e.target.value as CardPriority | "all")
-          }
-        >
-          <option value="all">All priorities</option>
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
-        <label className="kg-check">
-          <input
-            type="checkbox"
-            checked={blockedOnly}
-            onChange={(e) => setBlockedOnly(e.target.checked)}
-          />
-          <span>Blocked</span>
-        </label>
-        <label className="kg-check">
-          <input
-            type="checkbox"
-            checked={activeRunsOnly}
-            onChange={(e) => setActiveRunsOnly(e.target.checked)}
-          />
-          <span>Active agent run</span>
-        </label>
-        {hasFilters && (
-          <button
-            type="button"
-            className="kg-btn kg-btn-sm"
-            onClick={() => {
-              setQuery("");
-              setPriorityFilter("all");
-              setBlockedOnly(false);
-              setActiveRunsOnly(false);
-            }}
-          >
-            Clear
-          </button>
-        )}
-      </div>
+      <TaskFilterBar filters={filters} />
 
       <div className="kg-lanes">
         {sortedColumns.map((col, colIdx) => {

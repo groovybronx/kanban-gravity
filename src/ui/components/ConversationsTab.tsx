@@ -21,7 +21,7 @@ export interface ConversationsTabProps {
   board: Board;
   canMessage: boolean;
   isMutating: boolean;
-  focusGeneralNonce?: number;
+  focusGeneralTarget?: { thread?: "general" } | null;
   onSelectCard: (cardId: string) => void;
   onSendMessage: (input: SendConversationMessageInput) => Promise<unknown>;
   onQueueInstruction: (input: QueueInstructionInput) => Promise<unknown>;
@@ -40,7 +40,7 @@ export function ConversationsTab({
   board,
   canMessage,
   isMutating,
-  focusGeneralNonce = 0,
+  focusGeneralTarget,
   onSelectCard,
   onSendMessage,
   onQueueInstruction,
@@ -51,10 +51,10 @@ export function ConversationsTab({
     useState<string>(GENERAL_THREAD_KEY);
 
   useEffect(() => {
-    if (focusGeneralNonce > 0) {
+    if (focusGeneralTarget?.thread === "general") {
       setSelectedThreadKey(GENERAL_THREAD_KEY);
     }
-  }, [focusGeneralNonce]);
+  }, [focusGeneralTarget]);
   const [composerText, setComposerText] = useState("");
   const [dispatchToAgent, setDispatchToAgent] = useState(true);
   const [instructionFilter, setInstructionFilter] =

@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { sortColumns } from "../../shared/defaults.js";
 import type { Board, CardPriority, CardType } from "../../shared/types.js";
 import type { CreateCardInput } from "../hooks/useKanbanApp.js";
+import { ErrorBanner } from "./ErrorBanner.js";
 
 export interface NewCardModalProps {
   board: Board;
@@ -18,30 +19,6 @@ const CARD_TYPE_OPTIONS: ReadonlyArray<{ type: CardType; label: string }> = [
   { type: "note", label: "📝 Note" },
   { type: "task", label: "✅ Task" },
 ];
-
-function ModalErrorBanner({
-  errorMessage,
-  onClearError,
-}: {
-  errorMessage?: string | null;
-  onClearError?: () => void;
-}) {
-  if (!errorMessage) return null;
-  return (
-    <div className="kg-error-banner">
-      <span>{errorMessage}</span>
-      {onClearError && (
-        <button
-          type="button"
-          className="kg-btn kg-btn-sm"
-          onClick={onClearError}
-        >
-          Dismiss
-        </button>
-      )}
-    </div>
-  );
-}
 
 export function NewCardModal({
   board,
@@ -106,10 +83,7 @@ export function NewCardModal({
 
         <form onSubmit={(e) => void handleSubmit(e)}>
           <div className="kg-modal-body">
-            <ModalErrorBanner
-              errorMessage={errorMessage}
-              onClearError={onClearError}
-            />
+            <ErrorBanner message={errorMessage} onDismiss={onClearError} />
             <div
               className="kg-type-switch"
               role="tablist"
@@ -251,45 +225,6 @@ export function BoardSettingsModal({
   onDeleteBoard,
 }: BoardSettingsModalProps) {
   const [mode, setMode] = useState<"edit" | "create">("edit");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  // Edit state
-  const [name, setName] = useState(board.name);
-  const [description, setDescription] = useState(board.description);
-  const [workspacePath, setWorkspacePath] = useState(board.workspacePath ?? "");
-  const [keyPrefix, setKeyPrefix] = useState(board.keyPrefix);
-
-  // Create state
-  const [newName, setNewName] = useState("");
-  const [newDesc, setNewDesc] = useState("");
-  const [newWorkspace, setNewWorkspace] = useState("");
-  const [newPrefix, setNewPrefix] = useState("");
-  const [newPreset, setNewPreset] = useState<"simple" | "advanced">("advanced");
-
-  const handleSaveBoard = async (e: FormEvent) => {
-    e.preventDefault();
-    const res = await onUpdateBoard({
-      boardId: board.id,
-      name: name.trim(),
-      description: description.trim(),
-      workspacePath: workspacePath.trim() || null,
-      keyPrefix: keyPrefix.trim().toUpperCase(),
-    });
-    if (res) onClose();
-  };
-
-  const handleCreateBoard = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim()) return;
-    const res = await onCreateBoard({
-      name: newName.trim(),
-      description: newDesc.trim(),
-      workspacePath: newWorkspace.trim() || null,
-      keyPrefix: newPrefix.trim() ? newPrefix.trim().toUpperCase() : undefined,
-      preset: newPreset,
-    });
-    if (res) onClose();
-  };
 
   return (
     <div className="kg-modal-backdrop" onClick={onClose}>
@@ -303,20 +238,14 @@ export function BoardSettingsModal({
             <button
               type="button"
               className={`kg-btn kg-btn-sm ${mode === "edit" ? "kg-btn-primary" : ""}`}
-              onClick={() => {
-                setMode("edit");
-                setConfirmDelete(false);
-              }}
+              onClick={() => setMode("edit")}
             >
               Current board
             </button>
             <button
               type="button"
               className={`kg-btn kg-btn-sm ${mode === "create" ? "kg-btn-primary" : ""}`}
-              onClick={() => {
-                setMode("create");
-                setConfirmDelete(false);
-              }}
+              onClick={() => setMode("create")}
             >
               + New board
             </button>
@@ -332,202 +261,278 @@ export function BoardSettingsModal({
         </div>
 
         {mode === "edit" ? (
-          <form onSubmit={(e) => void handleSaveBoard(e)}>
-            <div className="kg-modal-body">
-              <ModalErrorBanner
-                errorMessage={errorMessage}
-                onClearError={onClearError}
-              />
-              <div className="kg-grid-2">
-                <label className="kg-field">
-                  <span className="kg-label">Board name</span>
-                  <input
-                    className="kg-input"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-                <label className="kg-field">
-                  <span className="kg-label">Card ID prefix</span>
-                  <input
-                    className="kg-input kg-input-mono"
-                    maxLength={8}
-                    required
-                    value={keyPrefix}
-                    onChange={(e) => setKeyPrefix(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <label className="kg-field">
-                <span className="kg-label">Workflow preset</span>
-                <select
-                  className="kg-form-select"
-                  value={newPreset}
-                  onChange={(e) =>
-                    setNewPreset(e.target.value as "simple" | "advanced")
-                  }
-                >
-                  <option value="advanced">
-                    Advanced (7 stages: Backlog, Plan, Develop, Test, UAT,
-                    Deploy, Complete)
-                  </option>
-                  <option value="simple">
-                    Simple (4 stages: Backlog, In Progress, Review, Done)
-                  </option>
-                </select>
-              </label>
-
-              <label className="kg-field">
-                <span className="kg-label">Description</span>
-                <textarea
-                  className="kg-textarea"
-                  rows={2}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </label>
-
-              <label className="kg-field">
-                <span className="kg-label">
-                  Linked workspace directory (required for Shell actions &
-                  relative file links)
-                </span>
-                <input
-                  className="kg-input kg-input-mono"
-                  placeholder="/path/to/your/project"
-                  value={workspacePath}
-                  onChange={(e) => setWorkspacePath(e.target.value)}
-                />
-              </label>
-            </div>
-
-            <div className="kg-modal-footer">
-              {confirmDelete ? (
-                <div className="kg-card-badges">
-                  <button
-                    type="button"
-                    className="kg-btn kg-btn-danger kg-btn-sm"
-                    disabled={totalBoards <= 1}
-                    onClick={async () => {
-                      const res = await onDeleteBoard(board.id);
-                      if (res) onClose();
-                    }}
-                  >
-                    Confirm delete
-                  </button>
-                  <button
-                    type="button"
-                    className="kg-btn kg-btn-sm"
-                    onClick={() => setConfirmDelete(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="kg-btn kg-btn-danger kg-btn-sm"
-                  disabled={totalBoards <= 1}
-                  title={
-                    totalBoards <= 1
-                      ? "Cannot delete the last remaining board"
-                      : "Delete board"
-                  }
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  Delete board
-                </button>
-              )}
-              <button type="submit" className="kg-btn kg-btn-primary">
-                Save board
-              </button>
-            </div>
-          </form>
+          <EditBoardForm
+            board={board}
+            totalBoards={totalBoards}
+            errorMessage={errorMessage}
+            onClearError={onClearError}
+            onClose={onClose}
+            onUpdateBoard={onUpdateBoard}
+            onDeleteBoard={onDeleteBoard}
+          />
         ) : (
-          <form onSubmit={(e) => void handleCreateBoard(e)}>
-            <div className="kg-modal-body">
-              <ModalErrorBanner
-                errorMessage={errorMessage}
-                onClearError={onClearError}
-              />
-              <div className="kg-grid-2">
-                <label className="kg-field">
-                  <span className="kg-label">New board name</span>
-                  <input
-                    className="kg-input"
-                    autoFocus
-                    required
-                    placeholder="e.g. Mobile App v2"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                  />
-                </label>
-                <label className="kg-field">
-                  <span className="kg-label">Prefix (optional)</span>
-                  <input
-                    className="kg-input kg-input-mono"
-                    maxLength={8}
-                    placeholder="MOB"
-                    value={newPrefix}
-                    onChange={(e) => setNewPrefix(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <label className="kg-field">
-                <span className="kg-label">Workflow preset</span>
-                <select
-                  className="kg-form-select"
-                  value={newPreset}
-                  onChange={(e) =>
-                    setNewPreset(e.target.value as "simple" | "advanced")
-                  }
-                >
-                  <option value="advanced">
-                    Advanced (7 stages: Backlog, Plan, Develop, Test, UAT,
-                    Deploy, Complete)
-                  </option>
-                  <option value="simple">
-                    Simple (4 stages: Backlog, In Progress, Review, Done)
-                  </option>
-                </select>
-              </label>
-
-              <label className="kg-field">
-                <span className="kg-label">Description</span>
-                <textarea
-                  className="kg-textarea"
-                  rows={2}
-                  placeholder="Purpose of this pipeline..."
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                />
-              </label>
-
-              <label className="kg-field">
-                <span className="kg-label">Workspace directory (optional)</span>
-                <input
-                  className="kg-input kg-input-mono"
-                  placeholder="/path/to/project"
-                  value={newWorkspace}
-                  onChange={(e) => setNewWorkspace(e.target.value)}
-                />
-              </label>
-            </div>
-
-            <div className="kg-modal-footer">
-              <button type="button" className="kg-btn" onClick={onClose}>
-                Cancel
-              </button>
-              <button type="submit" className="kg-btn kg-btn-primary">
-                + Create board
-              </button>
-            </div>
-          </form>
+          <CreateBoardForm
+            errorMessage={errorMessage}
+            onClearError={onClearError}
+            onClose={onClose}
+            onCreateBoard={onCreateBoard}
+          />
         )}
       </div>
     </div>
+  );
+}
+
+function EditBoardForm({
+  board,
+  totalBoards,
+  errorMessage,
+  onClearError,
+  onClose,
+  onUpdateBoard,
+  onDeleteBoard,
+}: Pick<
+  BoardSettingsModalProps,
+  | "board"
+  | "totalBoards"
+  | "errorMessage"
+  | "onClearError"
+  | "onClose"
+  | "onUpdateBoard"
+  | "onDeleteBoard"
+>) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [name, setName] = useState(board.name);
+  const [description, setDescription] = useState(board.description);
+  const [workspacePath, setWorkspacePath] = useState(board.workspacePath ?? "");
+  const [keyPrefix, setKeyPrefix] = useState(board.keyPrefix);
+
+  useEffect(() => {
+    setName(board.name);
+    setDescription(board.description);
+    setWorkspacePath(board.workspacePath ?? "");
+    setKeyPrefix(board.keyPrefix);
+    setConfirmDelete(false);
+  }, [
+    board.id,
+    board.name,
+    board.description,
+    board.workspacePath,
+    board.keyPrefix,
+  ]);
+
+  const handleSaveBoard = async (e: FormEvent) => {
+    e.preventDefault();
+    const res = await onUpdateBoard({
+      boardId: board.id,
+      name: name.trim(),
+      description: description.trim(),
+      workspacePath: workspacePath.trim() || null,
+      keyPrefix: keyPrefix.trim().toUpperCase(),
+    });
+    if (res) onClose();
+  };
+
+  return (
+    <form onSubmit={(e) => void handleSaveBoard(e)}>
+      <div className="kg-modal-body">
+        <ErrorBanner message={errorMessage} onDismiss={onClearError} />
+        <div className="kg-grid-2">
+          <label className="kg-field">
+            <span className="kg-label">Board name</span>
+            <input
+              className="kg-input"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label className="kg-field">
+            <span className="kg-label">Card ID prefix</span>
+            <input
+              className="kg-input kg-input-mono"
+              maxLength={8}
+              required
+              value={keyPrefix}
+              onChange={(e) => setKeyPrefix(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <label className="kg-field">
+          <span className="kg-label">Description</span>
+          <textarea
+            className="kg-textarea"
+            rows={2}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </label>
+
+        <label className="kg-field">
+          <span className="kg-label">
+            Linked workspace directory (required for Shell actions &amp;
+            relative file links)
+          </span>
+          <input
+            className="kg-input kg-input-mono"
+            placeholder="/path/to/your/project"
+            value={workspacePath}
+            onChange={(e) => setWorkspacePath(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <div className="kg-modal-footer">
+        {confirmDelete ? (
+          <div className="kg-card-badges">
+            <button
+              type="button"
+              className="kg-btn kg-btn-danger kg-btn-sm"
+              disabled={totalBoards <= 1}
+              onClick={async () => {
+                const res = await onDeleteBoard(board.id);
+                if (res) onClose();
+              }}
+            >
+              Confirm delete
+            </button>
+            <button
+              type="button"
+              className="kg-btn kg-btn-sm"
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="kg-btn kg-btn-danger kg-btn-sm"
+            disabled={totalBoards <= 1}
+            title={
+              totalBoards <= 1
+                ? "Cannot delete the last remaining board"
+                : "Delete board"
+            }
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete board
+          </button>
+        )}
+        <button type="submit" className="kg-btn kg-btn-primary">
+          Save board
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function CreateBoardForm({
+  errorMessage,
+  onClearError,
+  onClose,
+  onCreateBoard,
+}: Pick<
+  BoardSettingsModalProps,
+  "errorMessage" | "onClearError" | "onClose" | "onCreateBoard"
+>) {
+  const [newName, setNewName] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [newWorkspace, setNewWorkspace] = useState("");
+  const [newPrefix, setNewPrefix] = useState("");
+  const [newPreset, setNewPreset] = useState<"simple" | "advanced">("advanced");
+
+  const handleCreateBoard = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    const res = await onCreateBoard({
+      name: newName.trim(),
+      description: newDesc.trim(),
+      workspacePath: newWorkspace.trim() || null,
+      keyPrefix: newPrefix.trim() ? newPrefix.trim().toUpperCase() : undefined,
+      preset: newPreset,
+    });
+    if (res) onClose();
+  };
+
+  return (
+    <form onSubmit={(e) => void handleCreateBoard(e)}>
+      <div className="kg-modal-body">
+        <ErrorBanner message={errorMessage} onDismiss={onClearError} />
+        <div className="kg-grid-2">
+          <label className="kg-field">
+            <span className="kg-label">New board name</span>
+            <input
+              className="kg-input"
+              autoFocus
+              required
+              placeholder="e.g. Mobile App v2"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+          </label>
+          <label className="kg-field">
+            <span className="kg-label">Prefix (optional)</span>
+            <input
+              className="kg-input kg-input-mono"
+              maxLength={8}
+              placeholder="MOB"
+              value={newPrefix}
+              onChange={(e) => setNewPrefix(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <label className="kg-field">
+          <span className="kg-label">Workflow preset</span>
+          <select
+            className="kg-form-select"
+            value={newPreset}
+            onChange={(e) =>
+              setNewPreset(e.target.value as "simple" | "advanced")
+            }
+          >
+            <option value="advanced">
+              Advanced (7 stages: Backlog, Plan, Develop, Test, UAT, Deploy,
+              Complete)
+            </option>
+            <option value="simple">
+              Simple (4 stages: Backlog, In Progress, Review, Done)
+            </option>
+          </select>
+        </label>
+
+        <label className="kg-field">
+          <span className="kg-label">Description</span>
+          <textarea
+            className="kg-textarea"
+            rows={2}
+            placeholder="Purpose of this pipeline..."
+            value={newDesc}
+            onChange={(e) => setNewDesc(e.target.value)}
+          />
+        </label>
+
+        <label className="kg-field">
+          <span className="kg-label">Workspace directory (optional)</span>
+          <input
+            className="kg-input kg-input-mono"
+            placeholder="/path/to/project"
+            value={newWorkspace}
+            onChange={(e) => setNewWorkspace(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <div className="kg-modal-footer">
+        <button type="button" className="kg-btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="submit" className="kg-btn kg-btn-primary">
+          + Create board
+        </button>
+      </div>
+    </form>
   );
 }

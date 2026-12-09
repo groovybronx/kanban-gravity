@@ -11,11 +11,15 @@ import { KnowledgePanel } from "./KnowledgePanel.js";
 
 type LibraryView = "inbox" | "all" | "idea" | "note" | "knowledge";
 
+export interface IdeasNotesNavigationTarget {
+  subTab?: LibraryView;
+  decisionId?: string;
+}
+
 export interface IdeasNotesTabProps {
   board: Board;
   isMutating: boolean;
-  focusedDecision?: { id: string; nonce: number } | null;
-  focusKnowledgeNonce?: number;
+  navigationTarget?: IdeasNotesNavigationTarget | null;
   onSelectCard: (cardId: string) => void;
   onNewCard: () => void;
   onUpdateCard: (input: UpdateCardInput) => Promise<unknown>;
@@ -62,8 +66,7 @@ interface ConvertDraft {
 export function IdeasNotesTab({
   board,
   isMutating,
-  focusedDecision,
-  focusKnowledgeNonce = 0,
+  navigationTarget,
   onSelectCard,
   onNewCard,
   onUpdateCard,
@@ -74,15 +77,19 @@ export function IdeasNotesTab({
   onRejectDecision,
   onSupersedeDecision,
 }: IdeasNotesTabProps) {
-  const [view, setView] = useState<LibraryView>(() =>
-    focusedDecision || focusKnowledgeNonce > 0 ? "knowledge" : "inbox",
+  const [view, setView] = useState<LibraryView>(
+    () =>
+      navigationTarget?.subTab ??
+      (navigationTarget?.decisionId ? "knowledge" : "inbox"),
   );
 
   useEffect(() => {
-    if (focusedDecision || focusKnowledgeNonce > 0) {
+    if (navigationTarget?.subTab) {
+      setView(navigationTarget.subTab);
+    } else if (navigationTarget?.decisionId) {
       setView("knowledge");
     }
-  }, [focusedDecision, focusKnowledgeNonce]);
+  }, [navigationTarget]);
   const [query, setQuery] = useState("");
   const [tagFilter, setTagFilter] = useState("all");
   const [pinnedOnly, setPinnedOnly] = useState(false);
@@ -173,7 +180,7 @@ export function IdeasNotesTab({
         <KnowledgePanel
           board={board}
           isMutating={isMutating}
-          focusedDecisionId={focusedDecision?.id ?? null}
+          focusedDecisionId={navigationTarget?.decisionId ?? null}
           onSelectCard={onSelectCard}
           onProposeDecision={onProposeDecision}
           onApproveDecision={onApproveDecision}

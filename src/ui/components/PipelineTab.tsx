@@ -1,14 +1,15 @@
 import { useMemo } from "react";
 import { sortColumns } from "../../shared/defaults.js";
 import type { Board, Card, CardType } from "../../shared/types.js";
+import type { TaskFilterState } from "../hooks/useTaskFilters.js";
 import { latestRunByTask, STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
+import { TaskFilterBar } from "./TaskFilterBar.js";
 
 export interface PipelineTabProps {
   board: Board;
-  stageFilter: string;
+  filters: TaskFilterState;
   busyCardId: string | null;
-  onChangeStageFilter: (stageId: string) => void;
   onSelectCard: (cardId: string) => void;
   onMoveDirection: (cardId: string, direction: -1 | 1) => void;
   onRunAction: (card: Card) => void;
@@ -18,9 +19,8 @@ export interface PipelineTabProps {
 
 export function PipelineTab({
   board,
-  stageFilter,
+  filters,
   busyCardId,
-  onChangeStageFilter,
   onSelectCard,
   onMoveDirection,
   onRunAction,
@@ -42,18 +42,18 @@ export function PipelineTab({
   const maxCount = Math.max(1, ...Array.from(countByCol.values()));
 
   const activeCol =
-    stageFilter === "all"
+    filters.stageFilter === "all"
       ? null
-      : (sortedColumns.find((c) => c.id === stageFilter) ?? null);
+      : (sortedColumns.find((c) => c.id === filters.stageFilter) ?? null);
 
-  const filteredCards = (
-    activeCol ? tasks.filter((c) => c.columnId === activeCol.id) : [...tasks]
-  ).sort((a, b) => {
-    const colA = sortedColumns.findIndex((c) => c.id === a.columnId);
-    const colB = sortedColumns.findIndex((c) => c.id === b.columnId);
-    if (colA !== colB) return colA - colB;
-    return a.order - b.order;
-  });
+  const filteredCards = filters
+    .filterTasks(tasks, runsByTask, { applyStageFilter: true })
+    .sort((a, b) => {
+      const colA = sortedColumns.findIndex((c) => c.id === a.columnId);
+      const colB = sortedColumns.findIndex((c) => c.id === b.columnId);
+      if (colA !== colB) return colA - colB;
+      return a.order - b.order;
+    });
 
   return (
     <>
@@ -65,6 +65,8 @@ export function PipelineTab({
           </span>
         </div>
 
+        <TaskFilterBar filters={filters} />
+
         <div className="kg-telemetry">
           <div className="kg-telemetry-bars">
             {sortedColumns.map((col) => {
@@ -74,7 +76,7 @@ export function PipelineTab({
                   ? 12
                   : Math.max(24, Math.round((count / maxCount) * 100));
               const token = STAGE_COLORS[col.color];
-              const isSelected = stageFilter === col.id;
+              const isSelected = filters.stageFilter === col.id;
 
               return (
                 <button
@@ -82,7 +84,7 @@ export function PipelineTab({
                   type="button"
                   className={`kg-bar-btn ${isSelected ? "selected" : ""}`}
                   onClick={() =>
-                    onChangeStageFilter(isSelected ? "all" : col.id)
+                    filters.setStageFilter(isSelected ? "all" : col.id)
                   }
                 >
                   <div className="kg-bar-track">
@@ -149,8 +151,8 @@ export function PipelineTab({
         <div className="kg-filter-row">
           <button
             type="button"
-            className={`kg-filter-pill ${stageFilter === "all" ? "active" : ""}`}
-            onClick={() => onChangeStageFilter("all")}
+            className={`kg-filter-pill ${filters.stageFilter === "all" ? "active" : ""}`}
+            onClick={() => filters.setStageFilter("all")}
           >
             All ({tasks.length})
           </button>
@@ -160,8 +162,8 @@ export function PipelineTab({
               <button
                 key={col.id}
                 type="button"
-                className={`kg-filter-pill ${stageFilter === col.id ? "active" : ""}`}
-                onClick={() => onChangeStageFilter(col.id)}
+                className={`kg-filter-pill ${filters.stageFilter === col.id ? "active" : ""}`}
+                onClick={() => filters.setStageFilter(col.id)}
               >
                 {col.title} ({count})
               </button>
@@ -184,7 +186,7 @@ export function PipelineTab({
                   card={card}
                   column={column}
                   latestRun={latestRun}
-                  showStageChip={stageFilter === "all"}
+                  showStageChip={filters.stageFilter === "all"}
                   canMovePrev={colIdx > 0}
                   canMoveNext={colIdx < sortedColumns.length - 1}
                   isBusy={busyCardId === card.id}

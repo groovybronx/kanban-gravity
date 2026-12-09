@@ -3,39 +3,44 @@ import { sortColumns } from "../shared/defaults.js";
 import type { AgentTarget, Card, CardType } from "../shared/types.js";
 import { computeNotificationCounts } from "../shared/notifications.js";
 import { ActionsTab } from "./components/ActionsTab.js";
-import { ActivityTimelineTab } from "./components/ActivityTimelineTab.js";
+import {
+  ActivityTimelineTab,
+  type ActivitySource,
+} from "./components/ActivityTimelineTab.js";
 import { BoardSettingsModal, NewCardModal } from "./components/BoardModals.js";
 import { BoardTab } from "./components/BoardTab.js";
 import { CardModal } from "./components/CardModal.js";
 import { ConversationsTab } from "./components/ConversationsTab.js";
+import { ErrorBanner } from "./components/ErrorBanner.js";
 import { GlobalSearchModal } from "./components/GlobalSearchModal.js";
-import { HistoryTab } from "./components/HistoryTab.js";
 import { IdeasNotesTab } from "./components/IdeasNotesTab.js";
 import { OverviewTab } from "./components/OverviewTab.js";
 import { PipelineTab } from "./components/PipelineTab.js";
 import { useKanbanApp } from "./hooks/useKanbanApp.js";
+import { useTaskFilters } from "./hooks/useTaskFilters.js";
 import { STAGE_COLORS } from "./theme.js";
 
-type ActiveTab =
-  | "overview"
-  | "board"
-  | "ideas"
-  | "conversations"
-  | "activity"
-  | "actions"
-  | "history";
+type NavigationTarget =
+  | { tab: "overview" }
+  | { tab: "board" }
+  | { tab: "ideas"; subTab?: "inbox" | "knowledge"; decisionId?: string }
+  | { tab: "conversations"; thread?: "general" }
+  | { tab: "activity"; source?: ActivitySource }
+  | { tab: "actions"; columnId?: string };
 type BoardLayout = "lanes" | "list";
 
 export function App() {
   const kanban = useKanbanApp();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
+  const [navTarget, setNavTarget] = useState<NavigationTarget>({
+    tab: "overview",
+  });
+  const activeTab = navTarget.tab;
   const [boardLayout, setBoardLayout] = useState<BoardLayout>(() =>
     typeof window !== "undefined" && window.innerWidth >= 780
       ? "lanes"
       : "list",
   );
-  const [stageFilter, setStageFilter] = useState<string>("all");
   const [agentTargetOverride, setAgentTargetOverride] = useState<
     AgentTarget | "column_default"
   >("column_default");
@@ -49,15 +54,9 @@ export function App() {
   const [showNewCardModal, setShowNewCardModal] = useState(false);
   const [showBoardModal, setShowBoardModal] = useState(false);
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
-  const [focusedDecision, setFocusedDecision] = useState<{
-    id: string;
-    nonce: number;
-  } | null>(null);
-  const [conversationFocusNonce, setConversationFocusNonce] = useState(0);
-  const [knowledgeFocusNonce, setKnowledgeFocusNonce] = useState(0);
-  const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
 
   const board = kanban.view?.board ?? null;
+  const taskFilters = useTaskFilters(board);
   const { taskCount, libraryCount } = useMemo(() => {
     if (!board) return { taskCount: 0, libraryCount: 0 };
     let tasks = 0;
@@ -73,16 +72,6 @@ export function App() {
     board && selectedCardId
       ? (board.cards.find((c) => c.id === selectedCardId) ?? null)
       : null;
-
-  useEffect(() => {
-    if (
-      board &&
-      stageFilter !== "all" &&
-      !board.columns.some((c) => c.id === stageFilter)
-    ) {
-      setStageFilter("all");
-    }
-  }, [board, stageFilter]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -107,8 +96,7 @@ export function App() {
   };
 
   const handleConfigureStageAction = (columnId: string) => {
-    setEditingColumnId(columnId);
-    setActiveTab("actions");
+    setNavTarget({ tab: "actions", columnId });
   };
 
   const handleRunAction = (card: Card) =>
@@ -129,18 +117,10 @@ export function App() {
     <div className="kg-shell">
       {!board ? (
         <div className="kg-main">
-          {kanban.errorMessage && (
-            <div className="kg-error-banner">
-              <span>{kanban.errorMessage}</span>
-              <button
-                type="button"
-                className="kg-btn kg-btn-sm"
-                onClick={kanban.clearError}
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
+          <ErrorBanner
+            message={kanban.errorMessage}
+            onDismiss={kanban.clearError}
+          />
           <div className="kg-glass kg-center-state">
             <span>
               {kanban.isConnected
@@ -207,16 +187,20 @@ export function App() {
                   className={`kg-btn kg-btn-icon ${activeTab === "actions" ? "kg-btn-primary" : ""}`}
                   title="Stage actions"
                   aria-pressed={activeTab === "actions"}
-                  onClick={() => setActiveTab("actions")}
+                  onClick={() => setNavTarget({ tab: "actions" })}
                 >
                   ▶
                 </button>
                 <button
                   type="button"
-                  className={`kg-btn kg-btn-icon ${activeTab === "history" ? "kg-btn-primary" : ""}`}
-                  title="Activity log"
-                  aria-pressed={activeTab === "history"}
-                  onClick={() => setActiveTab("history")}
+                  className={`kg-btn kg-btn-icon ${activeTab === "activity" && navTarget.source === "actions" ? "kg-btn-primary" : ""}`}
+                  title="Action execution log"
+                  aria-pressed={
+                    activeTab === "activity" && navTarget.source === "actions"
+                  }
+                  onClick={() =>
+                    setNavTarget({ tab: "activity", source: "actions" })
+                  }
                 >
                   🕓
                 </button>
@@ -246,7 +230,7 @@ export function App() {
                   className="kg-select"
                   value={board.id}
                   onChange={(e) => {
-                    setStageFilter("all");
+                    taskFilters.setStageFilter("all");
                     void kanban.selectBoard(e.target.value);
                   }}
                 >
@@ -293,21 +277,21 @@ export function App() {
               <button
                 type="button"
                 className={`kg-tab ${activeTab === "overview" ? "active" : ""}`}
-                onClick={() => setActiveTab("overview")}
+                onClick={() => setNavTarget({ tab: "overview" })}
               >
                 Overview
               </button>
               <button
                 type="button"
                 className={`kg-tab ${activeTab === "board" ? "active" : ""}`}
-                onClick={() => setActiveTab("board")}
+                onClick={() => setNavTarget({ tab: "board" })}
               >
                 Board <span className="kg-tab-count">{taskCount}</span>
               </button>
               <button
                 type="button"
                 className={`kg-tab ${activeTab === "ideas" ? "active" : ""}`}
-                onClick={() => setActiveTab("ideas")}
+                onClick={() => setNavTarget({ tab: "ideas" })}
               >
                 Ideas &amp; Notes{" "}
                 <span className="kg-tab-count">
@@ -318,7 +302,7 @@ export function App() {
               <button
                 type="button"
                 className={`kg-tab ${activeTab === "conversations" ? "active" : ""}`}
-                onClick={() => setActiveTab("conversations")}
+                onClick={() => setNavTarget({ tab: "conversations" })}
               >
                 Conversations
                 {computeNotificationCounts(board).pendingInstructions > 0 && (
@@ -330,7 +314,9 @@ export function App() {
               <button
                 type="button"
                 className={`kg-tab ${activeTab === "activity" ? "active" : ""}`}
-                onClick={() => setActiveTab("activity")}
+                onClick={() =>
+                  setNavTarget({ tab: "activity", source: "events" })
+                }
               >
                 Activity{" "}
                 <span className="kg-tab-count">
@@ -350,7 +336,7 @@ export function App() {
                     <button
                       type="button"
                       className="chip chip-amber kg-attention-badge"
-                      onClick={() => setActiveTab("overview")}
+                      onClick={() => setNavTarget({ tab: "overview" })}
                     >
                       {notices.awaitingReviewRuns} awaiting review
                     </button>
@@ -359,7 +345,7 @@ export function App() {
                     <button
                       type="button"
                       className="chip chip-rose kg-attention-badge"
-                      onClick={() => setActiveTab("overview")}
+                      onClick={() => setNavTarget({ tab: "overview" })}
                     >
                       {notices.blockedTotal} blocked
                     </button>
@@ -368,10 +354,9 @@ export function App() {
                     <button
                       type="button"
                       className="chip chip-violet kg-attention-badge"
-                      onClick={() => {
-                        setActiveTab("ideas");
-                        setKnowledgeFocusNonce((n) => n + 1);
-                      }}
+                      onClick={() =>
+                        setNavTarget({ tab: "ideas", subTab: "knowledge" })
+                      }
                     >
                       {notices.proposedDecisions} proposed
                     </button>
@@ -380,7 +365,7 @@ export function App() {
                     <button
                       type="button"
                       className={`chip ${notices.failedInstructions > 0 ? "chip-rose" : "chip-amber"} kg-attention-badge`}
-                      onClick={() => setActiveTab("conversations")}
+                      onClick={() => setNavTarget({ tab: "conversations" })}
                     >
                       {notices.pendingInstructions} pending instruction
                       {notices.pendingInstructions === 1 ? "" : "s"}
@@ -395,25 +380,17 @@ export function App() {
           </header>
 
           <main className="kg-main">
-            {kanban.errorMessage && (
-              <div className="kg-error-banner">
-                <span>{kanban.errorMessage}</span>
-                <button
-                  type="button"
-                  className="kg-btn kg-btn-sm"
-                  onClick={kanban.clearError}
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
+            <ErrorBanner
+              message={kanban.errorMessage}
+              onDismiss={kanban.clearError}
+            />
 
             {activeTab === "overview" && (
               <OverviewTab
                 board={board}
                 onSelectCard={setSelectedCardId}
-                onOpenBoard={() => setActiveTab("board")}
-                onOpenIdeas={() => setActiveTab("ideas")}
+                onOpenBoard={() => setNavTarget({ tab: "board" })}
+                onOpenIdeas={() => setNavTarget({ tab: "ideas" })}
                 onApproveRun={kanban.approveAgentRun}
                 onFailRun={kanban.failAgentRun}
               />
@@ -444,9 +421,8 @@ export function App() {
                 {boardLayout === "list" ? (
                   <PipelineTab
                     board={board}
-                    stageFilter={stageFilter}
+                    filters={taskFilters}
                     busyCardId={kanban.busyCardId}
-                    onChangeStageFilter={setStageFilter}
                     onSelectCard={setSelectedCardId}
                     onMoveDirection={(cardId, dir) =>
                       void handleMoveDirection(cardId, dir)
@@ -459,6 +435,7 @@ export function App() {
                   <BoardTab
                     key={board.id}
                     board={board}
+                    filters={taskFilters}
                     busyCardId={kanban.busyCardId}
                     onSelectCard={setSelectedCardId}
                     onMoveDirection={(cardId, dir) =>
@@ -480,8 +457,7 @@ export function App() {
                 key={board.id}
                 board={board}
                 isMutating={kanban.isMutating}
-                focusedDecision={focusedDecision}
-                focusKnowledgeNonce={knowledgeFocusNonce}
+                navigationTarget={navTarget.tab === "ideas" ? navTarget : null}
                 onSelectCard={setSelectedCardId}
                 onNewCard={() => handleOpenNewCard(undefined, "idea")}
                 onUpdateCard={kanban.updateCard}
@@ -500,7 +476,9 @@ export function App() {
                 board={board}
                 canMessage={kanban.capabilities.canMessage}
                 isMutating={kanban.isMutating}
-                focusGeneralNonce={conversationFocusNonce}
+                focusGeneralTarget={
+                  navTarget.tab === "conversations" ? navTarget : null
+                }
                 onSelectCard={setSelectedCardId}
                 onSendMessage={kanban.sendConversationMessage}
                 onQueueInstruction={kanban.queueInstruction}
@@ -513,19 +491,24 @@ export function App() {
               <ActionsTab
                 key={board.id}
                 board={board}
-                initialEditingColumnId={editingColumnId}
+                initialEditingColumnId={
+                  navTarget.tab === "actions"
+                    ? (navTarget.columnId ?? null)
+                    : null
+                }
                 onSaveColumns={kanban.saveColumns}
               />
-            )}
-
-            {activeTab === "history" && (
-              <HistoryTab board={board} onSelectCard={setSelectedCardId} />
             )}
 
             {activeTab === "activity" && (
               <ActivityTimelineTab
                 key={board.id}
                 board={board}
+                initialSource={
+                  navTarget.tab === "activity"
+                    ? (navTarget.source ?? "events")
+                    : "events"
+                }
                 onSelectCard={setSelectedCardId}
               />
             )}
@@ -598,14 +581,16 @@ export function App() {
               board={board}
               onClose={() => setShowGlobalSearch(false)}
               onSelectCard={(cardId) => setSelectedCardId(cardId)}
-              onSelectDecision={(decisionId) => {
-                setFocusedDecision({ id: decisionId, nonce: Date.now() });
-                setActiveTab("ideas");
-              }}
-              onSelectGeneralMessage={() => {
-                setConversationFocusNonce((n) => n + 1);
-                setActiveTab("conversations");
-              }}
+              onSelectDecision={(decisionId) =>
+                setNavTarget({
+                  tab: "ideas",
+                  subTab: "knowledge",
+                  decisionId,
+                })
+              }
+              onSelectGeneralMessage={() =>
+                setNavTarget({ tab: "conversations", thread: "general" })
+              }
             />
           )}
         </>

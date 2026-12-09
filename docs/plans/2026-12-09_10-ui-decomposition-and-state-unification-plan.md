@@ -22,10 +22,10 @@
 
 ### Step 1 — Unify `useKanbanApp.ts` Server Calls & Split into Domain Hooks
 
-- [ ] **Single server-call & refresh pipeline (`src/ui/hooks/useKanbanApp.ts` → `src/ui/hooks/`)**:
+- [x] **Single server-call & refresh pipeline (`src/ui/hooks/useKanbanApp.ts` → `src/ui/hooks/`)**:
   - Route all 6 bypassing flows (`callThenRefresh`, `linkGitToCard`, `sendConversationMessage`, `queueInstruction`, `retryInstruction`, `runColumnAction`) through a single `executeToolCall` / `runBoardMutation` helper with consistent `beginMutation`/`endMutation`, `activeBoardIdRef` stale-board guard, and error extraction.
   - Eliminate redundant double refreshes between `ontoolresult` (`L410–426`) and explicit `kanban_get_board` calls (suppress `ontoolresult` refresh when an in-flight `executeToolCall` already handles the refresh).
-- [ ] **Split `useKanbanApp.ts` into focused hooks**:
+- [x] **Split `useKanbanApp.ts` into focused hooks**:
   - `src/ui/hooks/useMcpHost.ts` — `useApp`, `useHostStyles`, capability detection, `openLinkedFile`, toast stack.
   - `src/ui/hooks/useBoardSync.ts` — initial hydration, focus/visibility refresh guard, `refreshBoard`, board/column CRUD.
   - `src/ui/hooks/useGitStatus.ts` — `gitStatus` state, `refreshGitStatus`, `gitRequestSeqRef` race guard, `linkGitToCard`.
@@ -35,9 +35,9 @@
 
 ### Step 2 — Decompose `CardModal.tsx` (1,459 lines)
 
-- [ ] **Consolidate draft state**:
+- [x] **Consolidate draft state**:
   - Replace the 11 separate `useState` calls (`L232–242`) and the 14-dependency `useEffect` (`L264–312`) with a single `draft: CardDraftState` state updated via the existing `mergeCardDraftWithRemote` helper (`L61–109`).
-- [ ] **Extract section sub-components under `src/ui/components/card-modal/`**:
+- [x] **Extract section sub-components under `src/ui/components/card-modal/`**:
   - `CardMetadataForm.tsx` (`L535–737`: title, description, column, status, priority, pinned/favorite, tags, blocked/blockerReason, notes)
   - `CardChecklistAndFiles.tsx` (`L739–852`: checklist CRUD + linked files CRUD + aux-pane opener)
   - `CardGitSection.tsx` (`L854–1023`: branch, commits, recent commit picker, modified files batch link)
@@ -48,22 +48,22 @@
 
 ### Step 3 — Simplify `App.tsx`, Tabs & Cross-Tab Navigation
 
-- [ ] **Unify `BoardTab` & `PipelineTab` filter state**:
+- [x] **Unify `BoardTab` & `PipelineTab` filter state**:
   - Lift shared task filter state (`query`, `priorityFilter`, `blockedOnly`, `activeRunsOnly`, `stageFilter`) into a shared `TaskFilterBar` / `useTaskFilters` hook so switching between `Lanes` (`BoardTab`) and `List` (`PipelineTab`) preserves filters.
-- [ ] **Consolidate `HistoryTab` & `ActivityTimelineTab`**:
+- [x] **Consolidate `HistoryTab` & `ActivityTimelineTab`**:
   - Merge `HistoryTab` (`111` lines, `board.actionHistory`) into `ActivityTimelineTab` as a filterable `Action Runs` source/filter (or sub-view), removing the standalone `history` pseudo-tab from `App.tsx`.
-- [ ] **Replace imperative focus nonces**:
+- [x] **Replace imperative focus nonces**:
   - Replace `focusedDecision`, `conversationFocusNonce`, and `knowledgeFocusNonce` (`App.tsx:51–56`) with a single typed navigation target `{ tab, subTab?, entityId? }` passed cleanly on navigation.
-- [ ] **Sync `BoardSettingsModal` (`src/ui/components/BoardModals.tsx`)**:
+- [x] **Sync `BoardSettingsModal` (`src/ui/components/BoardModals.tsx`)**:
   - Split `CreateBoardModal` and `EditBoardModal`, and sync edit form state if `board` changes while the modal is open.
-- [ ] **Extract shared `ErrorBanner` component**:
+- [x] **Extract shared `ErrorBanner` component**:
   - Replace duplicated `kg-error-banner` markup across `App.tsx`, `CardModal.tsx`, and `BoardModals.tsx`.
 
 ---
 
 ## 3. Validation Criteria
 
-- [ ] `pnpm typecheck` passes with 0 errors.
-- [ ] `pnpm test` passes all tests including `tests/uiStateRaces.test.ts`.
-- [ ] `pnpm build` builds `dist/ui/index.html` cleanly.
-- [ ] `CardModal.tsx` and `useKanbanApp.ts` are each under 300 lines, acting purely as thin compositions of their sub-modules.
+- [x] `pnpm typecheck` passes with 0 errors.
+- [x] `pnpm test` passes all tests including `tests/uiStateRaces.test.ts`.
+- [x] `pnpm build` builds `dist/ui/index.html` cleanly.
+- [x] `CardModal.tsx` and `useKanbanApp.ts` are each under 300 lines, acting purely as thin compositions of their sub-modules.
