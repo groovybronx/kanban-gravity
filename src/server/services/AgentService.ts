@@ -9,6 +9,7 @@ import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 import {
+  findActiveTaskOrThrow,
   sanitizeLinkedFiles,
   setCardBlockedState,
 } from "./cardDomainHelpers.js";
@@ -16,6 +17,7 @@ import { type GitService, isDetachedHeadBranch } from "./GitService.js";
 import {
   advanceTaskStageInBoard,
   advanceTaskToNextStageInBoard,
+  noTransitionResult,
   type StageTransitionResult,
 } from "./taskStageTransition.js";
 
@@ -158,6 +160,79 @@ function syncGitBranchToCard(board: Board, run: AgentRun, now: string): void {
   card.updatedAt = now;
 }
 
+function findAgentRunOrThrow(
+  board: Board,
+  runId: string,
+  taskId?: string,
+): AgentRun {
+  const run = board.agentRuns.find((r) =>
+    taskId ? r.id === runId && r.taskId === taskId : r.id === runId,
+  );
+  if (!run) {
+    throw new KanbanStoreError(
+      "AGENT_RUN_NOT_FOUND",
+      taskId
+        ? `AgentRun "${runId}" not found for task "${taskId}".`
+        : `AgentRun "${runId}" not found.`,
+    );
+  }
+  return run;
+}
+
+function resolveStartRunStageTransition(
+  board: Board,
+  task: ProjectCard,
+  runStatus: AgentRunStatus,
+  autoAdvance: boolean | undefined,
+  now: string,
+): StageTransitionResult {
+  if (autoAdvance === false || runStatus === "queued") {
+    return noTransitionResult(task, "opted_out");
+  }
+  return advanceTaskStageInBoard(board, task, "develop", {
+    actor: "agent",
+    now,
+  });
+}
+
+interface GitHeadSnapshot {
+  gitBranch: string | null;
+  gitCommitSha: string | null;
+  inspectedBoardId: string | null;
+  inspectedWorkspacePath: string | null;
+}
+
+function applyGitHeadSnapshot(
+  board: Board,
+  run: AgentRun,
+  gitHead: GitHeadSnapshot,
+  explicit: { gitBranch?: string | null; gitCommitSha?: string | null },
+): void {
+  const workspaceStillMatches = doesWorkspaceMatchGitHead(board, gitHead);
+
+  if (explicit.gitBranch !== undefined && explicit.gitCommitSha !== undefined) {
+    run.gitBranch = normalizeBranchForRun(explicit.gitBranch);
+    run.gitCommitSha = normalizeShaForRun(explicit.gitCommitSha);
+  } else if (explicit.gitBranch !== undefined) {
+    run.gitBranch = normalizeBranchForRun(explicit.gitBranch);
+    if (workspaceStillMatches && gitHead.gitCommitSha) {
+      run.gitCommitSha = gitHead.gitCommitSha;
+    }
+  } else if (explicit.gitCommitSha !== undefined) {
+    run.gitCommitSha = normalizeShaForRun(explicit.gitCommitSha);
+    if (workspaceStillMatches && gitHead.gitBranch !== undefined) {
+      run.gitBranch = gitHead.gitBranch;
+    }
+  } else if (
+    workspaceStillMatches &&
+    (gitHead.gitBranch !== null || gitHead.gitCommitSha !== null)
+  ) {
+    // Keep completion branch and SHA from the same checkout snapshot.
+    run.gitBranch = gitHead.gitBranch;
+    run.gitCommitSha = gitHead.gitCommitSha;
+  }
+}
+
 export class AgentService {
   private readonly repo: StoreRepository;
   private readonly activity: ActivityService;
@@ -234,25 +309,11 @@ export class AgentService {
 
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
-      const task = board.cards.find((c) => c.id === input.taskId);
-      if (!task) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Task "${input.taskId}" not found in board "${board.name}".`,
-        );
-      }
-      if (task.type !== "task") {
-        throw new KanbanStoreError(
-          "INVALID_CARD_TYPE",
-          `Agent runs can only be started on task cards (got "${task.type}").`,
-        );
-      }
-      if (task.archivedAt !== null) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Cannot start an agent run on archived task "${task.id}".`,
-        );
-      }
+      const task = findActiveTaskOrThrow(
+        board,
+        input.taskId,
+        "Agent runs can only be started on task cards.",
+      );
 
       const now = new Date().toISOString();
       const targetStatus = input.status ?? "running";
@@ -274,13 +335,7 @@ export class AgentService {
       // Deduplicate: reuse/promote a matching runId or an existing queued/running run for this task.
       let existingRun: AgentRun | undefined;
       if (input.runId) {
-        const byId = board.agentRuns.find((r) => r.id === input.runId);
-        if (!byId) {
-          throw new KanbanStoreError(
-            "AGENT_RUN_NOT_FOUND",
-            `AgentRun "${input.runId}" not found.`,
-          );
-        }
+        const byId = findAgentRunOrThrow(board, input.runId);
         if (byId.taskId !== task.id) {
           throw new KanbanStoreError(
             "INVALID_STATE",
@@ -336,20 +391,13 @@ export class AgentService {
           );
         }
 
-        const shouldSkipAdvance =
-          input.autoAdvance === false || existingRun.status === "queued";
-        const stageTransition: StageTransitionResult = shouldSkipAdvance
-          ? {
-              moved: false,
-              fromColumnId: task.columnId,
-              toColumnId: task.columnId,
-              taskStatus: task.taskStatus,
-              skippedReason: "opted_out",
-            }
-          : advanceTaskStageInBoard(board, task, "develop", {
-              actor: "agent",
-              now,
-            });
+        const stageTransition = resolveStartRunStageTransition(
+          board,
+          task,
+          existingRun.status,
+          input.autoAdvance,
+          now,
+        );
 
         return { run: existingRun, stageTransition };
       }
@@ -393,20 +441,13 @@ export class AgentService {
         now,
       );
 
-      const shouldSkipAdvance =
-        input.autoAdvance === false || run.status === "queued";
-      const stageTransition: StageTransitionResult = shouldSkipAdvance
-        ? {
-            moved: false,
-            fromColumnId: task.columnId,
-            toColumnId: task.columnId,
-            taskStatus: task.taskStatus,
-            skippedReason: "opted_out",
-          }
-        : advanceTaskStageInBoard(board, task, "develop", {
-            actor: "agent",
-            now,
-          });
+      const stageTransition = resolveStartRunStageTransition(
+        board,
+        task,
+        run.status,
+        input.autoAdvance,
+        now,
+      );
 
       return { run, stageTransition };
     });
@@ -415,13 +456,7 @@ export class AgentService {
   public async updateRun(input: UpdateAgentRunInput): Promise<AgentRun> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
-      const run = board.agentRuns.find((r) => r.id === input.runId);
-      if (!run) {
-        throw new KanbanStoreError(
-          "AGENT_RUN_NOT_FOUND",
-          `AgentRun "${input.runId}" not found.`,
-        );
-      }
+      const run = findAgentRunOrThrow(board, input.runId);
       if (
         run.status === "awaiting_review" ||
         run.status === "approved" ||
@@ -527,13 +562,7 @@ export class AgentService {
 
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
-      const run = board.agentRuns.find((r) => r.id === input.runId);
-      if (!run) {
-        throw new KanbanStoreError(
-          "AGENT_RUN_NOT_FOUND",
-          `AgentRun "${input.runId}" not found.`,
-        );
-      }
+      const run = findAgentRunOrThrow(board, input.runId);
       const targetStatus = input.status ?? "awaiting_review";
       if (
         run.status === "approved" ||
@@ -562,29 +591,7 @@ export class AgentService {
           .map((f) => f.trim())
           .filter(Boolean);
       }
-      const workspaceStillMatches = doesWorkspaceMatchGitHead(board, gitHead);
-
-      if (input.gitBranch !== undefined && input.gitCommitSha !== undefined) {
-        run.gitBranch = normalizeBranchForRun(input.gitBranch);
-        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
-      } else if (input.gitBranch !== undefined) {
-        run.gitBranch = normalizeBranchForRun(input.gitBranch);
-        if (workspaceStillMatches && gitHead.gitCommitSha) {
-          run.gitCommitSha = gitHead.gitCommitSha;
-        }
-      } else if (input.gitCommitSha !== undefined) {
-        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
-        if (workspaceStillMatches && gitHead.gitBranch !== undefined) {
-          run.gitBranch = gitHead.gitBranch;
-        }
-      } else if (
-        workspaceStillMatches &&
-        (gitHead.gitBranch !== null || gitHead.gitCommitSha !== null)
-      ) {
-        // Keep completion branch and SHA from the same checkout snapshot.
-        run.gitBranch = gitHead.gitBranch;
-        run.gitCommitSha = gitHead.gitCommitSha;
-      }
+      applyGitHeadSnapshot(board, run, gitHead, input);
 
       syncTouchedFilesToCard(board, run, now);
       syncGitBranchToCard(board, run, now);
@@ -660,13 +667,7 @@ export class AgentService {
   ): Promise<AgentRun> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const run = board.agentRuns.find((r) => r.id === runId);
-      if (!run) {
-        throw new KanbanStoreError(
-          "AGENT_RUN_NOT_FOUND",
-          `AgentRun "${runId}" not found.`,
-        );
-      }
+      const run = findAgentRunOrThrow(board, runId);
       if (run.status !== "awaiting_review") {
         throw new KanbanStoreError(
           "INVALID_STATE",
@@ -730,42 +731,20 @@ export class AgentService {
 
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
-      const card = board.cards.find((c) => c.id === input.taskId);
-      if (!card) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Task "${input.taskId}" not found in board "${board.name}".`,
-        );
-      }
-      if (card.type !== "task") {
-        throw new KanbanStoreError(
-          "INVALID_CARD_TYPE",
-          `Blockers can only be reported on task cards (got "${card.type}").`,
-        );
-      }
-      if (card.archivedAt !== null) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Cannot report a blocker on archived task "${card.id}".`,
-        );
-      }
+      const card = findActiveTaskOrThrow(
+        board,
+        input.taskId,
+        "Blockers can only be reported on task cards.",
+      );
 
       const now = new Date().toISOString();
       let run = input.runId
-        ? board.agentRuns.find(
-            (r) => r.id === input.runId && r.taskId === card.id,
-          )
+        ? findAgentRunOrThrow(board, input.runId, card.id)
         : board.agentRuns.find(
             (r) =>
               r.taskId === card.id &&
               (r.status === "running" || r.status === "queued"),
           );
-      if (input.runId && !run) {
-        throw new KanbanStoreError(
-          "AGENT_RUN_NOT_FOUND",
-          `AgentRun "${input.runId}" not found for task "${card.id}".`,
-        );
-      }
 
       if (!run) {
         run = {
