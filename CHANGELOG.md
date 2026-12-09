@@ -2,6 +2,19 @@
 
 All notable changes to **Kanban Gravity** are documented in this file.
 
+## [Unreleased] — 2026-12-09
+
+### Changed
+
+- **MCP & Service Modularization (Plan 2)**: Split `src/server/mcp.ts` into 6 domain registrars under `src/server/mcp/`, extracted `BoardService`, moved card mutation/history logic from `store.ts` into `CardService`, added shared `cardDomainHelpers.ts`, and made `KnowledgeService.buildContext` token tracking incremental.
+- **UI Decomposition & State Unification (Plan 3)**: Decomposed `useKanbanApp.ts` into focused hooks (`useMcpHost`, `useBoardSync`, `useGitStatus`, `useCardActions`, `useConversationsAndKnowledge`) with a single `executeToolCall` / `runBoardMutation` pipeline; split `CardModal.tsx` into 7 section sub-components with unified `CardDraftState`; replaced imperative focus nonces with typed `NavigationTarget` in `App.tsx`; unified `BoardTab`/`PipelineTab` filters (`useTaskFilters` + `TaskFilterBar`); merged `HistoryTab` into `ActivityTimelineTab`; extracted shared `ErrorBanner`.
+- **SQLite Persistence Simplification (Plan 4)**: Broke circular imports between `store.ts` and `jsonToSqlite.ts` via `src/server/storageUtils.ts`; replaced whole-DB 12-table wipes and N+1 reads in `SqliteRepository.ts` with board-scoped writes (`writeChangedBoardsToDb` / `writeBoardToDb`) and 9 single-pass batch `SELECT` queries; added `schema_version = 3` tracking and `PRAGMA quick_check`.
+
+### Removed
+
+- **Dead Code & Duplicated Predicates (Plan 1)**: Removed unused store/service wrappers and deduplicated shared predicates (`isActiveAgentRun`, `isPendingInstruction`, `sortColumns`, `matchesCardQuery`) and UI badge maps.
+- **Legacy JSON Runtime Backend**: Removed `src/server/store.ts` (`KanbanStore`) and `--storage=json` / `KANBAN_STORAGE=json` runtime mode; the server now runs exclusively on `SqliteRepository` (`kanban.db`) while retaining cold-start `boards.json` (v1/v2) → SQLite migration in `storageUtils.ts` and `jsonToSqlite.ts`.
+
 ## [1.0.0] — 2026-12-07
 
 ### Security
