@@ -11,9 +11,12 @@ import {
 } from "../../shared/types.js";
 import { buildSafeEnv } from "../actionRunner.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
-import { KanbanStoreError } from "../storageUtils.js";
+import { assertDirectoryExists, KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
-import { sanitizeLinkedFiles } from "./cardDomainHelpers.js";
+import {
+  findActiveTaskOrThrow,
+  sanitizeLinkedFiles,
+} from "./cardDomainHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -374,24 +377,14 @@ export class GitService {
       };
     }
 
-    const resolvedPath = path.resolve(workspacePath.trim());
-    let stats: Awaited<ReturnType<typeof fs.stat>>;
+    let resolvedPath: string;
     try {
-      stats = await fs.stat(resolvedPath);
+      resolvedPath = await assertDirectoryExists(workspacePath.trim());
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
       return {
         ok: false,
-        workspacePath: resolvedPath,
-        error: `Workspace path "${resolvedPath}" is not accessible (${detail}).`,
-      };
-    }
-
-    if (!stats.isDirectory()) {
-      return {
-        ok: false,
-        workspacePath: resolvedPath,
-        error: `Workspace path "${resolvedPath}" is not a directory.`,
+        workspacePath: path.resolve(workspacePath.trim()),
+        error: err instanceof Error ? err.message : String(err),
       };
     }
 
@@ -646,25 +639,11 @@ export class GitService {
   ): Promise<LinkGitToCardResult> {
     const initialData = await this.repo.read();
     const initialBoard = this.repo.resolveBoard(initialData, input.boardId);
-    const existingCard = initialBoard.cards.find((c) => c.id === input.cardId);
-    if (!existingCard) {
-      throw new KanbanStoreError(
-        "CARD_NOT_FOUND",
-        `Card "${input.cardId}" not found in board "${initialBoard.name}".`,
-      );
-    }
-    if (existingCard.type !== "task") {
-      throw new KanbanStoreError(
-        "INVALID_CARD_TYPE",
-        `Git context can only be linked to task cards (got "${existingCard.type}").`,
-      );
-    }
-    if (existingCard.archivedAt !== null) {
-      throw new KanbanStoreError(
-        "INVALID_STATE",
-        `Cannot link Git context to archived task "${existingCard.id}".`,
-      );
-    }
+    findActiveTaskOrThrow(
+      initialBoard,
+      input.cardId,
+      "Git context can only be linked to task cards.",
+    );
 
     if (
       input.expectedWorkspacePath !== undefined &&
@@ -766,25 +745,11 @@ export class GitService {
         );
       }
 
-      const card = board.cards.find((c) => c.id === input.cardId);
-      if (!card) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Card "${input.cardId}" not found in board "${board.name}".`,
-        );
-      }
-      if (card.type !== "task") {
-        throw new KanbanStoreError(
-          "INVALID_CARD_TYPE",
-          `Git context can only be linked to task cards (got "${card.type}").`,
-        );
-      }
-      if (card.archivedAt !== null) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Cannot link Git context to archived task "${card.id}".`,
-        );
-      }
+      const card = findActiveTaskOrThrow(
+        board,
+        input.cardId,
+        "Git context can only be linked to task cards.",
+      );
 
       const now = new Date().toISOString();
       const warnings: string[] = [];

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   inferTaskStatusFromColumn,
   normalizeCardOrders,
+  sortColumns,
 } from "../../shared/defaults.js";
 import { buildViewPayload, createDefaultCardFields } from "../seedDefaults.js";
 import { formatCardId } from "../../shared/template.js";
@@ -22,6 +23,9 @@ import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 import {
+  findActiveTaskOrThrow,
+  findCardOrThrow,
+  findColumnOrThrow,
   sanitizeLinkedFiles,
   setCardBlockedState,
 } from "./cardDomainHelpers.js";
@@ -123,17 +127,6 @@ export interface RecordActionRunInput {
 
 const MAX_ACTION_HISTORY = 200;
 
-function findCardOrThrow(board: Board, cardId: string): ProjectCard {
-  const card = board.cards.find((c) => c.id === cardId);
-  if (!card) {
-    throw new KanbanStoreError(
-      "CARD_NOT_FOUND",
-      `Card "${cardId}" not found in board "${board.name}".`,
-    );
-  }
-  return card;
-}
-
 export class CardService {
   private readonly repo: StoreRepository;
   private readonly activity: ActivityService;
@@ -166,17 +159,15 @@ export class CardService {
         );
       }
 
-      const sortedColumns = [...board.columns].sort(
-        (a, b) => a.order - b.order,
-      );
+      const sortedColumns = sortColumns(board.columns);
       const targetColumn = input.columnId
-        ? sortedColumns.find((col) => col.id === input.columnId)
+        ? findColumnOrThrow(board, input.columnId)
         : sortedColumns[0];
 
       if (!targetColumn) {
         throw new KanbanStoreError(
           "COLUMN_NOT_FOUND",
-          `Column "${input.columnId ?? "default"}" not found in board "${board.name}".`,
+          `Column "default" not found in board "${board.name}".`,
         );
       }
 
@@ -339,29 +330,13 @@ export class CardService {
   ): Promise<{ card: ProjectCard; view: KanbanViewPayload }> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
-      const card = findCardOrThrow(board, input.cardId);
-      if (card.type !== "task") {
-        throw new KanbanStoreError(
-          "INVALID_CARD_TYPE",
-          `Only task cards can be moved across Kanban columns (got "${card.type}").`,
-        );
-      }
-      if (card.archivedAt !== null) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Archived task "${card.id}" cannot be moved.`,
-        );
-      }
-
-      const targetColumn = board.columns.find(
-        (col) => col.id === input.targetColumnId,
+      const card = findActiveTaskOrThrow(
+        board,
+        input.cardId,
+        `Only task cards can be moved across Kanban columns.`,
       );
-      if (!targetColumn) {
-        throw new KanbanStoreError(
-          "COLUMN_NOT_FOUND",
-          `Column "${input.targetColumnId}" not found in board "${board.name}".`,
-        );
-      }
+
+      const targetColumn = findColumnOrThrow(board, input.targetColumnId);
 
       const now = new Date().toISOString();
       moveTaskCardInBoard(board, card, targetColumn, {
@@ -380,15 +355,9 @@ export class CardService {
   ): Promise<KanbanViewPayload> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
-      const index = board.cards.findIndex((c) => c.id === cardId);
-      if (index === -1) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Card "${cardId}" not found in board "${board.name}".`,
-        );
-      }
-      const removed = board.cards[index];
-      board.cards.splice(index, 1);
+      const card = findCardOrThrow(board, cardId);
+      const index = board.cards.indexOf(card);
+      const [removed] = board.cards.splice(index, 1);
       for (const remaining of board.cards) {
         if (remaining.linkedCardIds.includes(cardId)) {
           remaining.linkedCardIds = remaining.linkedCardIds.filter(
@@ -410,12 +379,7 @@ export class CardService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const card = findCardOrThrow(board, input.cardId);
-      if (!board.columns.some((col) => col.id === input.columnId)) {
-        throw new KanbanStoreError(
-          "COLUMN_NOT_FOUND",
-          `Column "${input.columnId}" not found in board "${board.name}".`,
-        );
-      }
+      findColumnOrThrow(board, input.columnId);
       const now = new Date().toISOString();
 
       const run = ActionRunSchema.parse({
@@ -636,9 +600,7 @@ export class CardService {
           `Archived idea "${idea.id}" cannot be converted.`,
         );
       }
-      const sortedColumns = [...board.columns].sort(
-        (a, b) => a.order - b.order,
-      );
+      const sortedColumns = sortColumns(board.columns);
       const defaultColumn = sortedColumns[0];
       if (!defaultColumn) {
         throw new KanbanStoreError(
@@ -659,14 +621,8 @@ export class CardService {
           );
         }
         const targetColumn = spec.columnId
-          ? sortedColumns.find((col) => col.id === spec.columnId)
+          ? findColumnOrThrow(board, spec.columnId)
           : defaultColumn;
-        if (!targetColumn) {
-          throw new KanbanStoreError(
-            "COLUMN_NOT_FOUND",
-            `Column "${spec.columnId ?? "default"}" not found in board "${board.name}".`,
-          );
-        }
 
         const taskId = formatCardId(board.keyPrefix, board.nextCardNumber);
         board.nextCardNumber += 1;
