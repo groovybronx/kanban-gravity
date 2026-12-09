@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { APP_RESOURCE_URI, createKanbanMcpServer } from "../src/server/mcp.js";
-import { KanbanStore } from "../src/server/store.js";
+import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
 import { KanbanViewPayloadSchema } from "../src/shared/types.js";
 
 describe("Kanban Gravity MCP Server", () => {
@@ -18,7 +18,7 @@ describe("Kanban Gravity MCP Server", () => {
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "kanban-gravity-mcp-"));
-    const store = new KanbanStore(tempDir);
+    const store = new SqliteRepository(tempDir);
     const server = createKanbanMcpServer({
       store,
       resolveAppHtml: async () =>
@@ -36,6 +36,7 @@ describe("Kanban Gravity MCP Server", () => {
     closeAll = async () => {
       await client.close();
       await server.close();
+      store.close();
     };
   });
 

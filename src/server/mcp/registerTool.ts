@@ -6,7 +6,7 @@ import type { CardService } from "../services/CardService.js";
 import type { ConversationService } from "../services/ConversationService.js";
 import type { GitService } from "../services/GitService.js";
 import type { KnowledgeService } from "../services/KnowledgeService.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 
 export interface McpToolDeps {
   boardService: BoardService;

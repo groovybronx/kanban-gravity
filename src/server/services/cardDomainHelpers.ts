@@ -4,7 +4,7 @@ import {
   type Board,
   type ProjectCard,
 } from "../../shared/types.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 
 export interface SanitizeLinkedFilesResult {
   files: string[];

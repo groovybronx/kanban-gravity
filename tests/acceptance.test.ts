@@ -5,11 +5,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createKanbanMcpServer } from "../src/server/mcp.js";
-import { KanbanStore, KanbanStoreError } from "../src/server/store.js";
+import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
+import { KanbanStoreError } from "../src/server/storageUtils.js";
 import { KanbanViewPayloadSchema } from "../src/shared/types.js";
 
 async function createConnectedPair(dataDir: string) {
-  const store = new KanbanStore(dataDir);
+  const store = new SqliteRepository(dataDir);
   const server = createKanbanMcpServer({
     store,
     resolveAppHtml: async () =>
@@ -711,8 +712,9 @@ describe("Kanban Gravity V1 Acceptance Tests (A–I)", () => {
       "utf8",
     );
 
-    const store = new KanbanStore(tempDir);
+    const store = new SqliteRepository(tempDir);
     const migrated = await store.read();
+    store.close();
     expect(migrated.version).toBe(2);
     expect(migrated.boards[0]?.cards[0]).toMatchObject({
       id: "LEG-1",
@@ -744,8 +746,9 @@ describe("Kanban Gravity V1 Acceptance Tests (A–I)", () => {
         "{not-valid-json",
         "utf8",
       );
-      const corruptStore = new KanbanStore(corruptDir);
+      const corruptStore = new SqliteRepository(corruptDir);
       await expect(corruptStore.read()).rejects.toThrow(KanbanStoreError);
+      corruptStore.close();
       const rawAfter = await fs.readFile(
         path.join(corruptDir, "boards.json"),
         "utf8",

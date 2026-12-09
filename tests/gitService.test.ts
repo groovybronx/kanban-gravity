@@ -11,7 +11,7 @@ import { AgentService } from "../src/server/services/AgentService.js";
 import { BoardService } from "../src/server/services/BoardService.js";
 import { CardService } from "../src/server/services/CardService.js";
 import { GitService } from "../src/server/services/GitService.js";
-import { KanbanStore } from "../src/server/store.js";
+import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
 import { createSeedStore } from "../src/server/seedDefaults.js";
 
 const execFileAsync = promisify(execFile);
@@ -47,7 +47,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
   let tempDir: string;
   let dataDir: string;
   let repoDir: string;
-  let store: KanbanStore;
+  let store: SqliteRepository;
   let activity: ActivityService;
   let gitService: GitService;
   let boardService: BoardService;
@@ -61,7 +61,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     await fs.mkdir(dataDir, { recursive: true });
     await fs.mkdir(repoDir, { recursive: true });
 
-    store = new KanbanStore(dataDir);
+    store = new SqliteRepository(dataDir);
     activity = new ActivityService(store);
     gitService = new GitService(store, activity);
     boardService = new BoardService(store);
@@ -70,6 +70,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
   });
 
   afterEach(async () => {
+    store.close();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
@@ -202,7 +203,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     expect(completed.gitCommitSha).toBe(secondSha);
     expect(completed.touchedFiles).toContain("dirty.ts");
 
-    const board = await store.getBoard();
+    const board = await boardService.getBoard();
     expect(
       board.activityEvents.some(
         (e) => e.eventType === "CardGitLinked" && e.cardId === task.id,
@@ -332,23 +333,13 @@ describe("GitService & Git persistence (DDD-10)", () => {
 
     const repo = new SqliteRepository(sqliteDir);
     try {
-      const migratedStore = new KanbanStore(sqliteDir, repo);
-      const migratedActivity = new ActivityService(migratedStore);
-      const migratedCardService = new CardService(
-        migratedStore,
-        migratedActivity,
-      );
-      const migratedAgentService = new AgentService(
-        migratedStore,
-        migratedActivity,
-      );
-      const migratedGitService = new GitService(
-        migratedStore,
-        migratedActivity,
-      );
+      const migratedActivity = new ActivityService(repo);
+      const migratedCardService = new CardService(repo, migratedActivity);
+      const migratedAgentService = new AgentService(repo, migratedActivity);
+      const migratedGitService = new GitService(repo, migratedActivity);
 
       const sha = await initTempRepo(repoDir);
-      await new BoardService(migratedStore).updateBoard({
+      await new BoardService(repo).updateBoard({
         boardId: board.id,
         workspacePath: repoDir,
       });
@@ -434,7 +425,9 @@ describe("GitService & Git persistence (DDD-10)", () => {
     );
 
     // No-op call must not emit a duplicate CardGitLinked event or change updatedAt
-    const eventsBeforeNoOp = (await store.getBoard()).activityEvents.filter(
+    const eventsBeforeNoOp = (
+      await boardService.getBoard()
+    ).activityEvents.filter(
       (e) => e.eventType === "CardGitLinked" && e.cardId === task.id,
     ).length;
     const updatedBeforeNoOp = detachedLink.card.updatedAt;
@@ -444,7 +437,9 @@ describe("GitService & Git persistence (DDD-10)", () => {
     });
     expect(noOp.changed).toBe(false);
     expect(noOp.card.updatedAt).toBe(updatedBeforeNoOp);
-    const eventsAfterNoOp = (await store.getBoard()).activityEvents.filter(
+    const eventsAfterNoOp = (
+      await boardService.getBoard()
+    ).activityEvents.filter(
       (e) => e.eventType === "CardGitLinked" && e.cardId === task.id,
     ).length;
     expect(eventsAfterNoOp).toBe(eventsBeforeNoOp);
@@ -568,14 +563,14 @@ describe("GitService & Git persistence (DDD-10)", () => {
     expect(res.warnings.some((w) => w.includes("500 characters"))).toBe(true);
 
     // No-op call must not rewrite store file
-    const statBefore = await fs.stat(store.getFilePath());
+    const statBefore = await fs.stat(path.join(dataDir, "kanban.db"));
     await new Promise((r) => setTimeout(r, 20));
     const noOp = await gitService.linkGitToCard({
       cardId: task.id,
       files: ["valid.ts"],
     });
     expect(noOp.changed).toBe(false);
-    const statAfter = await fs.stat(store.getFilePath());
+    const statAfter = await fs.stat(path.join(dataDir, "kanban.db"));
     expect(statAfter.mtimeMs).toBe(statBefore.mtimeMs);
   });
 
@@ -627,7 +622,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
       files: ["preexisting.ts"],
       runId: run.id,
     });
-    const boardAfterFiles = await store.getBoard();
+    const boardAfterFiles = await boardService.getBoard();
     const runAfterFiles = boardAfterFiles.agentRuns.find(
       (r) => r.id === run.id,
     );
@@ -646,7 +641,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
       removeCommitShas: [thirdSha],
       runId: run.id,
     });
-    const boardAfterUnlink = await store.getBoard();
+    const boardAfterUnlink = await boardService.getBoard();
     const runAfterUnlink = boardAfterUnlink.agentRuns.find(
       (r) => r.id === run.id,
     );

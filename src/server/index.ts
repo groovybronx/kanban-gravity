@@ -4,27 +4,6 @@ import path from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createKanbanMcpServer } from "./mcp.js";
 import { SqliteRepository } from "./repositories/SqliteRepository.js";
-import { KanbanStore } from "./store.js";
-
-function parseStorageArg(argv: string[]): "sqlite" | "json" {
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (!arg) continue;
-    if (arg.startsWith("--storage=")) {
-      const value = arg.slice("--storage=".length).trim().toLowerCase();
-      if (value === "json" || value === "sqlite") return value;
-    }
-    if (arg === "--storage") {
-      const next = argv[i + 1]?.trim().toLowerCase();
-      if (next === "json" || next === "sqlite") return next;
-    }
-  }
-  const envStorage = process.env["KANBAN_STORAGE"]?.trim().toLowerCase();
-  if (envStorage === "json" || envStorage === "sqlite") {
-    return envStorage;
-  }
-  return "sqlite";
-}
 
 function parseDataDirArg(argv: string[]): string {
   for (let i = 0; i < argv.length; i += 1) {
@@ -73,22 +52,17 @@ async function loadAppHtml(): Promise<string> {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dataDir = parseDataDirArg(args);
-  const storageMode = parseStorageArg(args);
-  const sqliteRepo =
-    storageMode === "sqlite" ? new SqliteRepository(dataDir) : undefined;
-  const store = sqliteRepo ?? new KanbanStore(dataDir);
+  const sqliteRepo = new SqliteRepository(dataDir);
   const server = createKanbanMcpServer({
-    store,
+    store: sqliteRepo,
     resolveAppHtml: loadAppHtml,
   });
 
-  if (sqliteRepo) {
-    const shutdown = () => {
-      sqliteRepo.close();
-    };
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
-  }
+  const shutdown = () => {
+    sqliteRepo.close();
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

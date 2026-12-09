@@ -7,7 +7,7 @@ import type {
 } from "../../shared/types.js";
 import { isPendingInstruction } from "../../shared/notifications.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 
 const MAX_MESSAGES = 1000;

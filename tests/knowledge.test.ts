@@ -9,11 +9,10 @@ import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
 import { getDecisionGraphChain } from "../src/shared/knowledgeSearch.js";
-import { KanbanStore } from "../src/server/store.js";
 
 describe("P2.2 Advanced Project Knowledge & Search", () => {
   let tempDir: string;
-  let store: KanbanStore;
+  let store: SqliteRepository;
   let activity: ActivityService;
   let cards: CardService;
   let conversations: ConversationService;
@@ -21,7 +20,7 @@ describe("P2.2 Advanced Project Knowledge & Search", () => {
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "kanban-gravity-p22-"));
-    store = new KanbanStore(tempDir);
+    store = new SqliteRepository(tempDir);
     activity = new ActivityService(store);
     cards = new CardService(store, activity);
     conversations = new ConversationService(store, activity);
@@ -29,6 +28,7 @@ describe("P2.2 Advanced Project Knowledge & Search", () => {
   });
 
   afterEach(async () => {
+    store.close();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 

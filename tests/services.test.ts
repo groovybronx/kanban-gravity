@@ -8,7 +8,7 @@ import { BoardService } from "../src/server/services/BoardService.js";
 import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
-import { KanbanStore } from "../src/server/store.js";
+import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
 import {
   advanceTaskStageInBoard,
   advanceTaskToNextStageInBoard,
@@ -20,7 +20,7 @@ import {
 
 describe("V1 Application Services", () => {
   let tempDir: string;
-  let store: KanbanStore;
+  let store: SqliteRepository;
   let activity: ActivityService;
   let boards: BoardService;
   let cards: CardService;
@@ -32,7 +32,7 @@ describe("V1 Application Services", () => {
     tempDir = await fs.mkdtemp(
       path.join(os.tmpdir(), "kanban-gravity-services-"),
     );
-    store = new KanbanStore(tempDir);
+    store = new SqliteRepository(tempDir);
     activity = new ActivityService(store);
     boards = new BoardService(store);
     cards = new CardService(store, activity);
@@ -42,6 +42,7 @@ describe("V1 Application Services", () => {
   });
 
   afterEach(async () => {
+    store.close();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 

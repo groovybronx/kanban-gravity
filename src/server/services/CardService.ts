@@ -19,7 +19,7 @@ import {
   type TaskStatus,
 } from "../../shared/types.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 import {
   sanitizeLinkedFiles,

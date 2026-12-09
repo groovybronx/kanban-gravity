@@ -11,7 +11,7 @@ import {
 } from "../../shared/types.js";
 import { buildSafeEnv } from "../actionRunner.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 import { sanitizeLinkedFiles } from "./cardDomainHelpers.js";
 

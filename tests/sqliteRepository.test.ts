@@ -9,7 +9,8 @@ import { createKanbanMcpServer } from "../src/server/mcp.js";
 import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
 import { ActivityService } from "../src/server/services/ActivityService.js";
 import { CardService } from "../src/server/services/CardService.js";
-import { KanbanStore, KanbanStoreError } from "../src/server/store.js";
+import { createSeedStore } from "../src/server/seedDefaults.js";
+import { KanbanStoreError } from "../src/server/storageUtils.js";
 import { KanbanViewPayloadSchema } from "../src/shared/types.js";
 
 describe("SqliteRepository & Controlled Migrations", () => {
@@ -31,8 +32,7 @@ describe("SqliteRepository & Controlled Migrations", () => {
     expect(seeded.version).toBe(2);
     expect(seeded.boards).toHaveLength(1);
 
-    const store1 = new KanbanStore(tempDir, repo1);
-    const cards1 = new CardService(store1, new ActivityService(store1));
+    const cards1 = new CardService(repo1, new ActivityService(repo1));
     const { card } = await cards1.createCard({
       type: "task",
       title: "Implement SQLite FTS5 indexing",
@@ -170,9 +170,8 @@ describe("SqliteRepository & Controlled Migrations", () => {
 
   it("supports full MCP server workflows backed by SqliteRepository", async () => {
     const repo = new SqliteRepository(tempDir);
-    const store = new KanbanStore(tempDir, repo);
     const server = createKanbanMcpServer({
-      store,
+      store: repo,
       resolveAppHtml: async () => "<!DOCTYPE html><html></html>",
     });
     const [clientTransport, serverTransport] =
@@ -216,12 +215,13 @@ describe("SqliteRepository & Controlled Migrations", () => {
   });
 
   it("handles concurrent cold-start initialization and archives boards.json after COMMIT", async () => {
-    const jsonStore = new KanbanStore(tempDir);
-    const seeded = await jsonStore.read();
+    const seeded = createSeedStore();
     seeded.boards[0]!.name = "Concurrent Seed Board";
-    await jsonStore.update((data) => {
-      data.boards[0]!.name = "Concurrent Seed Board";
-    });
+    await fs.writeFile(
+      path.join(tempDir, "boards.json"),
+      JSON.stringify(seeded, null, 2),
+      "utf8",
+    );
 
     const repos = Array.from(
       { length: 4 },

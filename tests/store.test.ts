@@ -2,26 +2,28 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { KanbanStore, KanbanStoreError } from "../src/server/store.js";
+import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
+import { KanbanStoreError } from "../src/server/storageUtils.js";
 import { ActivityService } from "../src/server/services/ActivityService.js";
 import { BoardService } from "../src/server/services/BoardService.js";
 import { CardService } from "../src/server/services/CardService.js";
 
-describe("KanbanStore", () => {
+describe("KanbanStore (SQLite)", () => {
   let tempDir: string;
-  let store: KanbanStore;
+  let store: SqliteRepository;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "kanban-gravity-store-"));
-    store = new KanbanStore(tempDir);
+    store = new SqliteRepository(tempDir);
   });
 
   afterEach(async () => {
+    store.close();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
   it("seeds the 7 default stages on first read", async () => {
-    const view = await store.getViewPayload();
+    const view = await new BoardService(store).getViewPayload();
     expect(view.boards).toHaveLength(1);
     expect(view.board.columns.map((c) => c.title)).toEqual([
       "Backlog",
@@ -37,7 +39,7 @@ describe("KanbanStore", () => {
 
   it("supports multi-board creation, updates, switching, and prevents deleting the last board", async () => {
     const boards = new BoardService(store);
-    const initial = await store.getViewPayload();
+    const initial = await boards.getViewPayload();
     await expect(boards.deleteBoard(initial.board.id)).rejects.toThrow(
       KanbanStoreError,
     );
@@ -71,7 +73,7 @@ describe("KanbanStore", () => {
       priority: "high",
       tags: ["auth", "backend"],
     });
-    const afterCreate = await store.getViewPayload();
+    const afterCreate = await new BoardService(store).getViewPayload();
 
     expect(card.id).toBe("KBG-02");
     expect(card.columnId).toBe("backlog");
@@ -97,7 +99,7 @@ describe("KanbanStore", () => {
 
   it("refuses to remove a column that still holds cards", async () => {
     const boards = new BoardService(store);
-    const view = await store.getViewPayload();
+    const view = await boards.getViewPayload();
     const withoutBacklog = view.board.columns.filter((c) => c.id !== "backlog");
     await expect(
       boards.saveColumns(view.board.id, withoutBacklog),
@@ -105,20 +107,25 @@ describe("KanbanStore", () => {
   });
 
   it("fails loudly on corrupt JSON without wiping data", async () => {
-    await fs.writeFile(store.getFilePath(), "{ broken json", "utf8");
-    await expect(store.getViewPayload()).rejects.toThrow(/invalid JSON/i);
+    await fs.writeFile(
+      path.join(tempDir, "boards.json"),
+      "{ broken json",
+      "utf8",
+    );
+    await expect(store.read()).rejects.toThrow(/invalid JSON/i);
   });
 
   it("handles concurrent card creations without corruption", async () => {
     const cards = new CardService(store, new ActivityService(store));
-    await store.getViewPayload();
+    const boards = new BoardService(store);
+    await boards.getViewPayload();
     await Promise.all([
       cards.createCard({ title: "Card A" }),
       cards.createCard({ title: "Card B" }),
       cards.createCard({ title: "Card C" }),
       cards.createCard({ title: "Card D" }),
     ]);
-    const finalView = await store.getViewPayload();
+    const finalView = await boards.getViewPayload();
     expect(finalView.board.cards).toHaveLength(5);
     const ids = new Set(finalView.board.cards.map((c) => c.id));
     expect(ids.size).toBe(5);
@@ -193,7 +200,7 @@ describe("KanbanStore", () => {
     };
 
     await fs.writeFile(
-      store.getFilePath(),
+      path.join(tempDir, "boards.json"),
       JSON.stringify(v1Store, null, 2),
       "utf8",
     );
@@ -212,13 +219,13 @@ describe("KanbanStore", () => {
   });
 
   it("auto-updates cards and emits activity after triggered actions", async () => {
-    const store = new KanbanStore(tempDir);
-    const cards = new CardService(store, new ActivityService(store));
+    const localStore = new SqliteRepository(tempDir);
+    const cards = new CardService(localStore, new ActivityService(localStore));
     const { card: task } = await cards.createCard({
       title: "Run lint check",
       columnId: "backlog",
     });
-    const view = await store.getViewPayload();
+    const view = await new BoardService(localStore).getViewPayload();
     const boardId = view.activeBoardId;
     expect(task.taskStatus).toBe("todo");
 
@@ -325,8 +332,9 @@ describe("KanbanStore", () => {
       "utf8",
     );
 
-    const store = new KanbanStore(tempDir);
-    const data = await store.read();
+    const localStore = new SqliteRepository(tempDir);
+    const data = await localStore.read();
+    localStore.close();
     expect(data.version).toBe(2);
 
     const keptOriginal = await fs.readFile(existingBakPath, "utf8");

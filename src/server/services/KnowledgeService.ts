@@ -19,7 +19,7 @@ import {
   isPendingInstruction,
 } from "../../shared/notifications.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 import type { ActivityService } from "./ActivityService.js";
 
 export type { SearchKnowledgeOptions, SearchKnowledgeResult };

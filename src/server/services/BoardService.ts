@@ -20,7 +20,7 @@ import {
   deriveKeyPrefix,
   toBoardSummary,
 } from "../seedDefaults.js";
-import { KanbanStoreError } from "../store.js";
+import { KanbanStoreError } from "../storageUtils.js";
 
 export interface CreateBoardInput {
   name: string;
