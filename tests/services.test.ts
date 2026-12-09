@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ActivityService } from "../src/server/services/ActivityService.js";
 import { AgentService } from "../src/server/services/AgentService.js";
+import { BoardService } from "../src/server/services/BoardService.js";
 import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
@@ -21,6 +22,7 @@ describe("V1 Application Services", () => {
   let tempDir: string;
   let store: KanbanStore;
   let activity: ActivityService;
+  let boards: BoardService;
   let cards: CardService;
   let conversations: ConversationService;
   let knowledge: KnowledgeService;
@@ -32,6 +34,7 @@ describe("V1 Application Services", () => {
     );
     store = new KanbanStore(tempDir);
     activity = new ActivityService(store);
+    boards = new BoardService(store);
     cards = new CardService(store, activity);
     conversations = new ConversationService(store, activity);
     knowledge = new KnowledgeService(store, activity);
@@ -235,7 +238,7 @@ describe("V1 Application Services", () => {
     expect(movedEvents.every((e) => e.actor === "agent")).toBe(true);
 
     // 2. No-downgrade guard: card moved to uat must not regress to develop on follow-up run
-    await store.moveCard({ cardId: task.id, targetColumnId: "uat" });
+    await cards.moveCard({ cardId: task.id, targetColumnId: "uat" });
     const followUp = await agents.startRunWithTransition({
       taskId: task.id,
       summary: "Follow-up check",
@@ -299,7 +302,7 @@ describe("V1 Application Services", () => {
     const data = await store.read();
     const board = store.resolveBoard(data);
 
-    await store.saveColumns(
+    await boards.saveColumns(
       board.id,
       board.columns.map((c) =>
         c.id === "develop" ? { ...c, wipLimit: 1 } : c,
@@ -322,13 +325,13 @@ describe("V1 Application Services", () => {
     expect(wipStart.stageTransition.moved).toBe(true);
     expect(wipStart.stageTransition.wipWarning).toContain("WIP limit");
 
-    await store.moveCard({
+    await cards.moveCard({
       cardId: existingInDevelop.id,
       targetColumnId: "complete",
     });
-    await store.moveCard({ cardId: wipTask.id, targetColumnId: "complete" });
+    await cards.moveCard({ cardId: wipTask.id, targetColumnId: "complete" });
 
-    await store.saveColumns(
+    await boards.saveColumns(
       board.id,
       board.columns.filter((c) => c.id !== "develop"),
     );
@@ -635,7 +638,7 @@ describe("V1 Application Services", () => {
   });
 
   it("supports Simple (4-col) and Advanced (7-col) English board presets", async () => {
-    const advView = await store.createBoard({ name: "Advanced Board" });
+    const advView = await boards.createBoard({ name: "Advanced Board" });
     expect(advView.board.columns.map((c) => c.title)).toEqual([
       "Backlog",
       "Plan",
@@ -655,7 +658,7 @@ describe("V1 Application Services", () => {
       "done",
     ]);
 
-    const simpleView = await store.createBoard({
+    const simpleView = await boards.createBoard({
       name: "Simple Board",
       preset: "simple",
     });
@@ -794,7 +797,7 @@ describe("V1 Application Services", () => {
     expect(finalCard.taskStatus).toBe("done");
 
     // Simple board: In Progress -> Review -> Done
-    const simpleBoard = await store.createBoard({
+    const simpleBoard = await boards.createBoard({
       name: "Simple Flow",
       preset: "simple",
     });

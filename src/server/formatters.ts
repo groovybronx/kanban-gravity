@@ -13,6 +13,7 @@ import {
 } from "../shared/notifications.js";
 import type { SearchKnowledgeResult } from "../shared/knowledgeSearch.js";
 import type { ProjectContextBundle } from "./services/KnowledgeService.js";
+import type { StageTransitionResult } from "./services/taskStageTransition.js";
 
 /** Collapse whitespace and truncate text to a bounded preview length. */
 export function truncateText(value: string, maxLen = 140): string {
@@ -404,4 +405,26 @@ export function formatGitLinkSummaryText(
     parts.push(`warnings: ${result.warnings.join(" | ")}`);
   }
   return parts.join(" · ");
+}
+
+/** Format stage auto-advance and WIP limit notices for agent run MCP output. */
+export function formatStageTransitionNote(
+  taskId: string,
+  stageTransition: StageTransitionResult,
+  missingTargetLabel: string,
+): string {
+  const notes: string[] = [];
+  if (stageTransition.moved) {
+    notes.push(
+      `Moved ${taskId} to "${stageTransition.toColumnTitle ?? stageTransition.toColumnId}" (${stageTransition.taskStatus}).`,
+    );
+  } else if (stageTransition.skippedReason === "missing_column") {
+    notes.push(
+      `Stage auto-advance skipped: target column "${missingTargetLabel}" not found on board.`,
+    );
+  }
+  if (stageTransition.wipWarning) {
+    notes.push(`Warning: ${stageTransition.wipWarning}`);
+  }
+  return notes.length > 0 ? ` ${notes.join(" ")}` : "";
 }

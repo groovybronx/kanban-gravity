@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KanbanStore, KanbanStoreError } from "../src/server/store.js";
 import { ActivityService } from "../src/server/services/ActivityService.js";
+import { BoardService } from "../src/server/services/BoardService.js";
 import { CardService } from "../src/server/services/CardService.js";
 
 describe("KanbanStore", () => {
@@ -35,12 +36,13 @@ describe("KanbanStore", () => {
   });
 
   it("supports multi-board creation, updates, switching, and prevents deleting the last board", async () => {
+    const boards = new BoardService(store);
     const initial = await store.getViewPayload();
-    await expect(store.deleteBoard(initial.board.id)).rejects.toThrow(
+    await expect(boards.deleteBoard(initial.board.id)).rejects.toThrow(
       KanbanStoreError,
     );
 
-    const created = await store.createBoard({
+    const created = await boards.createBoard({
       name: "Mobile Release",
       description: "iOS and Android delivery",
       workspacePath: tempDir,
@@ -50,13 +52,13 @@ describe("KanbanStore", () => {
     expect(created.board.name).toBe("Mobile Release");
     expect(created.board.keyPrefix).toBe("MOB");
 
-    const updated = await store.updateBoard({
+    const updated = await boards.updateBoard({
       boardId: created.board.id,
       name: "Mobile Release v2",
     });
     expect(updated.board.name).toBe("Mobile Release v2");
 
-    const afterDelete = await store.deleteBoard(created.board.id);
+    const afterDelete = await boards.deleteBoard(created.board.id);
     expect(afterDelete.boards).toHaveLength(1);
     expect(afterDelete.activeBoardId).toBe(initial.board.id);
   });
@@ -75,7 +77,7 @@ describe("KanbanStore", () => {
     expect(card.columnId).toBe("backlog");
     expect(afterCreate.board.cards).toHaveLength(2);
 
-    const { card: moved } = await store.moveCard({
+    const { card: moved } = await cards.moveCard({
       cardId: card.id,
       targetColumnId: "develop",
     });
@@ -89,15 +91,16 @@ describe("KanbanStore", () => {
     expect(updated.priority).toBe("critical");
     expect(updated.notes).toBe("Verified with unit tests");
 
-    const afterDelete = await store.deleteCard(undefined, card.id);
+    const afterDelete = await cards.deleteCard(undefined, card.id);
     expect(afterDelete.board.cards.some((c) => c.id === card.id)).toBe(false);
   });
 
   it("refuses to remove a column that still holds cards", async () => {
+    const boards = new BoardService(store);
     const view = await store.getViewPayload();
     const withoutBacklog = view.board.columns.filter((c) => c.id !== "backlog");
     await expect(
-      store.saveColumns(view.board.id, withoutBacklog),
+      boards.saveColumns(view.board.id, withoutBacklog),
     ).rejects.toThrow(/still contains cards/);
   });
 
@@ -219,7 +222,7 @@ describe("KanbanStore", () => {
     const boardId = view.activeBoardId;
     expect(task.taskStatus).toBe("todo");
 
-    const dispatched = await store.recordActionRun({
+    const dispatched = await cards.recordActionRun({
       boardId,
       cardId: task.id,
       columnId: "backlog",
@@ -237,7 +240,7 @@ describe("KanbanStore", () => {
       "CardUpdated",
     );
 
-    const failedShell = await store.recordActionRun({
+    const failedShell = await cards.recordActionRun({
       boardId,
       cardId: task.id,
       columnId: "test",
@@ -254,7 +257,7 @@ describe("KanbanStore", () => {
     expect(taskAfterFail?.blocked).toBe(true);
     expect(taskAfterFail?.blockerReason).toContain("Run Tests failed:");
 
-    const passedShell = await store.recordActionRun({
+    const passedShell = await cards.recordActionRun({
       boardId,
       cardId: task.id,
       columnId: "test",
@@ -278,7 +281,7 @@ describe("KanbanStore", () => {
     });
     expect(idea.ideaStatus).toBe("inbox");
 
-    const ideaDispatch = await store.recordActionRun({
+    const ideaDispatch = await cards.recordActionRun({
       boardId,
       cardId: idea.id,
       columnId: "backlog",

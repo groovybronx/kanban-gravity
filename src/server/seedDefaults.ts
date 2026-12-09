@@ -1,12 +1,47 @@
 import type {
   Board,
   BoardPreset,
+  BoardSummary,
   Card,
   CardType,
   Column,
   KanbanStoreData,
+  KanbanViewPayload,
 } from "../shared/types.js";
-import { inferTaskStatusFromColumnId } from "../shared/defaults.js";
+import {
+  inferTaskStatusFromColumnId,
+  sortColumns,
+} from "../shared/defaults.js";
+
+export function toBoardSummary(board: Board): BoardSummary {
+  return {
+    id: board.id,
+    name: board.name,
+    description: board.description,
+    workspacePath: board.workspacePath,
+    columnCount: board.columns.length,
+    cardCount: board.cards.length,
+    updatedAt: board.updatedAt,
+  };
+}
+
+export function normalizeColumnOrders(columns: Column[]): Column[] {
+  return sortColumns(columns).map((column, idx) => ({ ...column, order: idx }));
+}
+
+export function buildViewPayload(
+  data: KanbanStoreData,
+  board: Board,
+): KanbanViewPayload {
+  return {
+    activeBoardId: board.id,
+    boards: data.boards.map(toBoardSummary),
+    board: {
+      ...board,
+      columns: normalizeColumnOrders(board.columns),
+    },
+  };
+}
 
 export function createSimpleColumns(): Column[] {
   return [

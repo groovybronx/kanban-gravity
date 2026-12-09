@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
 import { ActivityService } from "../src/server/services/ActivityService.js";
 import { AgentService } from "../src/server/services/AgentService.js";
+import { BoardService } from "../src/server/services/BoardService.js";
 import { CardService } from "../src/server/services/CardService.js";
 import { GitService } from "../src/server/services/GitService.js";
 import { KanbanStore } from "../src/server/store.js";
@@ -49,6 +50,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
   let store: KanbanStore;
   let activity: ActivityService;
   let gitService: GitService;
+  let boardService: BoardService;
   let cardService: CardService;
   let agentService: AgentService;
 
@@ -62,6 +64,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     store = new KanbanStore(dataDir);
     activity = new ActivityService(store);
     gitService = new GitService(store, activity);
+    boardService = new BoardService(store);
     cardService = new CardService(store, activity);
     agentService = new AgentService(store, activity, gitService);
   });
@@ -76,7 +79,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     expect(unsetStatus.workspacePath).toBeNull();
     expect(unsetStatus.error).toContain("workspacePath");
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: tempDir,
     });
@@ -85,7 +88,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     expect(nonGitStatus.workspacePath).toBe(path.resolve(tempDir));
     expect(nonGitStatus.error).toBeTruthy();
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: path.join(tempDir, "does-not-exist"),
     });
@@ -121,7 +124,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
       "utf8",
     );
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: repoDir,
     });
@@ -153,7 +156,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
 
     await fs.writeFile(path.join(repoDir, "dirty.ts"), "export const b = 2;\n");
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: repoDir,
     });
@@ -209,7 +212,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
 
   it("rejects option-injection inputs, invalid SHAs, and non-task cards", async () => {
     await initTempRepo(repoDir);
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: repoDir,
     });
@@ -345,7 +348,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
       );
 
       const sha = await initTempRepo(repoDir);
-      await migratedStore.updateBoard({
+      await new BoardService(migratedStore).updateBoard({
         boardId: board.id,
         workspacePath: repoDir,
       });
@@ -396,7 +399,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     const secondSha = await git(repoDir, ["rev-parse", "HEAD"]);
     await git(repoDir, ["checkout", "--detach", firstSha]);
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: repoDir,
     });
@@ -500,7 +503,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
       "export const s = 1;\n",
     );
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: appDir,
     });
@@ -524,7 +527,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     const fakeHexRef = firstSha.startsWith("dead") ? "cafebabe" : "deadbeef";
     await git(repoDir, ["branch", fakeHexRef, firstSha]);
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: repoDir,
     });
@@ -584,7 +587,7 @@ describe("GitService & Git persistence (DDD-10)", () => {
     await git(repoDir, ["commit", "-m", "feat: a"]);
     const secondSha = await git(repoDir, ["rev-parse", "HEAD"]);
 
-    await store.updateBoard({
+    await boardService.updateBoard({
       boardId: "board-default",
       workspacePath: repoDir,
     });

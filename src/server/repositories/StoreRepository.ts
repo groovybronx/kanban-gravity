@@ -23,7 +23,7 @@ export interface StoreRepository {
    * Execute an atomic read-modify-write transaction that skips persistence
    * when the mutator returns `changed: false`.
    */
-  updateIfChanged?<T>(
+  updateIfChanged<T>(
     mutator: (
       data: KanbanStoreData,
     ) => ConditionalUpdateResult<T> | Promise<ConditionalUpdateResult<T>>,

@@ -8,6 +8,10 @@ import type {
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../store.js";
 import type { ActivityService } from "./ActivityService.js";
+import {
+  sanitizeLinkedFiles,
+  setCardBlockedState,
+} from "./cardDomainHelpers.js";
 import { type GitService, isDetachedHeadBranch } from "./GitService.js";
 import {
   advanceTaskStageInBoard,
@@ -61,8 +65,35 @@ export interface ReportBlockerInput {
   summary?: string;
 }
 
-const MAX_CARD_LINKED_FILES = 30;
-const MAX_LINKED_FILE_LENGTH = 500;
+const MAX_AGENT_RUNS = 500;
+
+function pruneAgentRuns(board: Board): void {
+  if (board.agentRuns.length <= MAX_AGENT_RUNS) {
+    return;
+  }
+  const idxToDrop = [...board.agentRuns]
+    .reverse()
+    .findIndex((r) => r.status === "approved" || r.status === "failed");
+  if (idxToDrop !== -1) {
+    board.agentRuns.splice(board.agentRuns.length - 1 - idxToDrop, 1);
+  } else {
+    board.agentRuns.pop();
+  }
+}
+
+function doesWorkspaceMatchGitHead(
+  board: Board,
+  gitHead: {
+    inspectedBoardId: string | null;
+    inspectedWorkspacePath: string | null;
+  },
+): boolean {
+  return (
+    gitHead.inspectedBoardId === null ||
+    (board.id === gitHead.inspectedBoardId &&
+      board.workspacePath === gitHead.inspectedWorkspacePath)
+  );
+}
 
 /**
  * Appends any paths from `run.touchedFiles` that are missing from the target
@@ -81,26 +112,11 @@ function syncTouchedFilesToCard(
     return;
   }
 
-  const existing = new Set(card.linkedFiles);
-  let changed = false;
-  for (const rawPath of run.touchedFiles) {
-    if (card.linkedFiles.length >= MAX_CARD_LINKED_FILES) {
-      break;
-    }
-    const filePath = rawPath.trim();
-    if (
-      !filePath ||
-      filePath.length > MAX_LINKED_FILE_LENGTH ||
-      existing.has(filePath)
-    ) {
-      continue;
-    }
-    existing.add(filePath);
-    card.linkedFiles.push(filePath);
-    changed = true;
-  }
-
-  if (changed) {
+  const { files } = sanitizeLinkedFiles(run.touchedFiles, {
+    existingFiles: card.linkedFiles,
+  });
+  if (files.length !== card.linkedFiles.length) {
+    card.linkedFiles = files;
     card.updatedAt = now;
   }
 }
@@ -240,10 +256,7 @@ export class AgentService {
 
       const now = new Date().toISOString();
       const targetStatus = input.status ?? "running";
-      const workspaceStillMatches =
-        gitHead.inspectedBoardId === null ||
-        (board.id === gitHead.inspectedBoardId &&
-          board.workspacePath === gitHead.inspectedWorkspacePath);
+      const workspaceStillMatches = doesWorkspaceMatchGitHead(board, gitHead);
 
       const resolvedBranch =
         input.gitBranch !== undefined
@@ -366,16 +379,7 @@ export class AgentService {
       syncGitBranchToCard(board, run, now);
 
       board.agentRuns.unshift(run);
-      if (board.agentRuns.length > 500) {
-        const idxToDrop = [...board.agentRuns]
-          .reverse()
-          .findIndex((r) => r.status === "approved" || r.status === "failed");
-        if (idxToDrop !== -1) {
-          board.agentRuns.splice(board.agentRuns.length - 1 - idxToDrop, 1);
-        } else {
-          board.agentRuns.pop();
-        }
-      }
+      pruneAgentRuns(board);
       board.updatedAt = now;
 
       this.activity.appendEvent(
@@ -470,8 +474,7 @@ export class AgentService {
             null;
         }
         if (taskCard) {
-          taskCard.blocked = true;
-          taskCard.blockerReason = run.blockerReason;
+          setCardBlockedState(board, taskCard, true, run.blockerReason);
           taskCard.updatedAt = now;
         }
         if (previousStatus !== "blocked") {
@@ -499,8 +502,7 @@ export class AgentService {
             r.status === "blocked",
         );
         if (!hasOtherBlockedRun && taskCard) {
-          taskCard.blocked = false;
-          taskCard.blockerReason = null;
+          setCardBlockedState(board, taskCard, false, null);
           taskCard.updatedAt = now;
         }
       } else if (input.blockerReason !== undefined) {
@@ -560,10 +562,7 @@ export class AgentService {
           .map((f) => f.trim())
           .filter(Boolean);
       }
-      const workspaceStillMatches =
-        gitHead.inspectedBoardId === null ||
-        (board.id === gitHead.inspectedBoardId &&
-          board.workspacePath === gitHead.inspectedWorkspacePath);
+      const workspaceStillMatches = doesWorkspaceMatchGitHead(board, gitHead);
 
       if (input.gitBranch !== undefined && input.gitCommitSha !== undefined) {
         run.gitBranch = normalizeBranchForRun(input.gitBranch);
@@ -787,16 +786,7 @@ export class AgentService {
           conversationId: null,
         };
         board.agentRuns.unshift(run);
-        if (board.agentRuns.length > 500) {
-          const idxToDrop = [...board.agentRuns]
-            .reverse()
-            .findIndex((r) => r.status === "approved" || r.status === "failed");
-          if (idxToDrop !== -1) {
-            board.agentRuns.splice(board.agentRuns.length - 1 - idxToDrop, 1);
-          } else {
-            board.agentRuns.pop();
-          }
-        }
+        pruneAgentRuns(board);
       } else {
         run.status = "blocked";
         run.blockerReason = reason;
@@ -806,8 +796,7 @@ export class AgentService {
         }
       }
 
-      card.blocked = true;
-      card.blockerReason = reason;
+      setCardBlockedState(board, card, true, reason);
       card.updatedAt = now;
       board.updatedAt = now;
 

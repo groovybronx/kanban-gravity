@@ -479,16 +479,19 @@ export class KnowledgeService {
       tokenEstimate: 0,
       truncated: false,
     };
-    bundle.tokenEstimate = estimateTokens(bundle);
+    let usedChars = JSON.stringify(bundle).length;
+    bundle.tokenEstimate = Math.ceil(usedChars / 4);
 
     const tryPush = <T>(target: T[], item: T): boolean => {
-      target.push(item);
-      const nextEstimate = estimateTokens(bundle);
+      const itemChars =
+        JSON.stringify(item).length + (target.length > 0 ? 1 : 0);
+      const nextEstimate = Math.ceil((usedChars + itemChars) / 4);
       if (nextEstimate <= budget) {
+        target.push(item);
+        usedChars += itemChars;
         bundle.tokenEstimate = nextEstimate;
         return true;
       }
-      target.pop();
       bundle.truncated = true;
       return false;
     };

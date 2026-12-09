@@ -1,19 +1,31 @@
-import { inferTaskStatusFromColumn } from "../../shared/defaults.js";
-import { createDefaultCardFields } from "../seedDefaults.js";
+import crypto from "node:crypto";
+import {
+  inferTaskStatusFromColumn,
+  normalizeCardOrders,
+} from "../../shared/defaults.js";
+import { buildViewPayload, createDefaultCardFields } from "../seedDefaults.js";
 import { formatCardId } from "../../shared/template.js";
-import type {
-  Board,
-  CardPriority,
-  CardType,
-  ChecklistItem,
-  IdeaStatus,
-  NoteStatus,
-  ProjectCard,
-  TaskStatus,
+import {
+  ActionRunSchema,
+  type ActionRun,
+  type Board,
+  type CardPriority,
+  type CardType,
+  type ChecklistItem,
+  type IdeaStatus,
+  type KanbanViewPayload,
+  type NoteStatus,
+  type ProjectCard,
+  type TaskStatus,
 } from "../../shared/types.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../store.js";
 import type { ActivityService } from "./ActivityService.js";
+import {
+  sanitizeLinkedFiles,
+  setCardBlockedState,
+} from "./cardDomainHelpers.js";
+import { moveTaskCardInBoard } from "./taskStageTransition.js";
 
 export interface CreateTypedCardInput {
   boardId?: string;
@@ -87,6 +99,30 @@ export interface UpdateTypedCardInput {
   actor?: string;
 }
 
+export interface MoveCardInput {
+  boardId?: string;
+  cardId: string;
+  targetColumnId: string;
+  targetOrder?: number;
+  actor?: string;
+}
+
+export interface RecordActionRunInput {
+  boardId?: string;
+  cardId: string;
+  columnId: string;
+  columnTitle: string;
+  actionKind: "agent_prompt" | "shell_command";
+  actionLabel: string;
+  status: "dispatched" | "success" | "failed";
+  summary: string;
+  output?: string;
+  exitCode?: number | null;
+  conversationId?: string | null;
+}
+
+const MAX_ACTION_HISTORY = 200;
+
 function findCardOrThrow(board: Board, cardId: string): ProjectCard {
   const card = board.cards.find((c) => c.id === cardId);
   if (!card) {
@@ -119,7 +155,7 @@ export class CardService {
 
   public async createCard(
     input: CreateTypedCardInput,
-  ): Promise<{ board: Board; card: ProjectCard }> {
+  ): Promise<{ board: Board; card: ProjectCard; view: KanbanViewPayload }> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const trimmedTitle = input.title.trim();
@@ -163,9 +199,7 @@ export class CardService {
         priority: input.priority ?? "medium",
         tags: (input.tags ?? []).map((t) => t.trim()).filter(Boolean),
         category: input.category?.trim() || null,
-        linkedFiles: (input.linkedFiles ?? [])
-          .map((f) => f.trim())
-          .filter(Boolean),
+        linkedFiles: sanitizeLinkedFiles(input.linkedFiles ?? []).files,
         linkedCardIds: (input.linkedCardIds ?? [])
           .map((id) => id.trim())
           .filter(Boolean),
@@ -192,11 +226,18 @@ export class CardService {
         now,
       );
 
-      return { board, card };
+      return { board, card, view: buildViewPayload(data, board) };
     });
   }
 
   public async updateCard(input: UpdateTypedCardInput): Promise<ProjectCard> {
+    const { card } = await this.updateCardWithView(input);
+    return card;
+  }
+
+  public async updateCardWithView(
+    input: UpdateTypedCardInput,
+  ): Promise<{ card: ProjectCard; view: KanbanViewPayload }> {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const card = findCardOrThrow(board, input.cardId);
@@ -256,17 +297,9 @@ export class CardService {
         card.blockerReason = input.blockerReason;
       }
       if (input.blocked !== undefined) {
-        card.blocked = input.blocked;
-        if (!input.blocked) {
-          card.blockerReason = null;
-          for (const run of board.agentRuns) {
-            if (run.taskId === card.id && run.status === "blocked") {
-              run.status = "queued";
-              run.blockerReason = null;
-              run.completedAt = null;
-            }
-          }
-        }
+        setCardBlockedState(board, card, input.blocked, input.blockerReason, {
+          requeueBlockedRuns: true,
+        });
       }
       if (input.acceptanceCriteria !== undefined) {
         card.acceptanceCriteria = input.acceptanceCriteria;
@@ -297,7 +330,159 @@ export class CardService {
         now,
       );
 
-      return card;
+      return { card, view: buildViewPayload(data, board) };
+    });
+  }
+
+  public async moveCard(
+    input: MoveCardInput,
+  ): Promise<{ card: ProjectCard; view: KanbanViewPayload }> {
+    return this.repo.update((data) => {
+      const board = this.repo.resolveBoard(data, input.boardId);
+      const card = findCardOrThrow(board, input.cardId);
+      if (card.type !== "task") {
+        throw new KanbanStoreError(
+          "INVALID_CARD_TYPE",
+          `Only task cards can be moved across Kanban columns (got "${card.type}").`,
+        );
+      }
+      if (card.archivedAt !== null) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Archived task "${card.id}" cannot be moved.`,
+        );
+      }
+
+      const targetColumn = board.columns.find(
+        (col) => col.id === input.targetColumnId,
+      );
+      if (!targetColumn) {
+        throw new KanbanStoreError(
+          "COLUMN_NOT_FOUND",
+          `Column "${input.targetColumnId}" not found in board "${board.name}".`,
+        );
+      }
+
+      const now = new Date().toISOString();
+      moveTaskCardInBoard(board, card, targetColumn, {
+        targetOrder: input.targetOrder,
+        actor: input.actor ?? "user",
+        now,
+      });
+
+      return { card, view: buildViewPayload(data, board) };
+    });
+  }
+
+  public async deleteCard(
+    boardId: string | undefined,
+    cardId: string,
+  ): Promise<KanbanViewPayload> {
+    return this.repo.update((data) => {
+      const board = this.repo.resolveBoard(data, boardId);
+      const index = board.cards.findIndex((c) => c.id === cardId);
+      if (index === -1) {
+        throw new KanbanStoreError(
+          "CARD_NOT_FOUND",
+          `Card "${cardId}" not found in board "${board.name}".`,
+        );
+      }
+      const removed = board.cards[index];
+      board.cards.splice(index, 1);
+      for (const remaining of board.cards) {
+        if (remaining.linkedCardIds.includes(cardId)) {
+          remaining.linkedCardIds = remaining.linkedCardIds.filter(
+            (id) => id !== cardId,
+          );
+        }
+      }
+      if (removed) {
+        normalizeCardOrders(board.cards, removed.columnId);
+      }
+      board.updatedAt = new Date().toISOString();
+      return buildViewPayload(data, board);
+    });
+  }
+
+  public async recordActionRun(
+    input: RecordActionRunInput,
+  ): Promise<{ run: ActionRun; view: KanbanViewPayload }> {
+    return this.repo.update((data) => {
+      const board = this.repo.resolveBoard(data, input.boardId);
+      const card = findCardOrThrow(board, input.cardId);
+      if (!board.columns.some((col) => col.id === input.columnId)) {
+        throw new KanbanStoreError(
+          "COLUMN_NOT_FOUND",
+          `Column "${input.columnId}" not found in board "${board.name}".`,
+        );
+      }
+      const now = new Date().toISOString();
+
+      const run = ActionRunSchema.parse({
+        id: `run-${crypto.randomBytes(4).toString("hex")}`,
+        cardId: input.cardId,
+        columnId: input.columnId,
+        columnTitle: input.columnTitle,
+        actionKind: input.actionKind,
+        actionLabel: input.actionLabel,
+        status: input.status,
+        summary: input.summary,
+        output: input.output ?? "",
+        exitCode: input.exitCode ?? null,
+        conversationId: input.conversationId ?? null,
+        executedAt: now,
+      });
+
+      board.actionHistory.unshift(run);
+      if (board.actionHistory.length > MAX_ACTION_HISTORY) {
+        board.actionHistory = board.actionHistory.slice(0, MAX_ACTION_HISTORY);
+      }
+
+      if (card.archivedAt === null) {
+        if (card.type === "idea" && card.ideaStatus === "inbox") {
+          card.ideaStatus = "exploring";
+        } else if (card.type === "task") {
+          if (input.status === "dispatched" && card.taskStatus === "todo") {
+            card.taskStatus = "preparing";
+          } else if (input.actionKind === "shell_command") {
+            const failurePrefix = `${input.actionLabel} failed:`;
+            if (input.status === "failed") {
+              setCardBlockedState(
+                board,
+                card,
+                true,
+                `${failurePrefix} ${input.summary}`,
+              );
+            } else if (
+              input.status === "success" &&
+              card.blocked &&
+              card.blockerReason?.startsWith(failurePrefix)
+            ) {
+              setCardBlockedState(board, card, false, null);
+            }
+          }
+        }
+        card.updatedAt = now;
+      }
+
+      this.activity.appendEvent(
+        board,
+        {
+          cardId: card.id,
+          eventType: "CardUpdated",
+          actor: input.actionKind === "agent_prompt" ? "user" : "system",
+          payload: {
+            actionId: run.id,
+            actionKind: input.actionKind,
+            actionLabel: input.actionLabel,
+            status: input.status,
+          },
+        },
+        now,
+      );
+
+      board.updatedAt = now;
+      return { run, view: buildViewPayload(data, board) };
     });
   }
 

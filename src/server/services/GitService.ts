@@ -2,16 +2,18 @@ import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import type {
-  GitCommitLink,
-  GitModifiedFile,
-  GitWorkspaceStatus,
-  ProjectCard,
+import {
+  MAX_LINKED_FILE_PATH_LENGTH,
+  type GitCommitLink,
+  type GitModifiedFile,
+  type GitWorkspaceStatus,
+  type ProjectCard,
 } from "../../shared/types.js";
 import { buildSafeEnv } from "../actionRunner.js";
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../store.js";
 import type { ActivityService } from "./ActivityService.js";
+import { sanitizeLinkedFiles } from "./cardDomainHelpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -20,8 +22,6 @@ const MAX_GIT_OUTPUT_BYTES = 512 * 1024;
 const MAX_MODIFIED_FILES = 100;
 const MAX_RECENT_COMMITS = 30;
 const MAX_CARD_COMMITS = 50;
-const MAX_CARD_LINKED_FILES = 30;
-const MAX_LINKED_FILE_PATH_LENGTH = 500;
 const COMMIT_FORMAT = "%H%x00%s%x00%an%x00%cI";
 const HEX_SHA_REGEX = /^[0-9a-fA-F]{4,64}$/;
 const FULL_HEX_SHA_REGEX = /^[0-9a-fA-F]{40,64}$/;
@@ -395,21 +395,15 @@ export class GitService {
       };
     }
 
-    const [insideRes, topLevelRes] = await Promise.all([
-      this.runGit(resolvedPath, ["rev-parse", "--is-inside-work-tree"]),
-      this.runGit(resolvedPath, ["rev-parse", "--show-toplevel"]),
+    const topLevelRes = await this.runGit(resolvedPath, [
+      "rev-parse",
+      "--show-toplevel",
     ]);
-    if (
-      insideRes.exitCode !== 0 ||
-      insideRes.stdout.trim() !== "true" ||
-      topLevelRes.exitCode !== 0 ||
-      !topLevelRes.stdout.trim()
-    ) {
+    if (topLevelRes.exitCode !== 0 || !topLevelRes.stdout.trim()) {
       return {
         ok: false,
         workspacePath: resolvedPath,
         error:
-          insideRes.stderr.trim() ||
           topLevelRes.stderr.trim() ||
           `Directory "${resolvedPath}" is not a Git repository.`,
       };
@@ -759,25 +753,7 @@ export class GitService {
       }
     }
 
-    const executeUpdate = async (
-      mutator: (
-        data: Parameters<StoreRepository["update"]>[0] extends (
-          d: infer D,
-        ) => unknown
-          ? D
-          : never,
-      ) => {
-        changed: boolean;
-        value: LinkGitToCardResult;
-      },
-    ): Promise<LinkGitToCardResult> => {
-      if (this.repo.updateIfChanged) {
-        return this.repo.updateIfChanged(mutator);
-      }
-      return this.repo.update((data) => mutator(data).value);
-    };
-
-    return executeUpdate((data) => {
+    return this.repo.updateIfChanged((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       if (
         board.id !== initialBoard.id ||
@@ -906,45 +882,15 @@ export class GitService {
         }
       }
 
-      const validFiles: string[] = [];
-      let skippedInvalidFiles = 0;
-      for (const rawFile of candidateFiles) {
-        if (
-          !rawFile ||
-          rawFile.includes("\0") ||
-          rawFile.length > MAX_LINKED_FILE_PATH_LENGTH ||
-          rawFile !== rawFile.trim() ||
-          rawFile.trim().length === 0
-        ) {
-          skippedInvalidFiles += 1;
-          continue;
-        }
-        validFiles.push(rawFile);
+      const sanitized = sanitizeLinkedFiles(candidateFiles, {
+        strict: true,
+        existingFiles: card.linkedFiles,
+      });
+      const addedFiles = sanitized.files.slice(card.linkedFiles.length);
+      if (addedFiles.length > 0) {
+        card.linkedFiles = sanitized.files;
       }
-      if (skippedInvalidFiles > 0) {
-        warnings.push(
-          `Skipped ${skippedInvalidFiles} file path(s) exceeding ${MAX_LINKED_FILE_PATH_LENGTH} characters or containing invalid whitespace.`,
-        );
-      }
-
-      const existingFiles = new Set(card.linkedFiles);
-      const addedFiles: string[] = [];
-      let skippedFilesDueToCap = 0;
-      for (const filePath of validFiles) {
-        if (existingFiles.has(filePath)) continue;
-        if (card.linkedFiles.length >= MAX_CARD_LINKED_FILES) {
-          skippedFilesDueToCap += 1;
-          continue;
-        }
-        existingFiles.add(filePath);
-        card.linkedFiles.push(filePath);
-        addedFiles.push(filePath);
-      }
-      if (skippedFilesDueToCap > 0) {
-        warnings.push(
-          `Card linked-files limit (${MAX_CARD_LINKED_FILES}) reached; ${skippedFilesDueToCap} file(s) not linked.`,
-        );
-      }
+      warnings.push(...sanitized.warnings);
 
       let runChanged = false;
       if (input.runId) {
@@ -990,7 +936,7 @@ export class GitService {
         }
 
         const existingRunFiles = new Set(run.touchedFiles);
-        for (const filePath of validFiles) {
+        for (const filePath of sanitized.files) {
           if (run.touchedFiles.length >= 100) break;
           if (!existingRunFiles.has(filePath)) {
             existingRunFiles.add(filePath);

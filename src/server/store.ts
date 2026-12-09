@@ -1,32 +1,19 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { inferTaskStatusFromColumnId } from "../shared/defaults.js";
 import {
-  inferColumnRole,
-  inferTaskStatusFromColumnId,
-  normalizeCardOrders,
-} from "../shared/defaults.js";
-import {
+  buildViewPayload,
   createDefaultCardFields,
-  createPresetColumns,
   createSeedStore,
-  deriveKeyPrefix,
+  toBoardSummary,
 } from "./seedDefaults.js";
-import { ActivityService } from "./services/ActivityService.js";
 import { writeRotatedBackup } from "./migrations/jsonToSqlite.js";
-import { moveTaskCardInBoard } from "./services/taskStageTransition.js";
 import {
-  ActionRunSchema,
-  BoardSchema,
-  ColumnSchema,
   KanbanStoreSchema,
   KanbanStoreV1Schema,
-  type ActionRun,
   type Board,
-  type BoardPreset,
   type BoardSummary,
-  type Card,
-  type Column,
   type KanbanStoreData,
   type KanbanStoreV1Data,
   type KanbanViewPayload,
@@ -46,66 +33,8 @@ export class KanbanStoreError extends Error {
   }
 }
 
-export interface CreateBoardInput {
-  name: string;
-  description?: string;
-  workspacePath?: string | null;
-  keyPrefix?: string;
-  preset?: BoardPreset;
-}
-
-export interface UpdateBoardInput {
-  boardId: string;
-  name?: string;
-  description?: string;
-  workspacePath?: string | null;
-  keyPrefix?: string;
-}
-
-export interface MoveCardInput {
-  boardId?: string;
-  cardId: string;
-  targetColumnId: string;
-  targetOrder?: number;
-  actor?: string;
-}
-
-export interface RecordActionRunInput {
-  boardId?: string;
-  cardId: string;
-  columnId: string;
-  columnTitle: string;
-  actionKind: "agent_prompt" | "shell_command";
-  actionLabel: string;
-  status: "dispatched" | "success" | "failed";
-  summary: string;
-  output?: string;
-  exitCode?: number | null;
-  conversationId?: string | null;
-}
-
-const MAX_ACTION_HISTORY = 200;
-
 function isErrnoException(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && "code" in err;
-}
-
-function toBoardSummary(board: Board): BoardSummary {
-  return {
-    id: board.id,
-    name: board.name,
-    description: board.description,
-    workspacePath: board.workspacePath,
-    columnCount: board.columns.length,
-    cardCount: board.cards.length,
-    updatedAt: board.updatedAt,
-  };
-}
-
-function normalizeColumnOrders(columns: Column[]): Column[] {
-  return [...columns]
-    .sort((a, b) => a.order - b.order)
-    .map((column, idx) => ({ ...column, order: idx }));
 }
 
 export function migrateV1ToV2(v1: KanbanStoreV1Data): KanbanStoreData {
@@ -351,24 +280,10 @@ export class KanbanStore implements StoreRepository {
     return found;
   }
 
-  private buildViewPayload(
-    data: KanbanStoreData,
-    board: Board,
-  ): KanbanViewPayload {
-    return {
-      activeBoardId: board.id,
-      boards: data.boards.map(toBoardSummary),
-      board: {
-        ...board,
-        columns: normalizeColumnOrders(board.columns),
-      },
-    };
-  }
-
   public async getViewPayload(boardId?: string): Promise<KanbanViewPayload> {
     const data = await this.read();
     const board = this.resolveBoard(data, boardId);
-    return this.buildViewPayload(data, board);
+    return buildViewPayload(data, board);
   }
 
   public async listBoards(): Promise<{
@@ -385,323 +300,5 @@ export class KanbanStore implements StoreRepository {
   public async getBoard(boardId?: string): Promise<Board> {
     const data = await this.read();
     return this.resolveBoard(data, boardId);
-  }
-
-  public async createBoard(
-    input: CreateBoardInput,
-  ): Promise<KanbanViewPayload> {
-    return this.update((data) => {
-      const now = new Date().toISOString();
-      const trimmedName = input.name.trim();
-      if (!trimmedName) {
-        throw new KanbanStoreError(
-          "INVALID_INPUT",
-          "Board name cannot be empty.",
-        );
-      }
-
-      const prefix = (input.keyPrefix?.trim() || deriveKeyPrefix(trimmedName))
-        .slice(0, 8)
-        .toUpperCase();
-      const newBoard: Board = BoardSchema.parse({
-        id: `board-${crypto.randomBytes(4).toString("hex")}`,
-        name: trimmedName,
-        description: input.description?.trim() ?? "",
-        workspacePath: input.workspacePath?.trim()
-          ? input.workspacePath.trim()
-          : null,
-        keyPrefix: prefix,
-        nextCardNumber: 1,
-        columns: createPresetColumns(input.preset),
-        cards: [],
-        actionHistory: [],
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      data.boards.push(newBoard);
-      data.activeBoardId = newBoard.id;
-      return this.buildViewPayload(data, newBoard);
-    });
-  }
-
-  public async updateBoard(
-    input: UpdateBoardInput,
-  ): Promise<KanbanViewPayload> {
-    return this.update((data) => {
-      const board = this.resolveBoard(data, input.boardId);
-      if (input.name !== undefined) {
-        const trimmed = input.name.trim();
-        if (!trimmed) {
-          throw new KanbanStoreError(
-            "INVALID_INPUT",
-            "Board name cannot be empty.",
-          );
-        }
-        board.name = trimmed;
-      }
-      if (input.description !== undefined) {
-        board.description = input.description.trim();
-      }
-      if (input.workspacePath !== undefined) {
-        board.workspacePath =
-          input.workspacePath && input.workspacePath.trim().length > 0
-            ? input.workspacePath.trim()
-            : null;
-      }
-      if (input.keyPrefix !== undefined) {
-        const trimmedPrefix = input.keyPrefix.trim().toUpperCase();
-        if (!trimmedPrefix) {
-          throw new KanbanStoreError(
-            "INVALID_INPUT",
-            "Key prefix cannot be empty.",
-          );
-        }
-        board.keyPrefix = trimmedPrefix.slice(0, 8);
-      }
-      board.updatedAt = new Date().toISOString();
-      return this.buildViewPayload(data, board);
-    });
-  }
-
-  public async deleteBoard(boardId: string): Promise<KanbanViewPayload> {
-    return this.update((data) => {
-      if (data.boards.length <= 1) {
-        throw new KanbanStoreError(
-          "LAST_BOARD",
-          "Cannot delete the last remaining board. Create another board first.",
-        );
-      }
-      const index = data.boards.findIndex((b) => b.id === boardId);
-      if (index === -1) {
-        throw new KanbanStoreError(
-          "BOARD_NOT_FOUND",
-          `Board "${boardId}" does not exist.`,
-        );
-      }
-      data.boards.splice(index, 1);
-      const nextBoard = data.boards[0];
-      if (!nextBoard) {
-        throw new KanbanStoreError(
-          "INTERNAL",
-          "No fallback board available after deletion.",
-        );
-      }
-      if (data.activeBoardId === boardId) {
-        data.activeBoardId = nextBoard.id;
-      }
-      const active = this.resolveBoard(data, data.activeBoardId);
-      return this.buildViewPayload(data, active);
-    });
-  }
-
-  public async saveColumns(
-    boardId: string | undefined,
-    columns: Column[],
-  ): Promise<KanbanViewPayload> {
-    return this.update((data) => {
-      const board = this.resolveBoard(data, boardId);
-
-      if (columns.length === 0) {
-        throw new KanbanStoreError(
-          "INVALID_INPUT",
-          "A board must have at least one column.",
-        );
-      }
-
-      const validatedColumns = columns.map((col, idx) =>
-        ColumnSchema.parse({
-          ...col,
-          role: inferColumnRole(col),
-          order: idx,
-        }),
-      );
-      const uniqueIds = new Set(validatedColumns.map((col) => col.id));
-      if (uniqueIds.size !== validatedColumns.length) {
-        throw new KanbanStoreError(
-          "DUPLICATE_COLUMN_ID",
-          "Column IDs must be unique.",
-        );
-      }
-
-      const orphanedCards = board.cards.filter(
-        (card) => !uniqueIds.has(card.columnId),
-      );
-      if (orphanedCards.length > 0) {
-        const orphanIds = orphanedCards.map((c) => c.id).join(", ");
-        throw new KanbanStoreError(
-          "COLUMN_NOT_EMPTY",
-          `Cannot remove a column that still contains cards (${orphanIds}). Move or delete those cards first.`,
-        );
-      }
-
-      board.columns = validatedColumns;
-      board.updatedAt = new Date().toISOString();
-      return this.buildViewPayload(data, board);
-    });
-  }
-
-  public async moveCard(
-    input: MoveCardInput,
-  ): Promise<{ card: Card; view: KanbanViewPayload }> {
-    return this.update((data) => {
-      const board = this.resolveBoard(data, input.boardId);
-      const card = board.cards.find((c) => c.id === input.cardId);
-      if (!card) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Card "${input.cardId}" not found in board "${board.name}".`,
-        );
-      }
-      if (card.type !== "task") {
-        throw new KanbanStoreError(
-          "INVALID_CARD_TYPE",
-          `Only task cards can be moved across Kanban columns (got "${card.type}").`,
-        );
-      }
-      if (card.archivedAt !== null) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `Archived task "${card.id}" cannot be moved.`,
-        );
-      }
-
-      const targetColumn = board.columns.find(
-        (col) => col.id === input.targetColumnId,
-      );
-      if (!targetColumn) {
-        throw new KanbanStoreError(
-          "COLUMN_NOT_FOUND",
-          `Column "${input.targetColumnId}" not found in board "${board.name}".`,
-        );
-      }
-
-      const now = new Date().toISOString();
-      moveTaskCardInBoard(board, card, targetColumn, {
-        targetOrder: input.targetOrder,
-        actor: input.actor ?? "user",
-        now,
-      });
-
-      return { card, view: this.buildViewPayload(data, board) };
-    });
-  }
-
-  public async deleteCard(
-    boardId: string | undefined,
-    cardId: string,
-  ): Promise<KanbanViewPayload> {
-    return this.update((data) => {
-      const board = this.resolveBoard(data, boardId);
-      const index = board.cards.findIndex((c) => c.id === cardId);
-      if (index === -1) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Card "${cardId}" not found in board "${board.name}".`,
-        );
-      }
-      const removed = board.cards[index];
-      board.cards.splice(index, 1);
-      for (const remaining of board.cards) {
-        if (remaining.linkedCardIds.includes(cardId)) {
-          remaining.linkedCardIds = remaining.linkedCardIds.filter(
-            (id) => id !== cardId,
-          );
-        }
-      }
-      if (removed) {
-        normalizeCardOrders(board.cards, removed.columnId);
-      }
-      board.updatedAt = new Date().toISOString();
-      return this.buildViewPayload(data, board);
-    });
-  }
-
-  public async recordActionRun(
-    input: RecordActionRunInput,
-  ): Promise<{ run: ActionRun; view: KanbanViewPayload }> {
-    return this.update((data) => {
-      const board = this.resolveBoard(data, input.boardId);
-      const card = board.cards.find((c) => c.id === input.cardId);
-      if (!card) {
-        throw new KanbanStoreError(
-          "CARD_NOT_FOUND",
-          `Card "${input.cardId}" not found in board "${board.name}".`,
-        );
-      }
-      if (!board.columns.some((col) => col.id === input.columnId)) {
-        throw new KanbanStoreError(
-          "COLUMN_NOT_FOUND",
-          `Column "${input.columnId}" not found in board "${board.name}".`,
-        );
-      }
-      const now = new Date().toISOString();
-
-      const run = ActionRunSchema.parse({
-        id: `run-${crypto.randomBytes(4).toString("hex")}`,
-        cardId: input.cardId,
-        columnId: input.columnId,
-        columnTitle: input.columnTitle,
-        actionKind: input.actionKind,
-        actionLabel: input.actionLabel,
-        status: input.status,
-        summary: input.summary,
-        output: input.output ?? "",
-        exitCode: input.exitCode ?? null,
-        conversationId: input.conversationId ?? null,
-        executedAt: now,
-      });
-
-      board.actionHistory.unshift(run);
-      if (board.actionHistory.length > MAX_ACTION_HISTORY) {
-        board.actionHistory = board.actionHistory.slice(0, MAX_ACTION_HISTORY);
-      }
-
-      if (card.archivedAt === null) {
-        if (card.type === "idea" && card.ideaStatus === "inbox") {
-          card.ideaStatus = "exploring";
-        } else if (card.type === "task") {
-          if (input.status === "dispatched" && card.taskStatus === "todo") {
-            card.taskStatus = "preparing";
-          } else if (input.actionKind === "shell_command") {
-            const failurePrefix = `${input.actionLabel} failed:`;
-            if (input.status === "failed") {
-              card.blocked = true;
-              card.blockerReason = `${failurePrefix} ${input.summary}`.slice(
-                0,
-                1000,
-              );
-            } else if (
-              input.status === "success" &&
-              card.blocked &&
-              card.blockerReason?.startsWith(failurePrefix)
-            ) {
-              card.blocked = false;
-              card.blockerReason = null;
-            }
-          }
-        }
-        card.updatedAt = now;
-      }
-
-      ActivityService.appendEvent(
-        board,
-        {
-          cardId: card.id,
-          eventType: "CardUpdated",
-          actor: input.actionKind === "agent_prompt" ? "user" : "system",
-          payload: {
-            actionId: run.id,
-            actionKind: input.actionKind,
-            actionLabel: input.actionLabel,
-            status: input.status,
-          },
-        },
-        now,
-      );
-
-      board.updatedAt = now;
-      return { run, view: this.buildViewPayload(data, board) };
-    });
   }
 }
