@@ -349,21 +349,20 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     },
     async (args) => {
       try {
-        if (args.type && args.type !== "task") {
-          const { card } = await cardService.createCard({
-            ...args,
-            type: args.type,
-          });
-          const view = await store.getViewPayload(args.boardId);
+        const { card } = await cardService.createCard({
+          ...args,
+          type: args.type ?? "task",
+        });
+        const view = await store.getViewPayload(args.boardId);
+        if (card.type === "task") {
+          const stageTitle = findColumnTitle(view.board, card.columnId);
           return okViewResult(
-            `Created ${card.type} ${card.id} ("${card.title}").`,
+            `Created card ${card.id} ("${card.title}") in stage "${stageTitle}".`,
             view,
           );
         }
-        const { card, view } = await store.createCard(args);
-        const stageTitle = findColumnTitle(view.board, card.columnId);
         return okViewResult(
-          `Created card ${card.id} ("${card.title}") in stage "${stageTitle}".`,
+          `Created ${card.type} ${card.id} ("${card.title}").`,
           view,
         );
       } catch (err) {
@@ -1480,6 +1479,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         summary: z.string().optional(),
         touchedFiles: z.array(z.string()).optional(),
         error: z.string().nullable().optional(),
+        blockerReason: z.string().max(2000).nullable().optional(),
         gitBranch: z.string().max(200).nullable().optional(),
         gitCommitSha: z.string().max(64).nullable().optional(),
       },

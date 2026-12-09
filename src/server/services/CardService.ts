@@ -254,14 +254,21 @@ export class CardService {
       if (input.taskStatus !== undefined) {
         card.taskStatus = input.taskStatus;
       }
+      if (input.blockerReason !== undefined && input.blocked !== false) {
+        card.blockerReason = input.blockerReason;
+      }
       if (input.blocked !== undefined) {
         card.blocked = input.blocked;
         if (!input.blocked) {
           card.blockerReason = null;
+          for (const run of board.agentRuns) {
+            if (run.taskId === card.id && run.status === "blocked") {
+              run.status = "queued";
+              run.blockerReason = null;
+              run.completedAt = null;
+            }
+          }
         }
-      }
-      if (input.blockerReason !== undefined) {
-        card.blockerReason = input.blockerReason;
       }
       if (input.acceptanceCriteria !== undefined) {
         card.acceptanceCriteria = input.acceptanceCriteria;

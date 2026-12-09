@@ -8,6 +8,7 @@ import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
 import { KanbanStore } from "../src/server/store.js";
+import { advanceTaskStageInBoard } from "../src/server/services/taskStageTransition.js";
 import { inferTaskStatusFromColumnId } from "../src/shared/defaults.js";
 
 describe("V1 Application Services", () => {
@@ -390,5 +391,224 @@ describe("V1 Application Services", () => {
       "src/extra-1.ts",
       "src/extra-2.ts",
     ]);
+  });
+
+  it("enforces bidirectional AgentRun <-> Card.blocked sync and multi-run guard", async () => {
+    const { card: task } = await cards.createCard({
+      type: "task",
+      title: "Bidirectional blocked sync",
+    });
+
+    const run1 = await agents.startRun({ taskId: task.id, summary: "Run 1" });
+    const run2 = await agents.startRun({ taskId: task.id, summary: "Run 2" });
+
+    const blockedRun1 = await agents.updateRun({
+      runId: run1.id,
+      status: "blocked",
+      blockerReason: "Need API key",
+    });
+    expect(blockedRun1.blockerReason).toBe("Need API key");
+
+    let { card } = await cards.getCard(undefined, task.id);
+    expect(card.blocked).toBe(true);
+    expect(card.blockerReason).toBe("Need API key");
+
+    const blockedRun2 = await agents.updateRun({
+      runId: run2.id,
+      status: "blocked",
+      error: "Missing fixture",
+    });
+    expect(blockedRun2.blockerReason).toBe("Missing fixture");
+
+    // Unblocking run1 must NOT clear card.blocked while run2 is still blocked
+    const unblockedRun1 = await agents.updateRun({
+      runId: run1.id,
+      status: "running",
+    });
+    expect(unblockedRun1.blockerReason).toBeNull();
+    ({ card } = await cards.getCard(undefined, task.id));
+    expect(card.blocked).toBe(true);
+
+    // Unblocking run2 clears card.blocked and card.blockerReason
+    await agents.updateRun({
+      runId: run2.id,
+      status: "queued",
+    });
+    ({ card } = await cards.getCard(undefined, task.id));
+    expect(card.blocked).toBe(false);
+    expect(card.blockerReason).toBeNull();
+
+    const events = await activity.listEvents(undefined, { cardId: task.id });
+    expect(events.some((e) => e.eventType === "AgentRunBlocked")).toBe(true);
+  });
+
+  it("CardService.updateCard({ blocked: false, blockerReason: 'stale' }) forces null and requeues blocked runs", async () => {
+    const { card: task } = await cards.createCard({
+      type: "task",
+      title: "Manual unblock sync",
+    });
+
+    const run = await agents.startRun({ taskId: task.id });
+    await agents.reportBlocker({
+      taskId: task.id,
+      runId: run.id,
+      blockerReason: "Waiting on dependency",
+    });
+
+    const updated = await cards.updateCard({
+      cardId: task.id,
+      blocked: false,
+      blockerReason: "stale",
+    });
+    expect(updated.blocked).toBe(false);
+    expect(updated.blockerReason).toBeNull();
+
+    const data = await store.read();
+    const board = data.boards[0]!;
+    const syncedRun = board.agentRuns.find((r) => r.id === run.id)!;
+    expect(syncedRun.status).toBe("queued");
+    expect(syncedRun.blockerReason).toBeNull();
+
+    // Manual block leaves running runs untouched and prevents stage auto-advance
+    const runningRun = await agents.startRun({
+      taskId: task.id,
+      runId: run.id,
+    });
+    expect(runningRun.status).toBe("running");
+
+    await cards.updateCard({
+      cardId: task.id,
+      blocked: true,
+      blockerReason: "Manual hold",
+    });
+    const afterBlockData = await store.read();
+    const afterBlockBoard = afterBlockData.boards[0]!;
+    expect(afterBlockBoard.agentRuns.find((r) => r.id === run.id)?.status).toBe(
+      "running",
+    );
+
+    const blockedCard = afterBlockBoard.cards.find((c) => c.id === task.id)!;
+    const transition = advanceTaskStageInBoard(
+      afterBlockBoard,
+      blockedCard,
+      "test",
+      { actor: "agent", now: new Date().toISOString() },
+    );
+    expect(transition.moved).toBe(false);
+    expect(transition.skippedReason).toBe("task_blocked");
+  });
+
+  it("enforces AgentRun state transitions and emits AgentRunApproved", async () => {
+    const { card: task } = await cards.createCard({
+      type: "task",
+      title: "State machine guards",
+    });
+
+    const run = await agents.startRun({ taskId: task.id });
+    await agents.updateRun({
+      runId: run.id,
+      status: "blocked",
+      blockerReason: "Blocked before completion",
+    });
+
+    await expect(
+      agents.completeRunWithTransition({
+        runId: run.id,
+        status: "awaiting_review",
+        summary: "Trying to complete while blocked",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_STATE" });
+
+    // Unblock, complete, and verify updateRun rejects awaiting_review & approved
+    await agents.updateRun({ runId: run.id, status: "running" });
+    await agents.completeRunWithTransition({
+      runId: run.id,
+      status: "awaiting_review",
+      summary: "Ready for review",
+    });
+
+    await expect(
+      agents.updateRun({ runId: run.id, status: "running" }),
+    ).rejects.toMatchObject({ code: "INVALID_STATE" });
+
+    const approved = await agents.approveRun(undefined, run.id);
+    expect(approved.status).toBe("approved");
+
+    await expect(
+      agents.updateRun({ runId: run.id, summary: "Post-approval edit" }),
+    ).rejects.toMatchObject({ code: "INVALID_STATE" });
+
+    const events = await activity.listEvents(undefined, { cardId: task.id });
+    expect(events.some((e) => e.eventType === "AgentRunApproved")).toBe(true);
+  });
+
+  it("advanceTaskStageInBoard resolves custom columns by alias and never targets done", async () => {
+    const data = await store.read();
+    const board = data.boards[0]!;
+    board.columns = [
+      { id: "col-backlog", title: "Backlog", order: 0, wipLimit: null },
+      { id: "doing", title: "In Progress", order: 1, wipLimit: null },
+      { id: "qa-stage", title: "QA", order: 2, wipLimit: null },
+      { id: "done", title: "Done", order: 3, wipLimit: null },
+    ];
+    const now = new Date().toISOString();
+    board.cards.push({
+      id: "KAN-99",
+      type: "task",
+      columnId: "col-backlog",
+      order: 0,
+      title: "Custom board task",
+      description: "",
+      priority: "medium",
+      tags: [],
+      category: null,
+      linkedFiles: [],
+      linkedCardIds: [],
+      checklist: [],
+      notes: "",
+      ideaStatus: "inbox",
+      explorationNotes: "",
+      noteStatus: "active",
+      pinned: false,
+      favorite: false,
+      taskStatus: "todo",
+      blocked: false,
+      blockerReason: null,
+      acceptanceCriteria: "",
+      assignee: null,
+      gitBranch: null,
+      gitPrUrl: null,
+      archivedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const card = board.cards.find((c) => c.id === "KAN-99")!;
+    const devRes = advanceTaskStageInBoard(board, card, "develop", {
+      actor: "agent",
+      now,
+    });
+    expect(devRes.moved).toBe(true);
+    expect(devRes.toColumnId).toBe("doing");
+
+    const testRes = advanceTaskStageInBoard(board, card, "test", {
+      actor: "agent",
+      now,
+    });
+    expect(testRes.moved).toBe(true);
+    expect(testRes.toColumnId).toBe("qa-stage");
+
+    // When no matching custom column exists, returns missing_column without targeting done
+    board.columns = [
+      { id: "col-backlog", title: "Backlog", order: 0, wipLimit: null },
+      { id: "done", title: "Done", order: 1, wipLimit: null },
+    ];
+    card.columnId = "col-backlog";
+    const missingRes = advanceTaskStageInBoard(board, card, "test", {
+      actor: "agent",
+      now,
+    });
+    expect(missingRes.moved).toBe(false);
+    expect(missingRes.skippedReason).toBe("missing_column");
   });
 });

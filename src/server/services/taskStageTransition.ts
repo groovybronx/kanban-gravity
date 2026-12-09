@@ -12,6 +12,7 @@ export interface StageTransitionResult {
     | "missing_column"
     | "already_at_or_beyond_target"
     | "opted_out"
+    | "task_blocked"
     | "run_failed"
     | "concurrent_active_run";
   wipWarning?: string;
@@ -109,9 +110,84 @@ export function moveTaskCardInBoard(
   };
 }
 
+const STAGE_COLUMN_ALIASES: Record<string, readonly string[]> = {
+  develop: [
+    "develop",
+    "in-progress",
+    "doing",
+    "dev",
+    "development",
+    "implement",
+    "implementation",
+  ],
+  test: [
+    "test",
+    "qa",
+    "review",
+    "testing",
+    "verify",
+    "verification",
+    "code-review",
+  ],
+};
+
+function normalizeColumnToken(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+}
+
+function isTerminalColumn(col: Column): boolean {
+  const idToken = normalizeColumnToken(col.id);
+  const titleToken = normalizeColumnToken(col.title);
+  return (
+    idToken === "complete" ||
+    idToken === "done" ||
+    titleToken === "complete" ||
+    titleToken === "done"
+  );
+}
+
 /**
- * Safely advance a task card to `targetColumnId` if the column exists and is
- * strictly ahead of the card's current column in pipeline order.
+ * Resolve a target column by exact `col.id` match first (preserving standard
+ * 7-column boards), then by normalized `id`/`title` aliases on custom boards.
+ * Never resolves to `complete`/`done`.
+ */
+function resolveTargetColumn(
+  columns: Column[],
+  targetColumnId: string,
+): Column | undefined {
+  const exact = columns.find(
+    (col) => col.id === targetColumnId && !isTerminalColumn(col),
+  );
+  if (exact) {
+    return exact;
+  }
+
+  const normalizedTarget = normalizeColumnToken(targetColumnId);
+  const aliases = STAGE_COLUMN_ALIASES[normalizedTarget];
+  const sorted = [...columns]
+    .filter((col) => !isTerminalColumn(col))
+    .sort((a, b) => a.order - b.order);
+
+  if (aliases) {
+    return (
+      sorted.find((col) => aliases.includes(normalizeColumnToken(col.id))) ??
+      sorted.find((col) => aliases.includes(normalizeColumnToken(col.title)))
+    );
+  }
+
+  return sorted.find(
+    (col) =>
+      normalizeColumnToken(col.id) === normalizedTarget ||
+      normalizeColumnToken(col.title) === normalizedTarget,
+  );
+}
+
+/**
+ * Safely advance a task card to `targetColumnId` if the column exists, the card
+ * is not blocked, and the target is strictly ahead in pipeline order.
  * Never auto-targets `complete`/`done`.
  */
 export function advanceTaskStageInBoard(
@@ -123,7 +199,7 @@ export function advanceTaskStageInBoard(
     now: string;
   },
 ): StageTransitionResult {
-  const normalizedTarget = targetColumnId.trim().toLowerCase();
+  const normalizedTarget = normalizeColumnToken(targetColumnId);
   if (normalizedTarget === "complete" || normalizedTarget === "done") {
     return {
       moved: false,
@@ -134,7 +210,17 @@ export function advanceTaskStageInBoard(
     };
   }
 
-  const targetColumn = board.columns.find((col) => col.id === targetColumnId);
+  if (card.blocked) {
+    return {
+      moved: false,
+      fromColumnId: card.columnId,
+      toColumnId: card.columnId,
+      taskStatus: card.taskStatus,
+      skippedReason: "task_blocked",
+    };
+  }
+
+  const targetColumn = resolveTargetColumn(board.columns, targetColumnId);
   if (!targetColumn) {
     return {
       moved: false,

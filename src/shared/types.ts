@@ -317,6 +317,7 @@ export const ActivityEventTypeSchema = z.enum([
   "AgentRunCompleted",
   "AgentRunFailed",
   "AgentRunBlocked",
+  "AgentRunApproved",
   "InstructionQueued",
   "InstructionDelivered",
   "InstructionAcknowledged",

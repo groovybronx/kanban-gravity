@@ -899,4 +899,188 @@ describe("Kanban Gravity V1 Acceptance Tests (A–I)", () => {
       await close();
     }
   });
+
+  it("DDD-44: unifies kanban_create_card, enforces blocked state machine, emits AgentRunApproved, and advances custom columns", async () => {
+    const { store, client, close } = await createConnectedPair(tempDir);
+    try {
+      // 1. Create two task cards via kanban_create_card -> routed through CardService (CardCreated + order)
+      const create1 = await client.callTool({
+        name: "kanban_create_card",
+        arguments: { title: "First unified task" },
+      });
+      const create2 = await client.callTool({
+        name: "kanban_create_card",
+        arguments: { title: "Second unified task" },
+      });
+      const cards1 = (
+        create1.structuredContent as {
+          board: { cards: Array<{ id: string; title: string; order: number }> };
+        }
+      ).board.cards;
+      const cards2 = (
+        create2.structuredContent as {
+          board: {
+            cards: Array<{ id: string; title: string; order: number }>;
+            activityEvents: Array<{ eventType: string; cardId: string | null }>;
+          };
+        }
+      ).board;
+
+      const task1 = cards1.find((c) => c.title === "First unified task")!;
+      const task2 = cards2.cards.find(
+        (c) => c.title === "Second unified task",
+      )!;
+      expect(task2.order).toBe(task1.order + 1);
+      expect(
+        cards2.activityEvents.some(
+          (e) => e.eventType === "CardCreated" && e.cardId === task1.id,
+        ),
+      ).toBe(true);
+
+      // 2. Start run, block via agent_update_run with blockerReason, verify card.blocked
+      const startRes = await client.callTool({
+        name: "agent_start_run",
+        arguments: { taskId: task1.id, autoAdvance: false },
+      });
+      const runId = (startRes.structuredContent as { run: { id: string } }).run
+        .id;
+
+      await client.callTool({
+        name: "agent_update_run",
+        arguments: {
+          runId,
+          status: "blocked",
+          blockerReason: "Waiting for schema",
+        },
+      });
+
+      const blockedCard = (
+        (
+          await client.callTool({
+            name: "card_get",
+            arguments: { cardId: task1.id },
+          })
+        ).structuredContent as {
+          card: { blocked: boolean; blockerReason: string | null };
+        }
+      ).card;
+      expect(blockedCard.blocked).toBe(true);
+      expect(blockedCard.blockerReason).toBe("Waiting for schema");
+
+      // 3. Unblock via kanban_update_card with stale blockerReason -> clears reason & requeues run
+      await client.callTool({
+        name: "kanban_update_card",
+        arguments: {
+          cardId: task1.id,
+          blocked: false,
+          blockerReason: "stale",
+        },
+      });
+      const unblockedCard = (
+        (
+          await client.callTool({
+            name: "card_get",
+            arguments: { cardId: task1.id },
+          })
+        ).structuredContent as {
+          card: { blocked: boolean; blockerReason: string | null };
+        }
+      ).card;
+      expect(unblockedCard.blocked).toBe(false);
+      expect(unblockedCard.blockerReason).toBeNull();
+
+      // 4. Resume, complete, and approve -> emits AgentRunApproved
+      await client.callTool({
+        name: "agent_start_run",
+        arguments: { taskId: task1.id, runId },
+      });
+      await client.callTool({
+        name: "agent_complete_run",
+        arguments: { runId, summary: "Done" },
+      });
+      await client.callTool({
+        name: "agent_approve_run",
+        arguments: { runId },
+      });
+
+      const postApproveData = await store.read();
+      expect(
+        postApproveData.boards[0]!.activityEvents.some(
+          (e) => e.eventType === "AgentRunApproved" && e.cardId === task1.id,
+        ),
+      ).toBe(true);
+
+      // 5. Custom-column board progression via agent_start_run + agent_complete_run
+      await store.update((data) => {
+        const board = data.boards[0]!;
+        board.columns = [
+          {
+            id: "col-todo",
+            title: "To Do",
+            color: "slate",
+            order: 0,
+            wipLimit: null,
+          },
+          {
+            id: "in_progress",
+            title: "In Progress",
+            color: "amber",
+            order: 1,
+            wipLimit: null,
+          },
+          {
+            id: "qa",
+            title: "QA Review",
+            color: "violet",
+            order: 2,
+            wipLimit: null,
+          },
+          {
+            id: "done",
+            title: "Done",
+            color: "emerald",
+            order: 3,
+            wipLimit: null,
+          },
+        ];
+        const t2 = board.cards.find((c) => c.id === task2.id)!;
+        t2.columnId = "col-todo";
+        return board;
+      });
+
+      const customStart = await client.callTool({
+        name: "agent_start_run",
+        arguments: { taskId: task2.id },
+      });
+      const customRunId = (
+        customStart.structuredContent as { run: { id: string } }
+      ).run.id;
+
+      let customCard = (
+        (
+          await client.callTool({
+            name: "card_get",
+            arguments: { cardId: task2.id },
+          })
+        ).structuredContent as { card: { columnId: string } }
+      ).card;
+      expect(customCard.columnId).toBe("in_progress");
+
+      await client.callTool({
+        name: "agent_complete_run",
+        arguments: { runId: customRunId, summary: "Ready for QA" },
+      });
+      customCard = (
+        (
+          await client.callTool({
+            name: "card_get",
+            arguments: { cardId: task2.id },
+          })
+        ).structuredContent as { card: { columnId: string } }
+      ).card;
+      expect(customCard.columnId).toBe("qa");
+    } finally {
+      await close();
+    }
+  });
 });
