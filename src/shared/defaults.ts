@@ -34,7 +34,7 @@ export function createDefaultColumns(): Column[] {
         label: "Draft Plan",
         target: "current",
         promptTemplate:
-          'Draft a structured implementation plan for {{card.id}} — "{{card.title}}" (Board: {{board.name}}, Workspace: {{board.workspacePath}}).\n\nContext:\n{{card.description}}\n\nNotes:\n{{card.notes}}\n\nBreak down files to touch, risks, and verification steps. Once approved, move the card to Develop (or start an agent run to advance it automatically).',
+          'Draft a structured implementation plan for {{card.id}} — "{{card.title}}" (Board: {{board.name}}, Workspace: {{board.workspacePath}}).\n\nContext:\n{{card.description}}\n\nNotes:\n{{card.notes}}\n\nBreak down files to touch, risks, and verification steps.\n\nPersist and link the plan:\n1. If a workspace is linked, save the plan to `docs/plans/YYYY-MM-DD_NN-<card-slug>-plan.md` (increment `NN` if a file for today already exists). If no workspace is linked, create a linked note (`kanban_create_card` with `type: "note"` + `card_link`).\n2. Call `card_get` first to read existing `linkedFiles` and `checklist`, then append the plan path to `linkedFiles` via `kanban_update_card` (omit `checklist`, `description`, and `notes` so existing items are never overwritten) and record a summary with `conversation_add_message`.\n\nOnce approved, move the card to Develop (or start an agent run to advance it automatically).',
       },
     },
     {
