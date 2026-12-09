@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -606,5 +608,120 @@ describe("Kanban Gravity MCP Server", () => {
       (cardAfter.structuredContent as { card: { taskStatus: string } }).card
         .taskStatus,
     ).not.toBe("done");
+  });
+
+  it("exposes git_get_status and git_link_card MCP tools for read-only repo inspection and card linking", async () => {
+    const execGit = promisify(execFile);
+    const repoDir = path.join(tempDir, "git-repo");
+    await fs.mkdir(repoDir, { recursive: true });
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "MCP Test",
+      GIT_AUTHOR_EMAIL: "mcp@example.com",
+      GIT_COMMITTER_NAME: "MCP Test",
+      GIT_COMMITTER_EMAIL: "mcp@example.com",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      LC_ALL: "C",
+    };
+
+    await execGit("git", ["init", "-b", "feat/mcp-git"], {
+      cwd: repoDir,
+      env: gitEnv,
+    });
+    await fs.writeFile(path.join(repoDir, "app.ts"), "export const v = 1;\n");
+    await execGit("git", ["add", "app.ts"], { cwd: repoDir, env: gitEnv });
+    await execGit("git", ["commit", "-m", "feat: initial mcp git commit"], {
+      cwd: repoDir,
+      env: gitEnv,
+    });
+    const headSha = (
+      await execGit("git", ["rev-parse", "HEAD"], { cwd: repoDir, env: gitEnv })
+    ).stdout.trim();
+    await fs.writeFile(path.join(repoDir, "app.ts"), "export const v = 2;\n");
+
+    await client.callTool({
+      name: "kanban_update_board",
+      arguments: { boardId: "board-default", workspacePath: repoDir },
+    });
+
+    const gitStatusRes = await client.callTool({
+      name: "git_get_status",
+      arguments: {},
+    });
+    expect(gitStatusRes.isError).not.toBe(true);
+    expect(gitStatusRes.structuredContent).toMatchObject({
+      available: true,
+      branch: "feat/mcp-git",
+      headSha,
+      isDirty: true,
+    });
+
+    const linkRes = await client.callTool({
+      name: "git_link_card",
+      arguments: {
+        cardId: "KBG-01",
+        linkCurrentBranch: true,
+        commitShas: [headSha],
+        linkModifiedFiles: true,
+      },
+    });
+    expect(linkRes.isError).not.toBe(true);
+    expect(linkRes.structuredContent).toMatchObject({
+      linkedBranch: "feat/mcp-git",
+      addedFiles: ["app.ts"],
+    });
+
+    const cardAfter = await client.callTool({
+      name: "card_get",
+      arguments: { cardId: "KBG-01" },
+    });
+    expect(
+      (
+        cardAfter.structuredContent as {
+          card: {
+            gitBranch: string | null;
+            gitCommits: Array<{ sha: string }>;
+            linkedFiles: string[];
+          };
+        }
+      ).card,
+    ).toMatchObject({
+      gitBranch: "feat/mcp-git",
+      linkedFiles: ["app.ts"],
+    });
+
+    const unlinkRes = await client.callTool({
+      name: "git_link_card",
+      arguments: {
+        cardId: "KBG-01",
+        branch: null,
+        removeCommitShas: [headSha.slice(0, 7)],
+      },
+    });
+    expect(unlinkRes.isError).not.toBe(true);
+    expect(unlinkRes.structuredContent).toMatchObject({
+      changed: true,
+      linkedBranch: null,
+    });
+
+    const cardUnlinked = await client.callTool({
+      name: "card_get",
+      arguments: { cardId: "KBG-01" },
+    });
+    expect(
+      (
+        cardUnlinked.structuredContent as {
+          card: {
+            gitBranch: string | null;
+            gitCommits: Array<{ sha: string }>;
+          };
+        }
+      ).card,
+    ).toMatchObject({
+      gitBranch: null,
+      gitCommits: [],
+    });
   });
 });

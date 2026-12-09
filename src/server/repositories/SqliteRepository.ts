@@ -18,7 +18,10 @@ import {
 } from "../../shared/types.js";
 import { loadJsonForSqliteMigration } from "../migrations/jsonToSqlite.js";
 import { KanbanStoreError } from "../store.js";
-import type { StoreRepository } from "./StoreRepository.js";
+import type {
+  ConditionalUpdateResult,
+  StoreRepository,
+} from "./StoreRepository.js";
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS store_meta (
@@ -75,6 +78,8 @@ CREATE TABLE IF NOT EXISTS cards (
   due_date TEXT,
   assignee TEXT,
   acceptance_criteria TEXT NOT NULL DEFAULT '',
+  git_branch TEXT,
+  git_commits_json TEXT NOT NULL DEFAULT '[]',
   archived_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -163,6 +168,8 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   error TEXT,
   blocker_reason TEXT,
   touched_files_json TEXT NOT NULL DEFAULT '[]',
+  git_branch TEXT,
+  git_commit_sha TEXT,
   conversation_id TEXT,
   seq INTEGER NOT NULL,
   PRIMARY KEY (board_id, id),
@@ -289,15 +296,30 @@ export class SqliteRepository implements StoreRepository {
   public async update<T>(
     mutator: (data: KanbanStoreData) => T | Promise<T>,
   ): Promise<T> {
+    return this.updateIfChanged(async (data) => ({
+      changed: true,
+      value: await mutator(data),
+    }));
+  }
+
+  public async updateIfChanged<T>(
+    mutator: (
+      data: KanbanStoreData,
+    ) => ConditionalUpdateResult<T> | Promise<ConditionalUpdateResult<T>>,
+  ): Promise<T> {
     return this.enqueue(async () => {
       const db = await this.ensureReady();
       db.exec("BEGIN IMMEDIATE");
       try {
         const data = this.readStoreFromDb(db);
         const result = await mutator(data);
-        this.writeStoreToDb(db, data);
-        db.exec("COMMIT");
-        return result;
+        if (result.changed) {
+          this.writeStoreToDb(db, data);
+          db.exec("COMMIT");
+        } else {
+          db.exec("ROLLBACK");
+        }
+        return result.value;
       } catch (err) {
         try {
           db.exec("ROLLBACK");
@@ -441,6 +463,34 @@ export class SqliteRepository implements StoreRepository {
             "ALTER TABLE pending_instructions ADD COLUMN next_retry_at TEXT;",
           );
         }
+        const cardColumns = db
+          .prepare("PRAGMA table_info(cards)")
+          .all() as SqlRow[];
+        if (
+          !cardColumns.some((col) => asString(col["name"]) === "git_branch")
+        ) {
+          db.exec("ALTER TABLE cards ADD COLUMN git_branch TEXT;");
+        }
+        if (
+          !cardColumns.some(
+            (col) => asString(col["name"]) === "git_commits_json",
+          )
+        ) {
+          db.exec(
+            "ALTER TABLE cards ADD COLUMN git_commits_json TEXT NOT NULL DEFAULT '[]';",
+          );
+        }
+        const runColumns = db
+          .prepare("PRAGMA table_info(agent_runs)")
+          .all() as SqlRow[];
+        if (!runColumns.some((col) => asString(col["name"]) === "git_branch")) {
+          db.exec("ALTER TABLE agent_runs ADD COLUMN git_branch TEXT;");
+        }
+        if (
+          !runColumns.some((col) => asString(col["name"]) === "git_commit_sha")
+        ) {
+          db.exec("ALTER TABLE agent_runs ADD COLUMN git_commit_sha TEXT;");
+        }
         db.exec("COMMIT;");
       } catch (migErr) {
         db.exec("ROLLBACK;");
@@ -578,6 +628,11 @@ export class SqliteRepository implements StoreRepository {
           dueDate: asNullableString(row["due_date"]),
           assignee: asNullableString(row["assignee"]),
           acceptanceCriteria: asString(row["acceptance_criteria"]),
+          gitBranch: asNullableString(row["git_branch"]),
+          gitCommits: parseJsonField<Card["gitCommits"]>(
+            row["git_commits_json"],
+            [],
+          ),
           archivedAt: asNullableString(row["archived_at"]),
           createdAt: asString(row["created_at"]),
           updatedAt: asString(row["updated_at"]),
@@ -666,6 +721,8 @@ export class SqliteRepository implements StoreRepository {
         error: asNullableString(row["error"]),
         blockerReason: asNullableString(row["blocker_reason"]),
         touchedFiles: parseJsonField<string[]>(row["touched_files_json"], []),
+        gitBranch: asNullableString(row["git_branch"]),
+        gitCommitSha: asNullableString(row["git_commit_sha"]),
         conversationId: asNullableString(row["conversation_id"]),
       }));
 
@@ -773,8 +830,8 @@ export class SqliteRepository implements StoreRepository {
         tags_json, category, linked_files_json, checklist_json, notes,
         idea_status, exploration_notes, note_status, pinned, favorite,
         task_status, blocked, blocker_reason, due_date, assignee,
-        acceptance_criteria, archived_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        acceptance_criteria, git_branch, git_commits_json, archived_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertLink = db.prepare(
       "INSERT OR IGNORE INTO card_links (board_id, source_card_id, target_card_id) VALUES (?, ?, ?)",
@@ -792,8 +849,8 @@ export class SqliteRepository implements StoreRepository {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertRun = db.prepare(
-      `INSERT INTO agent_runs (id, board_id, task_id, agent_session_id, status, started_at, completed_at, summary, result, error, blocker_reason, touched_files_json, conversation_id, seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO agent_runs (id, board_id, task_id, agent_session_id, status, started_at, completed_at, summary, result, error, blocker_reason, touched_files_json, git_branch, git_commit_sha, conversation_id, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertAction = db.prepare(
       `INSERT INTO action_history (id, board_id, card_id, column_id, column_title, action_kind, action_label, status, summary, output, exit_code, conversation_id, executed_at, seq)
@@ -860,6 +917,8 @@ export class SqliteRepository implements StoreRepository {
           card.dueDate,
           card.assignee,
           card.acceptanceCriteria,
+          card.gitBranch,
+          JSON.stringify(card.gitCommits),
           card.archivedAt,
           card.createdAt,
           card.updatedAt,
@@ -964,6 +1023,8 @@ export class SqliteRepository implements StoreRepository {
           run.error,
           run.blockerReason,
           JSON.stringify(run.touchedFiles),
+          run.gitBranch,
+          run.gitCommitSha,
           run.conversationId,
           seq,
         );

@@ -26,6 +26,7 @@ import { ActivityService } from "./services/ActivityService.js";
 import { AgentService } from "./services/AgentService.js";
 import { CardService } from "./services/CardService.js";
 import { ConversationService } from "./services/ConversationService.js";
+import { GitService } from "./services/GitService.js";
 import { KnowledgeService } from "./services/KnowledgeService.js";
 import { KanbanStoreError, type KanbanStore } from "./store.js";
 
@@ -113,10 +114,11 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
   });
 
   const activityService = new ActivityService(store);
+  const gitService = new GitService(store, activityService);
   const cardService = new CardService(store, activityService);
   const conversationService = new ConversationService(store, activityService);
   const knowledgeService = new KnowledgeService(store, activityService);
-  const agentService = new AgentService(store, activityService);
+  const agentService = new AgentService(store, activityService, gitService);
 
   // 1. Register the self-contained MCP App HTML resource
   registerAppResource(
@@ -1404,6 +1406,8 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         conversationId: z.string().nullable().optional(),
         summary: z.string().optional(),
         autoAdvance: z.boolean().optional(),
+        gitBranch: z.string().max(200).nullable().optional(),
+        gitCommitSha: z.string().max(64).nullable().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -1451,6 +1455,8 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         summary: z.string().optional(),
         touchedFiles: z.array(z.string()).optional(),
         error: z.string().nullable().optional(),
+        gitBranch: z.string().max(200).nullable().optional(),
+        gitCommitSha: z.string().max(64).nullable().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -1485,6 +1491,8 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
         error: z.string().max(2000).nullable().optional(),
         touchedFiles: z.array(z.string()).optional(),
         autoAdvance: z.boolean().optional(),
+        gitBranch: z.string().max(200).nullable().optional(),
+        gitCommitSha: z.string().max(64).nullable().optional(),
       },
       _meta: {
         ui: { visibility: ["model", "app"] },
@@ -1568,6 +1576,113 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
       try {
         const run = await agentService.approveRun(boardId, runId);
         return okJsonResult(`Approved agent run ${run.id}.`, { run });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  // --- Read-Only Git Context & Linking Tools ---
+
+  registerAppTool(
+    server,
+    "git_get_status",
+    {
+      title: "Get workspace Git status",
+      description:
+        "Inspect read-only Git branch, dirty state, modified files, and recent commits for the board's workspacePath.",
+      inputSchema: {
+        boardId: z.string().optional(),
+        commitLimit: z.number().int().min(1).max(30).optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async ({ boardId, commitLimit }) => {
+      try {
+        const status = await gitService.getWorkspaceStatus(boardId, {
+          commitLimit,
+        });
+        if (!status.available) {
+          return okJsonResult(
+            `Git unavailable: ${status.error ?? "No Git repository found."}`,
+            { ...status },
+          );
+        }
+        const summary = [
+          `Git branch: ${status.branch ?? "(unknown)"} (${status.isDirty ? `${status.modifiedFiles.length} modified` : "clean"})`,
+          `HEAD: ${status.headSha ? status.headSha.slice(0, 8) : "(no commits)"} | ahead ${status.ahead}, behind ${status.behind}`,
+          `Recent commits: ${status.recentCommits.length}`,
+        ].join("\n");
+        return okJsonResult(summary, { ...status });
+      } catch (err) {
+        return formatErrorResult(err);
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "git_link_card",
+    {
+      title: "Link Git context to task",
+      description:
+        "Link or unlink a Git branch, attach or remove verified commit SHAs, and/or link modified working-tree files to a Task card (and optionally an AgentRun).",
+      inputSchema: {
+        boardId: z.string().optional(),
+        cardId: z.string().min(1),
+        branch: z.string().max(200).nullable().optional(),
+        linkCurrentBranch: z.boolean().optional(),
+        expectedBranch: z.string().max(200).nullable().optional(),
+        expectedWorkspacePath: z.string().max(1000).nullable().optional(),
+        commitShas: z.array(z.string().min(4).max(64)).max(20).optional(),
+        removeCommitShas: z.array(z.string().min(4).max(64)).max(50).optional(),
+        linkModifiedFiles: z.boolean().optional(),
+        files: z.array(z.string().min(1).max(500)).max(30).optional(),
+        runId: z.string().optional(),
+        actor: z.string().max(100).optional(),
+      },
+      _meta: {
+        ui: { visibility: ["model", "app"] },
+      },
+    },
+    async (args) => {
+      try {
+        const result = await gitService.linkGitToCard(args);
+        if (!result.changed && result.warnings.length === 0) {
+          return okJsonResult(
+            `No Git context changes applied to ${result.card.id}.`,
+            { ...result },
+          );
+        }
+        const parts = [
+          result.changed
+            ? `Updated Git context on ${result.card.id}`
+            : `No Git context changes applied to ${result.card.id}`,
+        ];
+        if (result.linkedBranch) {
+          parts.push(`branch: ${result.linkedBranch}`);
+        } else if (args.branch === null) {
+          parts.push("branch unlinked");
+        }
+        if (result.addedCommits.length > 0) {
+          parts.push(
+            `+${result.addedCommits.length} commit(s): ${result.addedCommits.map((c) => c.shortSha).join(", ")}`,
+          );
+        }
+        if (result.removedCommits.length > 0) {
+          parts.push(
+            `-${result.removedCommits.length} commit(s): ${result.removedCommits.map((c) => c.shortSha).join(", ")}`,
+          );
+        }
+        if (result.addedFiles.length > 0) {
+          parts.push(`+${result.addedFiles.length} file(s)`);
+        }
+        if (result.warnings.length > 0) {
+          parts.push(`warnings: ${result.warnings.join(" | ")}`);
+        }
+        return okJsonResult(parts.join(" · "), { ...result });
       } catch (err) {
         return formatErrorResult(err);
       }

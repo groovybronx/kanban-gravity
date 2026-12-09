@@ -177,11 +177,11 @@ This document captures the full, end-to-end technical roadmap for evolving **Kan
 
 - **Files:** `src/server/services/GitService.ts` (new), `src/server/mcp.ts`, `src/ui/components/CardModal.tsx`.
 - **Tasks:**
-  - [ ] Implement safe `execFile("git", ...)` wrapper (no shell interpreter) scoped to `board.workspacePath`.
-  - [ ] Link branches, recent commits, and modified files to `Task` cards and `AgentRun` records.
-  - [ ] Surface Git branch/status summary in `OverviewTab` and `CardModal`.
+  - [x] Implement safe `execFile("git", ...)` wrapper (no shell interpreter) scoped to `board.workspacePath`.
+  - [x] Link branches, recent commits, and modified files to `Task` cards and `AgentRun` records.
+  - [x] Surface Git branch/status summary in `OverviewTab` and `CardModal`.
 - **Validation:**
-  - [ ] Unit tests with temporary git repos verifying safe arg-array execution and no shell injection.
+  - [x] Unit tests with temporary git repos verifying safe arg-array execution and no shell injection.
 
 ---
 

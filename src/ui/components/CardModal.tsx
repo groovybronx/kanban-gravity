@@ -11,11 +11,13 @@ import type {
   Card,
   CardPriority,
   ChecklistItem,
+  GitWorkspaceStatus,
   Message,
   PendingInstructionStatus,
   TaskStatus,
 } from "../../shared/types.js";
 import type {
+  LinkGitToCardInput,
   RequestRunChangesInput,
   SendConversationMessageInput,
   UpdateCardInput,
@@ -80,6 +82,8 @@ export interface CardModalProps {
   ) => Promise<unknown>;
   onApproveAgentRun: (runId: string) => Promise<unknown>;
   onRequestAgentRunChanges: (input: RequestRunChangesInput) => Promise<unknown>;
+  gitStatus?: GitWorkspaceStatus | null;
+  onLinkGit?: (input: LinkGitToCardInput) => Promise<unknown>;
   onRunAction: (card: Card) => void;
   onOpenLinkedFile: (filePath: string) => void;
 }
@@ -102,6 +106,8 @@ export function CardModal({
   onRetryInstruction,
   onApproveAgentRun,
   onRequestAgentRunChanges,
+  gitStatus,
+  onLinkGit,
   onRunAction,
   onOpenLinkedFile,
 }: CardModalProps) {
@@ -117,6 +123,7 @@ export function CardModal({
   const [newFileText, setNewFileText] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [linkTargetId, setLinkTargetId] = useState("");
+  const [selectedCommitSha, setSelectedCommitSha] = useState("");
   const [chatText, setChatText] = useState("");
   const [changesRunId, setChangesRunId] = useState<string | null>(null);
   const [changesFeedback, setChangesFeedback] = useState("");
@@ -142,6 +149,10 @@ export function CardModal({
     card.blocked,
     card.blockerReason,
   ]);
+
+  useEffect(() => {
+    setSelectedCommitSha("");
+  }, [card.id]);
 
   const sortedColumns = [...board.columns].sort((a, b) => a.order - b.order);
   const column =
@@ -607,6 +618,177 @@ export function CardModal({
             </div>
           </div>
 
+          {/* Git Context (Branch, Commits & Modified Files) */}
+          {card.type === "task" && (
+            <div className="kg-section">
+              <div className="kg-section-head">
+                <span className="kg-label">
+                  Git context ({card.gitCommits.length} commit
+                  {card.gitCommits.length === 1 ? "" : "s"})
+                </span>
+                {onLinkGit && gitStatus?.available && (
+                  <div className="kg-card-moves">
+                    {gitStatus.branch &&
+                      gitStatus.branch !== "HEAD (detached)" &&
+                      card.gitBranch !== gitStatus.branch && (
+                        <button
+                          type="button"
+                          className="kg-btn kg-btn-sm"
+                          disabled={isMutating}
+                          onClick={() =>
+                            void onLinkGit({
+                              cardId: card.id,
+                              linkCurrentBranch: true,
+                              expectedBranch: gitStatus.branch,
+                              expectedWorkspacePath: gitStatus.workspacePath,
+                            })
+                          }
+                        >
+                          🌿 Link {gitStatus.branch}
+                        </button>
+                      )}
+                    {gitStatus.modifiedFiles.some(
+                      (mod) => !card.linkedFiles.includes(mod.path),
+                    ) && (
+                      <button
+                        type="button"
+                        className="kg-btn kg-btn-sm"
+                        disabled={isMutating}
+                        onClick={() =>
+                          void onLinkGit({
+                            cardId: card.id,
+                            linkModifiedFiles: true,
+                          })
+                        }
+                      >
+                        + Modified files (
+                        {
+                          gitStatus.modifiedFiles.filter(
+                            (mod) => !card.linkedFiles.includes(mod.path),
+                          ).length
+                        }
+                        )
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {card.gitBranch ? (
+                <div className="kg-card-badges">
+                  <span className="chip chip-cyan chip-mono">
+                    🌿 {card.gitBranch}
+                    {onLinkGit && (
+                      <button
+                        type="button"
+                        className="kg-chip-remove"
+                        disabled={isMutating}
+                        onClick={() =>
+                          void onLinkGit({
+                            cardId: card.id,
+                            branch: null,
+                          })
+                        }
+                        aria-label={`Unlink branch ${card.gitBranch}`}
+                        title="Unlink branch"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <span className="kg-section-meta">
+                  No Git branch linked to this task yet.
+                </span>
+              )}
+
+              {card.gitCommits.length > 0 && (
+                <div className="kg-list">
+                  {card.gitCommits.map((commit) => (
+                    <div key={commit.sha} className="kg-git-commit-row">
+                      <span className="kg-git-commit-main">
+                        <span className="chip chip-mono chip-slate">
+                          {commit.shortSha}
+                        </span>
+                        <span className="kg-git-subject">{commit.subject}</span>
+                      </span>
+                      <span className="kg-git-commit-meta">
+                        <span className="kg-section-meta">
+                          {commit.author ? `${commit.author} · ` : ""}
+                          {formatRelativeTime(commit.committedAt)}
+                        </span>
+                        {onLinkGit && (
+                          <button
+                            type="button"
+                            className="kg-chip-remove"
+                            disabled={isMutating}
+                            onClick={() =>
+                              void onLinkGit({
+                                cardId: card.id,
+                                removeCommitShas: [commit.sha],
+                              })
+                            }
+                            aria-label={`Unlink commit ${commit.shortSha}`}
+                            title="Unlink commit"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {onLinkGit &&
+                gitStatus?.available &&
+                gitStatus.recentCommits.some(
+                  (c) =>
+                    !card.gitCommits.some((linked) => linked.sha === c.sha),
+                ) && (
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <select
+                      className="kg-form-select"
+                      aria-label="Select commit to link"
+                      value={selectedCommitSha}
+                      onChange={(e) => setSelectedCommitSha(e.target.value)}
+                    >
+                      <option value="">Link recent commit…</option>
+                      {gitStatus.recentCommits
+                        .filter(
+                          (c) =>
+                            !card.gitCommits.some(
+                              (linked) => linked.sha === c.sha,
+                            ),
+                        )
+                        .map((commit) => (
+                          <option key={commit.sha} value={commit.sha}>
+                            {commit.shortSha} — {commit.subject}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="kg-btn kg-btn-sm"
+                      disabled={isMutating || !selectedCommitSha}
+                      onClick={() => {
+                        if (!selectedCommitSha) return;
+                        const sha = selectedCommitSha;
+                        setSelectedCommitSha("");
+                        void onLinkGit({
+                          cardId: card.id,
+                          commitShas: [sha],
+                        });
+                      }}
+                    >
+                      Link commit
+                    </button>
+                  </div>
+                )}
+            </div>
+          )}
+
           {/* Linked ideas / notes / tasks */}
           <div className="kg-section">
             <span className="kg-label">
@@ -692,6 +874,16 @@ export function CardModal({
                             <span className="chip chip-mono chip-slate">
                               {run.id}
                             </span>
+                            {run.gitBranch && (
+                              <span className="chip chip-cyan chip-mono">
+                                🌿 {run.gitBranch}
+                              </span>
+                            )}
+                            {run.gitCommitSha && (
+                              <span className="chip chip-slate chip-mono">
+                                {run.gitCommitSha.slice(0, 7)}
+                              </span>
+                            )}
                             <span className="kg-section-meta">
                               Started {formatRelativeTime(run.startedAt)}
                               {run.completedAt

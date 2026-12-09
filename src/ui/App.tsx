@@ -543,6 +543,8 @@ export function App() {
               onRetryInstruction={kanban.retryInstruction}
               onApproveAgentRun={kanban.approveAgentRun}
               onRequestAgentRunChanges={kanban.requestAgentRunChanges}
+              gitStatus={kanban.gitStatus}
+              onLinkGit={kanban.linkGitToCard}
               onRunAction={(card) =>
                 void kanban.runColumnAction(
                   card,

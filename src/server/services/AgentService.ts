@@ -8,6 +8,7 @@ import type {
 import type { StoreRepository } from "../repositories/StoreRepository.js";
 import { KanbanStoreError } from "../store.js";
 import type { ActivityService } from "./ActivityService.js";
+import { type GitService, isDetachedHeadBranch } from "./GitService.js";
 import {
   advanceTaskStageInBoard,
   type StageTransitionResult,
@@ -20,6 +21,8 @@ export interface StartAgentRunInput {
   conversationId?: string | null;
   summary?: string;
   autoAdvance?: boolean;
+  gitBranch?: string | null;
+  gitCommitSha?: string | null;
 }
 
 export interface UpdateAgentRunInput {
@@ -29,6 +32,8 @@ export interface UpdateAgentRunInput {
   summary?: string;
   touchedFiles?: string[];
   error?: string | null;
+  gitBranch?: string | null;
+  gitCommitSha?: string | null;
 }
 
 export interface CompleteAgentRunInput {
@@ -40,6 +45,8 @@ export interface CompleteAgentRunInput {
   error?: string | null;
   touchedFiles?: string[];
   autoAdvance?: boolean;
+  gitBranch?: string | null;
+  gitCommitSha?: string | null;
 }
 
 export interface ReportBlockerInput {
@@ -94,13 +101,106 @@ function syncTouchedFilesToCard(
   }
 }
 
+const MAX_RUN_BRANCH_LENGTH = 200;
+const MAX_RUN_SHA_LENGTH = 64;
+
+function normalizeBranchForRun(
+  branch: string | null | undefined,
+): string | null {
+  const trimmed = branch?.trim() || "";
+  if (
+    !trimmed ||
+    isDetachedHeadBranch(trimmed) ||
+    trimmed.length > MAX_RUN_BRANCH_LENGTH
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+function normalizeShaForRun(sha: string | null | undefined): string | null {
+  const trimmed = sha?.trim() || "";
+  if (!trimmed || trimmed.length > MAX_RUN_SHA_LENGTH) {
+    return null;
+  }
+  return trimmed;
+}
+
+function syncGitBranchToCard(board: Board, run: AgentRun, now: string): void {
+  if (!run.gitBranch || isDetachedHeadBranch(run.gitBranch)) {
+    return;
+  }
+  const card = board.cards.find((c) => c.id === run.taskId);
+  if (!card || card.archivedAt !== null || card.gitBranch !== null) {
+    return;
+  }
+  card.gitBranch = run.gitBranch;
+  card.updatedAt = now;
+}
+
 export class AgentService {
   private readonly repo: StoreRepository;
   private readonly activity: ActivityService;
+  private readonly gitService?: GitService;
 
-  constructor(repo: StoreRepository, activity: ActivityService) {
+  constructor(
+    repo: StoreRepository,
+    activity: ActivityService,
+    gitService?: GitService,
+  ) {
     this.repo = repo;
     this.activity = activity;
+    this.gitService = gitService;
+  }
+
+  private async resolveGitHead(
+    boardId: string | undefined,
+    explicitBranch: string | null | undefined,
+    explicitSha: string | null | undefined,
+  ): Promise<{
+    gitBranch: string | null;
+    gitCommitSha: string | null;
+    inspectedBoardId: string | null;
+    inspectedWorkspacePath: string | null;
+  }> {
+    if (
+      !this.gitService ||
+      (explicitBranch !== undefined && explicitSha !== undefined)
+    ) {
+      return {
+        gitBranch: normalizeBranchForRun(explicitBranch),
+        gitCommitSha: normalizeShaForRun(explicitSha),
+        inspectedBoardId: null,
+        inspectedWorkspacePath: null,
+      };
+    }
+
+    try {
+      const data = await this.repo.read();
+      const board = this.repo.resolveBoard(data, boardId);
+      const head = await this.gitService.getHeadContextForPath(
+        board.workspacePath,
+      );
+      return {
+        gitBranch:
+          explicitBranch !== undefined
+            ? normalizeBranchForRun(explicitBranch)
+            : normalizeBranchForRun(head.branch),
+        gitCommitSha:
+          explicitSha !== undefined
+            ? normalizeShaForRun(explicitSha)
+            : normalizeShaForRun(head.headSha),
+        inspectedBoardId: board.id,
+        inspectedWorkspacePath: board.workspacePath,
+      };
+    } catch {
+      return {
+        gitBranch: normalizeBranchForRun(explicitBranch),
+        gitCommitSha: normalizeShaForRun(explicitSha),
+        inspectedBoardId: null,
+        inspectedWorkspacePath: null,
+      };
+    }
   }
 
   public async startRun(input: StartAgentRunInput): Promise<AgentRun> {
@@ -111,6 +211,12 @@ export class AgentService {
   public async startRunWithTransition(
     input: StartAgentRunInput,
   ): Promise<{ run: AgentRun; stageTransition: StageTransitionResult }> {
+    const gitHead = await this.resolveGitHead(
+      input.boardId,
+      input.gitBranch,
+      input.gitCommitSha,
+    );
+
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const task = board.cards.find((c) => c.id === input.taskId);
@@ -134,6 +240,11 @@ export class AgentService {
       }
 
       const now = new Date().toISOString();
+      const workspaceStillMatches =
+        gitHead.inspectedBoardId === null ||
+        (board.id === gitHead.inspectedBoardId &&
+          board.workspacePath === gitHead.inspectedWorkspacePath);
+
       const run: AgentRun = {
         id: `run-${crypto.randomBytes(6).toString("hex")}`,
         projectId: board.id,
@@ -147,8 +258,22 @@ export class AgentService {
         error: null,
         blockerReason: null,
         touchedFiles: [],
+        gitBranch:
+          input.gitBranch !== undefined
+            ? normalizeBranchForRun(input.gitBranch)
+            : workspaceStillMatches
+              ? gitHead.gitBranch
+              : null,
+        gitCommitSha:
+          input.gitCommitSha !== undefined
+            ? normalizeShaForRun(input.gitCommitSha)
+            : workspaceStillMatches
+              ? gitHead.gitCommitSha
+              : null,
         conversationId: input.conversationId?.trim() || null,
       };
+
+      syncGitBranchToCard(board, run, now);
 
       board.agentRuns.unshift(run);
       if (board.agentRuns.length > 500) {
@@ -230,8 +355,15 @@ export class AgentService {
       if (input.error !== undefined) {
         run.error = input.error;
       }
+      if (input.gitBranch !== undefined) {
+        run.gitBranch = normalizeBranchForRun(input.gitBranch);
+      }
+      if (input.gitCommitSha !== undefined) {
+        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
+      }
 
       syncTouchedFilesToCard(board, run, now);
+      syncGitBranchToCard(board, run, now);
       board.updatedAt = now;
       return run;
     });
@@ -245,6 +377,12 @@ export class AgentService {
   public async completeRunWithTransition(
     input: CompleteAgentRunInput,
   ): Promise<{ run: AgentRun; stageTransition: StageTransitionResult }> {
+    const gitHead = await this.resolveGitHead(
+      input.boardId,
+      input.gitBranch,
+      input.gitCommitSha,
+    );
+
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const run = board.agentRuns.find((r) => r.id === input.runId);
@@ -281,8 +419,35 @@ export class AgentService {
           .map((f) => f.trim())
           .filter(Boolean);
       }
+      const workspaceStillMatches =
+        gitHead.inspectedBoardId === null ||
+        (board.id === gitHead.inspectedBoardId &&
+          board.workspacePath === gitHead.inspectedWorkspacePath);
+
+      if (input.gitBranch !== undefined && input.gitCommitSha !== undefined) {
+        run.gitBranch = normalizeBranchForRun(input.gitBranch);
+        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
+      } else if (input.gitBranch !== undefined) {
+        run.gitBranch = normalizeBranchForRun(input.gitBranch);
+        if (workspaceStillMatches && gitHead.gitCommitSha) {
+          run.gitCommitSha = gitHead.gitCommitSha;
+        }
+      } else if (input.gitCommitSha !== undefined) {
+        run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
+        if (workspaceStillMatches && gitHead.gitBranch !== undefined) {
+          run.gitBranch = gitHead.gitBranch;
+        }
+      } else if (
+        workspaceStillMatches &&
+        (gitHead.gitBranch !== null || gitHead.gitCommitSha !== null)
+      ) {
+        // Keep completion branch and SHA from the same checkout snapshot.
+        run.gitBranch = gitHead.gitBranch;
+        run.gitCommitSha = gitHead.gitCommitSha;
+      }
 
       syncTouchedFilesToCard(board, run, now);
+      syncGitBranchToCard(board, run, now);
       board.updatedAt = now;
 
       this.activity.appendEvent(
@@ -443,6 +608,8 @@ export class AgentService {
           error: null,
           blockerReason: reason,
           touchedFiles: [],
+          gitBranch: null,
+          gitCommitSha: null,
           conversationId: null,
         };
         board.agentRuns.unshift(run);
