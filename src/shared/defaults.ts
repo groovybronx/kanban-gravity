@@ -20,7 +20,7 @@ export function createDefaultColumns(): Column[] {
         label: "Refine Idea",
         target: "current",
         promptTemplate:
-          'Refine the Kanban idea {{card.id}} — "{{card.title}}".\n\nDescription:\n{{card.description}}\n\nClarify scope, assumptions, edge cases, and concrete acceptance criteria. Once refined, offer to update the card and move it to Plan.',
+          'Refine the Kanban idea {{card.id}} — "{{card.title}}" (Run: {{runId}}).\n\nDescription:\n{{card.description}}\n\nCall `project_get_context` for {{card.id}}, clarify scope, assumptions, edge cases, and concrete acceptance criteria. Once refined, offer to update the card via `kanban_update_card` and move it to Plan.',
       },
     },
     {
@@ -34,7 +34,7 @@ export function createDefaultColumns(): Column[] {
         label: "Draft Plan",
         target: "current",
         promptTemplate:
-          'Draft a structured implementation plan for {{card.id}} — "{{card.title}}" (Board: {{board.name}}, Workspace: {{board.workspacePath}}).\n\nContext:\n{{card.description}}\n\nNotes:\n{{card.notes}}\n\nBreak down files to touch, risks, and verification steps.\n\nPersist and link the plan:\n1. If a workspace is linked, save the plan to `docs/plans/YYYY-MM-DD_NN-<card-slug>-plan.md` (increment `NN` if a file for today already exists). If no workspace is linked, create a linked note (`kanban_create_card` with `type: "note"` + `card_link`).\n2. Call `card_get` first to read existing `linkedFiles` and `checklist`, then append the plan path to `linkedFiles` via `kanban_update_card` (omit `checklist`, `description`, and `notes` so existing items are never overwritten) and record a summary with `conversation_add_message`.\n\nOnce approved, move the card to Develop (or start an agent run to advance it automatically).',
+          'Draft a structured implementation plan for {{card.id}} — "{{card.title}}" (Board: {{board.name}}, Workspace: {{board.workspacePath}}, Run: {{runId}}).\n\nContext:\n{{card.description}}\n\nNotes:\n{{card.notes}}\n\nBreak down files to touch, risks, and verification steps.\n\nPersist and link the plan:\n1. If a workspace is linked, save the plan to `docs/plans/YYYY-MM-DD_NN-<card-slug>-plan.md` (increment `NN` if a file for today already exists). If no workspace is linked, create a linked note (`kanban_create_card` with `type: "note"` + `card_link`).\n2. Call `card_get` first to read existing `linkedFiles` and `checklist`, then append the plan path to `linkedFiles` via `kanban_update_card` (omit `checklist`, `description`, and `notes` so existing items are never overwritten) and record a summary with `conversation_add_message`.\n\nOnce approved, move the card to Develop (or call `agent_start_run` with `runId` to advance it automatically).',
       },
     },
     {
@@ -48,7 +48,7 @@ export function createDefaultColumns(): Column[] {
         label: "Implement",
         target: "current",
         promptTemplate:
-          'Implement {{card.id}} — "{{card.title}}".\n\nRequirements:\n{{card.description}}\n\nNotes & linked files:\n{{card.notes}}\n{{card.linkedFiles}}\n\nStart an agent run (`agent_start_run`), write clean, strictly typed code with unit tests, and complete the run (`agent_complete_run`) so the card advances to Test.',
+          'Implement {{card.id}} — "{{card.title}}" (Run: {{runId}}).\n\nRequirements:\n{{card.description}}\n\nNotes & linked files:\n{{card.notes}}\n{{card.linkedFiles}}\n\nAutonomous protocol:\n1. Call `project_get_context` + `instruction_get_pending`.\n2. Call `agent_start_run` (pass `runId` if provided) and `git_link_card` if on a feature branch.\n3. Implement clean, strictly typed code with unit tests; update progress via `agent_update_run` and propose architectural choices via `knowledge_propose_decision` (kept `proposed` for human review).\n4. Complete the run via `agent_complete_run` (`status: "awaiting_review"`) so the card advances to Test.',
       },
     },
     {
@@ -62,7 +62,7 @@ export function createDefaultColumns(): Column[] {
         label: "Run & Fix Tests",
         target: "current",
         promptTemplate:
-          'Run the test suite and typechecks for {{card.id}} — "{{card.title}}" in {{board.workspacePath}}. Diagnose and fix any failures, summarize verification evidence, and move the card to UAT when all checks pass.',
+          'Run the test suite and typechecks for {{card.id}} — "{{card.title}}" in {{board.workspacePath}} (Run: {{runId}}). Diagnose and fix any failures, update checklist/touchedFiles via `agent_update_run` / `kanban_update_card`, summarize verification evidence, and move the card to UAT when all checks pass.',
       },
     },
     {
@@ -76,7 +76,7 @@ export function createDefaultColumns(): Column[] {
         label: "UAT Checklist",
         target: "current",
         promptTemplate:
-          'Prepare a User Acceptance Testing (UAT) checklist for {{card.id}} — "{{card.title}}". Verify edge cases, UX polish, error handling, and acceptance criteria, then offer to move the card to Deploy.',
+          'Prepare a User Acceptance Testing (UAT) checklist for {{card.id}} — "{{card.title}}" (Run: {{runId}}). Verify edge cases, UX polish, error handling, and acceptance criteria, then offer to move the card to Deploy.',
       },
     },
     {
@@ -90,7 +90,7 @@ export function createDefaultColumns(): Column[] {
         label: "Prepare Release",
         target: "current",
         promptTemplate:
-          'Prepare deployment/release for {{card.id}} — "{{card.title}}". Run final build verification, draft concise release notes or a PR description, and list any rollout checks. Wait for user confirmation before moving to Complete.',
+          'Prepare deployment/release for {{card.id}} — "{{card.title}}" (Run: {{runId}}). Run final build verification, draft concise release notes or a PR description, and list any rollout checks. Wait for explicit human confirmation before moving to Complete.',
       },
     },
     {
@@ -104,7 +104,7 @@ export function createDefaultColumns(): Column[] {
         label: "Retro & Handoff",
         target: "current",
         promptTemplate:
-          'Summarize the completed work for {{card.id}} — "{{card.title}}", capture key lessons learned, and confirm documentation is synced.',
+          'Summarize the completed work for {{card.id}} — "{{card.title}}" (Run: {{runId}}), capture key lessons learned, acknowledge any remaining instructions (`instruction_acknowledge`), and confirm documentation is synced.',
       },
     },
   ];

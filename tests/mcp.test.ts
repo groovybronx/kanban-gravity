@@ -850,4 +850,79 @@ describe("Kanban Gravity MCP Server", () => {
     expect(knowledgeText).toContain("## Decisions");
     expect(knowledgeText).toContain("Use Markdown sections in MCP text");
   });
+
+  it("exposes McpServer initialization instructions, git_get_status text, and queued AgentRun deduplication (DDD-49)", async () => {
+    const instructions = client.getInstructions();
+    expect(instructions).toBeTruthy();
+    expect(instructions).toContain("project_get_context");
+    expect(instructions).toContain("agent_start_run");
+    expect(instructions).toContain("knowledge_propose_decision");
+
+    const gitRes = await client.callTool({
+      name: "git_get_status",
+      arguments: {},
+    });
+    expect(gitRes.isError).not.toBe(true);
+    expect((gitRes.content[0] as { text: string }).text).toContain(
+      "Git unavailable:",
+    );
+    expect((gitRes.structuredContent as { available: boolean }).available).toBe(
+      false,
+    );
+
+    const queuedRes = await client.callTool({
+      name: "agent_start_run",
+      arguments: {
+        taskId: "KBG-01",
+        status: "queued",
+        autoAdvance: false,
+        summary: "Plan: Draft Plan",
+      },
+    });
+    expect(queuedRes.isError).not.toBe(true);
+    const queuedRun = (
+      queuedRes.structuredContent as { run: { id: string; status: string } }
+    ).run;
+    expect(queuedRun.status).toBe("queued");
+
+    const promotedRes = await client.callTool({
+      name: "agent_start_run",
+      arguments: {
+        taskId: "KBG-01",
+        runId: queuedRun.id,
+        summary: "Implementing KBG-01",
+      },
+    });
+    expect(promotedRes.isError).not.toBe(true);
+    const promotedRun = (
+      promotedRes.structuredContent as { run: { id: string; status: string } }
+    ).run;
+    expect(promotedRun.id).toBe(queuedRun.id);
+    expect(promotedRun.status).toBe("running");
+
+    const completedRes = await client.callTool({
+      name: "agent_complete_run",
+      arguments: {
+        runId: queuedRun.id,
+        summary: "Ready for review",
+      },
+    });
+    expect(completedRes.isError).not.toBe(true);
+
+    const cancelledRes = await client.callTool({
+      name: "agent_complete_run",
+      arguments: {
+        runId: queuedRun.id,
+        status: "failed",
+        summary: "Cancelled from Overview",
+        error: "Cancelled from Overview",
+        autoAdvance: false,
+      },
+    });
+    expect(cancelledRes.isError).not.toBe(true);
+    expect(
+      (cancelledRes.structuredContent as { run: { status: string } }).run
+        .status,
+    ).toBe("failed");
+  });
 });

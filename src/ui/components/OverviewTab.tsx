@@ -15,6 +15,8 @@ export interface OverviewTabProps {
   onSelectCard: (cardId: string) => void;
   onOpenBoard: () => void;
   onOpenIdeas: () => void;
+  onApproveRun?: (runId: string) => void;
+  onFailRun?: (runId: string, reason?: string) => void;
 }
 
 const TASK_STATUS_ORDER: ReadonlyArray<{
@@ -51,11 +53,26 @@ function describeEvent(event: ActivityEvent): string {
   return `${event.eventType}${target}${suffix}`;
 }
 
+const STALE_RUN_AGE_MS = 30 * 60 * 1000;
+
+function isStaleRun(run: AgentRun): boolean {
+  if (run.status !== "queued" && run.status !== "running") {
+    return false;
+  }
+  const startedMs = Date.parse(run.startedAt);
+  if (Number.isNaN(startedMs)) {
+    return false;
+  }
+  return Date.now() - startedMs > STALE_RUN_AGE_MS;
+}
+
 export function OverviewTab({
   board,
   onSelectCard,
   onOpenBoard,
   onOpenIdeas,
+  onApproveRun,
+  onFailRun,
 }: OverviewTabProps) {
   const tasks = board.cards.filter(
     (c) => c.type === "task" && c.archivedAt === null,
@@ -68,6 +85,10 @@ export function OverviewTab({
   const activeRuns = board.agentRuns
     .filter((r) => ACTIVE_RUN_STATUSES.includes(r.status))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const activeRunTaskIds = new Set(activeRuns.map((r) => r.taskId));
+  const inProgressWithoutRun = tasks.filter(
+    (c) => c.taskStatus === "in_progress" && !activeRunTaskIds.has(c.id),
+  );
   const blockedRuns = getActiveBlockedRuns(board);
 
   const recentNotes = board.cards
@@ -135,15 +156,22 @@ export function OverviewTab({
 
       <div className="kg-overview-grid">
         <div className="kg-glass kg-overview-panel">
-          <strong>Active agent runs ({activeRuns.length})</strong>
-          {activeRuns.length === 0 ? (
+          <strong>
+            Active agent runs ({activeRuns.length}
+            {inProgressWithoutRun.length > 0
+              ? ` · ${inProgressWithoutRun.length} untracked`
+              : ""}
+            )
+          </strong>
+          {activeRuns.length === 0 && inProgressWithoutRun.length === 0 ? (
             <p className="kg-muted">No agent run in progress.</p>
           ) : (
             <ul className="kg-list">
               {activeRuns.map((run) => {
                 const taskExists = board.cards.some((c) => c.id === run.taskId);
+                const stale = isStaleRun(run);
                 return (
-                  <li key={run.id}>
+                  <li key={run.id} className="kg-list-row">
                     <button
                       type="button"
                       className="kg-list-item"
@@ -154,13 +182,56 @@ export function OverviewTab({
                         {run.taskId}
                       </span>
                       <span>{RUN_STATUS_LABELS[run.status]}</span>
+                      {stale && <span className="chip chip-amber">Stale</span>}
                       <span className="kg-muted">
                         {run.summary || formatRelativeTime(run.startedAt)}
                       </span>
                     </button>
+                    {(onApproveRun || onFailRun) && (
+                      <div className="kg-card-moves">
+                        {run.status === "awaiting_review" && onApproveRun && (
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-xs"
+                            onClick={() => onApproveRun(run.id)}
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {onFailRun && (
+                          <button
+                            type="button"
+                            className="kg-btn kg-btn-xs kg-btn-ghost"
+                            onClick={() =>
+                              onFailRun(
+                                run.id,
+                                stale
+                                  ? "Closed stale run from Overview"
+                                  : "Cancelled from Overview",
+                              )
+                            }
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}
+              {inProgressWithoutRun.map((card) => (
+                <li key={`untracked-${card.id}`}>
+                  <button
+                    type="button"
+                    className="kg-list-item"
+                    onClick={() => onSelectCard(card.id)}
+                  >
+                    <span className="chip chip-blue chip-mono">{card.id}</span>
+                    <span className="chip chip-amber">No active run</span>
+                    <span className="kg-muted">{card.title}</span>
+                  </button>
+                </li>
+              ))}
             </ul>
           )}
         </div>

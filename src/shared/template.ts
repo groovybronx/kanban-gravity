@@ -14,6 +14,7 @@ export interface PromptTemplateContext {
     | "linkedFiles"
     | "checklist"
   >;
+  runId?: string | null;
 }
 
 const PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
@@ -50,6 +51,7 @@ export function renderActionTemplate(
       context.board.description.trim() || "(no board description)",
     "board.workspacePath":
       context.board.workspacePath ?? "(not linked to a workspace)",
+    runId: context.runId?.trim() || "(none)",
   };
 
   return template.replace(PLACEHOLDER_PATTERN, (match, key: string) => {

@@ -17,6 +17,8 @@ import {
 export interface StartAgentRunInput {
   boardId?: string;
   taskId: string;
+  runId?: string;
+  status?: "queued" | "running";
   agentSessionId?: string | null;
   conversationId?: string | null;
   summary?: string;
@@ -240,36 +242,127 @@ export class AgentService {
       }
 
       const now = new Date().toISOString();
+      const targetStatus = input.status ?? "running";
       const workspaceStillMatches =
         gitHead.inspectedBoardId === null ||
         (board.id === gitHead.inspectedBoardId &&
           board.workspacePath === gitHead.inspectedWorkspacePath);
+
+      const resolvedBranch =
+        input.gitBranch !== undefined
+          ? normalizeBranchForRun(input.gitBranch)
+          : workspaceStillMatches
+            ? gitHead.gitBranch
+            : null;
+      const resolvedSha =
+        input.gitCommitSha !== undefined
+          ? normalizeShaForRun(input.gitCommitSha)
+          : workspaceStillMatches
+            ? gitHead.gitCommitSha
+            : null;
+
+      // Deduplicate: reuse/promote a matching runId or an existing queued/running run for this task.
+      let existingRun: AgentRun | undefined;
+      if (input.runId) {
+        const byId = board.agentRuns.find((r) => r.id === input.runId);
+        if (!byId) {
+          throw new KanbanStoreError(
+            "AGENT_RUN_NOT_FOUND",
+            `AgentRun "${input.runId}" not found.`,
+          );
+        }
+        if (byId.taskId !== task.id) {
+          throw new KanbanStoreError(
+            "INVALID_STATE",
+            `AgentRun "${byId.id}" belongs to task "${byId.taskId}", not "${task.id}".`,
+          );
+        }
+        if (byId.status !== "queued" && byId.status !== "running") {
+          throw new KanbanStoreError(
+            "INVALID_STATE",
+            `AgentRun "${byId.id}" cannot be started from status "${byId.status}".`,
+          );
+        }
+        existingRun = byId;
+      } else {
+        existingRun = board.agentRuns.find(
+          (r) => r.taskId === task.id && r.status === "queued",
+        );
+      }
+
+      if (existingRun) {
+        const wasQueued = existingRun.status === "queued";
+        if (targetStatus === "running") {
+          existingRun.status = "running";
+        }
+        if (input.summary?.trim()) {
+          existingRun.summary = input.summary.trim();
+        }
+        if (input.agentSessionId !== undefined) {
+          existingRun.agentSessionId = input.agentSessionId?.trim() || null;
+        }
+        if (input.conversationId !== undefined) {
+          existingRun.conversationId = input.conversationId?.trim() || null;
+        }
+        if (resolvedBranch) {
+          existingRun.gitBranch = resolvedBranch;
+        }
+        if (resolvedSha) {
+          existingRun.gitCommitSha = resolvedSha;
+        }
+        syncGitBranchToCard(board, existingRun, now);
+        board.updatedAt = now;
+
+        if (wasQueued && existingRun.status === "running") {
+          this.activity.appendEvent(
+            board,
+            {
+              cardId: task.id,
+              eventType: "AgentRunStarted",
+              actor: existingRun.agentSessionId ?? "agent",
+              payload: { runId: existingRun.id, status: existingRun.status },
+            },
+            now,
+          );
+        }
+
+        const shouldSkipAdvance =
+          input.autoAdvance === false || existingRun.status === "queued";
+        const stageTransition: StageTransitionResult = shouldSkipAdvance
+          ? {
+              moved: false,
+              fromColumnId: task.columnId,
+              toColumnId: task.columnId,
+              taskStatus: task.taskStatus,
+              skippedReason: "opted_out",
+            }
+          : advanceTaskStageInBoard(board, task, "develop", {
+              actor: "agent",
+              now,
+            });
+
+        return { run: existingRun, stageTransition };
+      }
 
       const run: AgentRun = {
         id: `run-${crypto.randomBytes(6).toString("hex")}`,
         projectId: board.id,
         taskId: task.id,
         agentSessionId: input.agentSessionId?.trim() || null,
-        status: "running",
+        status: targetStatus,
         startedAt: now,
         completedAt: null,
-        summary: input.summary?.trim() || `Started execution for ${task.id}`,
+        summary:
+          input.summary?.trim() ||
+          (targetStatus === "queued"
+            ? `Queued execution for ${task.id}`
+            : `Started execution for ${task.id}`),
         result: null,
         error: null,
         blockerReason: null,
         touchedFiles: [],
-        gitBranch:
-          input.gitBranch !== undefined
-            ? normalizeBranchForRun(input.gitBranch)
-            : workspaceStillMatches
-              ? gitHead.gitBranch
-              : null,
-        gitCommitSha:
-          input.gitCommitSha !== undefined
-            ? normalizeShaForRun(input.gitCommitSha)
-            : workspaceStillMatches
-              ? gitHead.gitCommitSha
-              : null,
+        gitBranch: resolvedBranch,
+        gitCommitSha: resolvedSha,
         conversationId: input.conversationId?.trim() || null,
       };
 
@@ -299,19 +392,20 @@ export class AgentService {
         now,
       );
 
-      const stageTransition: StageTransitionResult =
-        input.autoAdvance === false
-          ? {
-              moved: false,
-              fromColumnId: task.columnId,
-              toColumnId: task.columnId,
-              taskStatus: task.taskStatus,
-              skippedReason: "opted_out",
-            }
-          : advanceTaskStageInBoard(board, task, "develop", {
-              actor: "agent",
-              now,
-            });
+      const shouldSkipAdvance =
+        input.autoAdvance === false || run.status === "queued";
+      const stageTransition: StageTransitionResult = shouldSkipAdvance
+        ? {
+            moved: false,
+            fromColumnId: task.columnId,
+            toColumnId: task.columnId,
+            taskStatus: task.taskStatus,
+            skippedReason: "opted_out",
+          }
+        : advanceTaskStageInBoard(board, task, "develop", {
+            actor: "agent",
+            now,
+          });
 
       return { run, stageTransition };
     });
@@ -392,10 +486,11 @@ export class AgentService {
           `AgentRun "${input.runId}" not found.`,
         );
       }
+      const targetStatus = input.status ?? "awaiting_review";
       if (
-        run.status === "awaiting_review" ||
         run.status === "approved" ||
-        run.status === "failed"
+        run.status === "failed" ||
+        (run.status === "awaiting_review" && targetStatus !== "failed")
       ) {
         throw new KanbanStoreError(
           "INVALID_STATE",
@@ -404,7 +499,6 @@ export class AgentService {
       }
 
       const now = new Date().toISOString();
-      const targetStatus = input.status ?? "awaiting_review";
       run.status = targetStatus;
       run.completedAt = now;
       run.summary = input.summary.trim() || run.summary;

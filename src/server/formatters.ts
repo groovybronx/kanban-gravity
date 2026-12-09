@@ -1,6 +1,7 @@
 import type {
   Card,
   Decision,
+  GitWorkspaceStatus,
   Message,
   PendingInstruction,
 } from "../shared/types.js";
@@ -261,5 +262,52 @@ export function formatPendingInstructionsText(
   if (instructions.length > 0) {
     lines.push("", ...instructions.map(formatInstructionLine));
   }
+  return lines.join("\n");
+}
+
+/**
+ * Format workspace Git status (branch, ahead/behind, bounded modified files,
+ * and recent commits) for MCP text output.
+ */
+export function formatGitStatusText(status: GitWorkspaceStatus): string {
+  if (!status.available) {
+    return `Git unavailable: ${status.error ?? "No Git repository found."}`;
+  }
+
+  const lines = [
+    `Git branch: ${status.branch ?? "(unknown)"} (${status.isDirty ? `${status.modifiedFiles.length} modified` : "clean"})`,
+    `HEAD: ${status.headSha ? status.headSha.slice(0, 8) : "(no commits)"} | ahead ${status.ahead}, behind ${status.behind}`,
+  ];
+
+  if (status.modifiedFiles.length > 0) {
+    const shownFiles = status.modifiedFiles.slice(0, 20);
+    lines.push(
+      "",
+      `Modified files (${status.modifiedFiles.length}):`,
+      ...shownFiles.map((f) => `- [${f.status}] ${f.path}`),
+    );
+    if (status.modifiedFiles.length > shownFiles.length) {
+      lines.push(
+        `… and ${status.modifiedFiles.length - shownFiles.length} more modified file(s).`,
+      );
+    }
+  }
+
+  if (status.recentCommits.length > 0) {
+    const shownCommits = status.recentCommits.slice(0, 10);
+    lines.push(
+      "",
+      `Recent commits (${status.recentCommits.length}):`,
+      ...shownCommits.map(
+        (c) => `- ${c.shortSha} ${truncateText(c.subject, 100)}`,
+      ),
+    );
+    if (status.recentCommits.length > shownCommits.length) {
+      lines.push(
+        `… and ${status.recentCommits.length - shownCommits.length} more commit(s).`,
+      );
+    }
+  }
+
   return lines.join("\n");
 }
