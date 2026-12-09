@@ -11,6 +11,7 @@ import type { ActivityService } from "./ActivityService.js";
 import { type GitService, isDetachedHeadBranch } from "./GitService.js";
 import {
   advanceTaskStageInBoard,
+  advanceTaskToNextStageInBoard,
   type StageTransitionResult,
 } from "./taskStageTransition.js";
 
@@ -689,6 +690,17 @@ export class AgentService {
       if (!run.completedAt) {
         run.completedAt = now;
       }
+
+      const task = board.cards.find((c) => c.id === run.taskId);
+      let stageTransition: StageTransitionResult | undefined;
+      if (task && task.type === "task" && task.archivedAt === null) {
+        stageTransition = advanceTaskToNextStageInBoard(board, task, {
+          actor: "user",
+          now,
+          allowDone: true,
+        });
+      }
+
       board.updatedAt = now;
       this.activity.appendEvent(
         board,
@@ -696,7 +708,19 @@ export class AgentService {
           cardId: run.taskId,
           eventType: "AgentRunApproved",
           actor: "user",
-          payload: { runId: run.id },
+          payload: {
+            runId: run.id,
+            ...(stageTransition
+              ? {
+                  moved: stageTransition.moved,
+                  fromColumnId: stageTransition.fromColumnId,
+                  toColumnId: stageTransition.toColumnId,
+                  ...(stageTransition.skippedReason
+                    ? { skippedReason: stageTransition.skippedReason }
+                    : {}),
+                }
+              : {}),
+          },
         },
         now,
       );

@@ -3,9 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   createDefaultCardFields,
-  createDefaultColumns,
+  createPresetColumns,
   createSeedStore,
   deriveKeyPrefix,
+  inferColumnRole,
   inferTaskStatusFromColumnId,
 } from "../shared/defaults.js";
 import { formatCardId } from "../shared/template.js";
@@ -19,6 +20,7 @@ import {
   KanbanStoreV1Schema,
   type ActionRun,
   type Board,
+  type BoardPreset,
   type BoardSummary,
   type Card,
   type CardPriority,
@@ -48,6 +50,7 @@ export interface CreateBoardInput {
   description?: string;
   workspacePath?: string | null;
   keyPrefix?: string;
+  preset?: BoardPreset;
 }
 
 export interface UpdateBoardInput {
@@ -448,7 +451,7 @@ export class KanbanStore implements StoreRepository {
           : null,
         keyPrefix: prefix,
         nextCardNumber: 1,
-        columns: createDefaultColumns(),
+        columns: createPresetColumns(input.preset),
         cards: [],
         actionHistory: [],
         createdAt: now,
@@ -546,7 +549,11 @@ export class KanbanStore implements StoreRepository {
       }
 
       const validatedColumns = columns.map((col, idx) =>
-        ColumnSchema.parse({ ...col, order: idx }),
+        ColumnSchema.parse({
+          ...col,
+          role: inferColumnRole(col),
+          order: idx,
+        }),
       );
       const uniqueIds = new Set(validatedColumns.map((col) => col.id));
       if (uniqueIds.size !== validatedColumns.length) {

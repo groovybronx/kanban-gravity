@@ -234,6 +234,7 @@ export interface BoardSettingsModalProps {
     description?: string;
     workspacePath?: string | null;
     keyPrefix?: string;
+    preset?: "simple" | "advanced";
   }) => Promise<unknown>;
   onDeleteBoard: (boardId: string) => Promise<unknown>;
 }
@@ -262,6 +263,7 @@ export function BoardSettingsModal({
   const [newDesc, setNewDesc] = useState("");
   const [newWorkspace, setNewWorkspace] = useState("");
   const [newPrefix, setNewPrefix] = useState("");
+  const [newPreset, setNewPreset] = useState<"simple" | "advanced">("advanced");
 
   const handleSaveBoard = async (e: FormEvent) => {
     e.preventDefault();
@@ -283,6 +285,7 @@ export function BoardSettingsModal({
       description: newDesc.trim(),
       workspacePath: newWorkspace.trim() || null,
       keyPrefix: newPrefix.trim() ? newPrefix.trim().toUpperCase() : undefined,
+      preset: newPreset,
     });
     if (res) onClose();
   };
@@ -355,6 +358,25 @@ export function BoardSettingsModal({
                   />
                 </label>
               </div>
+
+              <label className="kg-field">
+                <span className="kg-label">Workflow preset</span>
+                <select
+                  className="kg-form-select"
+                  value={newPreset}
+                  onChange={(e) =>
+                    setNewPreset(e.target.value as "simple" | "advanced")
+                  }
+                >
+                  <option value="advanced">
+                    Advanced (7 stages: Backlog, Plan, Develop, Test, UAT,
+                    Deploy, Complete)
+                  </option>
+                  <option value="simple">
+                    Simple (4 stages: Backlog, In Progress, Review, Done)
+                  </option>
+                </select>
+              </label>
 
               <label className="kg-field">
                 <span className="kg-label">Description</span>
@@ -452,6 +474,25 @@ export function BoardSettingsModal({
                   />
                 </label>
               </div>
+
+              <label className="kg-field">
+                <span className="kg-label">Workflow preset</span>
+                <select
+                  className="kg-form-select"
+                  value={newPreset}
+                  onChange={(e) =>
+                    setNewPreset(e.target.value as "simple" | "advanced")
+                  }
+                >
+                  <option value="advanced">
+                    Advanced (7 stages: Backlog, Plan, Develop, Test, UAT,
+                    Deploy, Complete)
+                  </option>
+                  <option value="simple">
+                    Simple (4 stages: Backlog, In Progress, Review, Done)
+                  </option>
+                </select>
+              </label>
 
               <label className="kg-field">
                 <span className="kg-label">Description</span>

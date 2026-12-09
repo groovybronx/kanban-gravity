@@ -1,8 +1,10 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { inferColumnRole } from "../../shared/defaults.js";
 import type {
   AgentTarget,
   Board,
   Column,
+  ColumnRole,
   StageColor,
 } from "../../shared/types.js";
 import { STAGE_COLOR_KEYS, STAGE_COLORS } from "../theme.js";
@@ -15,8 +17,16 @@ export interface ActionsTabProps {
 
 type ActionKindSelection = "agent_prompt" | "shell_command" | "none";
 
+const COLUMN_ROLES: readonly ColumnRole[] = [
+  "backlog",
+  "active",
+  "review",
+  "done",
+];
+
 interface ColumnDraft {
   title: string;
+  role: ColumnRole;
   color: StageColor;
   wipLimit: string;
   kind: ActionKindSelection;
@@ -30,6 +40,7 @@ interface ColumnDraft {
 function columnToDraft(col: Column): ColumnDraft {
   return {
     title: col.title,
+    role: inferColumnRole(col),
     color: col.color,
     wipLimit: col.wipLimit !== null ? String(col.wipLimit) : "",
     kind: col.action ? col.action.kind : "none",
@@ -63,6 +74,7 @@ export function ActionsTab({
     return found ? columnToDraft(found) : null;
   });
   const [newColTitle, setNewColTitle] = useState("");
+  const [newColRole, setNewColRole] = useState<ColumnRole>("active");
   const [newColColor, setNewColColor] = useState<StageColor>("blue");
   const [confirmDeleteColId, setConfirmDeleteColId] = useState<string | null>(
     null,
@@ -133,6 +145,7 @@ export function ActionsTab({
         ? {
             ...col,
             title: trimmedTitle,
+            role: draft.role,
             color: draft.color,
             order: idx,
             wipLimit,
@@ -190,6 +203,7 @@ export function ActionsTab({
     const nextColumn: Column = {
       id,
       title: trimmed,
+      role: newColRole,
       color: newColColor,
       order: sortedColumns.length,
       wipLimit: null,
@@ -241,6 +255,9 @@ export function ActionsTab({
               <div className="kg-card-top">
                 <div className="kg-card-badges">
                   <span style={{ fontWeight: 600 }}>{col.title}</span>
+                  <span className="chip chip-slate chip-mono">
+                    {inferColumnRole(col)}
+                  </span>
                   <span className="chip chip-slate chip-mono">
                     {cardCount} cards
                   </span>
@@ -326,6 +343,28 @@ export function ActionsTab({
                       />
                     </label>
                     <label className="kg-field">
+                      <span className="kg-label">Column role</span>
+                      <select
+                        className="kg-form-select"
+                        value={draft.role}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            role: e.target.value as ColumnRole,
+                          })
+                        }
+                      >
+                        {COLUMN_ROLES.map((roleKey) => (
+                          <option key={roleKey} value={roleKey}>
+                            {roleKey}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="kg-grid-2">
+                    <label className="kg-field">
                       <span className="kg-label">Accent color</span>
                       <select
                         className="kg-form-select"
@@ -343,6 +382,20 @@ export function ActionsTab({
                           </option>
                         ))}
                       </select>
+                    </label>
+                    <label className="kg-field">
+                      <span className="kg-label">WIP limit (optional)</span>
+                      <input
+                        className="kg-input kg-input-mono"
+                        type="number"
+                        min={1}
+                        max={99}
+                        placeholder="No limit"
+                        value={draft.wipLimit}
+                        onChange={(e) =>
+                          setDraft({ ...draft, wipLimit: e.target.value })
+                        }
+                      />
                     </label>
                   </div>
 
@@ -366,20 +419,7 @@ export function ActionsTab({
                         <option value="none">None</option>
                       </select>
                     </label>
-                    <label className="kg-field">
-                      <span className="kg-label">WIP limit (optional)</span>
-                      <input
-                        className="kg-input kg-input-mono"
-                        type="number"
-                        min={1}
-                        max={99}
-                        placeholder="No limit"
-                        value={draft.wipLimit}
-                        onChange={(e) =>
-                          setDraft({ ...draft, wipLimit: e.target.value })
-                        }
-                      />
-                    </label>
+                    <div />
                   </div>
 
                   {draft.kind !== "none" && (
@@ -538,6 +578,20 @@ export function ActionsTab({
             value={newColTitle}
             onChange={(e) => setNewColTitle(e.target.value)}
           />
+        </label>
+        <label className="kg-field" style={{ flex: "0 0 110px" }}>
+          <span className="kg-label">Role</span>
+          <select
+            className="kg-form-select"
+            value={newColRole}
+            onChange={(e) => setNewColRole(e.target.value as ColumnRole)}
+          >
+            {COLUMN_ROLES.map((roleKey) => (
+              <option key={roleKey} value={roleKey}>
+                {roleKey}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="kg-field" style={{ flex: "0 0 110px" }}>
           <span className="kg-label">Color</span>

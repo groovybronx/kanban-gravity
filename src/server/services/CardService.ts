@@ -1,6 +1,6 @@
 import {
   createDefaultCardFields,
-  inferTaskStatusFromColumnId,
+  inferTaskStatusFromColumn,
 } from "../../shared/defaults.js";
 import { formatCardId } from "../../shared/template.js";
 import type {
@@ -176,7 +176,7 @@ export class CardService {
         pinned: input.pinned ?? false,
         favorite: input.favorite ?? false,
         acceptanceCriteria: input.acceptanceCriteria?.trim() ?? "",
-        taskStatus: inferTaskStatusFromColumnId(targetColumn.id),
+        taskStatus: inferTaskStatusFromColumn(targetColumn),
         createdAt: now,
         updatedAt: now,
       });
@@ -510,7 +510,7 @@ export class CardService {
           linkedCardIds: [idea.id],
           linkedFiles: [...idea.linkedFiles],
           acceptanceCriteria: spec.acceptanceCriteria?.trim() ?? "",
-          taskStatus: inferTaskStatusFromColumnId(targetColumn.id),
+          taskStatus: inferTaskStatusFromColumn(targetColumn),
           createdAt: now,
           updatedAt: now,
         });

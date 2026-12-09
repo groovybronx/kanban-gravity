@@ -302,4 +302,75 @@ describe("SqliteRepository & Controlled Migrations", () => {
       repo.close();
     }
   });
+
+  it("migrates legacy columns table without role and backfills inferred roles", async () => {
+    const dbPath = path.join(tempDir, "kanban.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE boards (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active', workspace_path TEXT,
+        key_prefix TEXT NOT NULL DEFAULT 'KBG', next_card_number INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE columns (
+        id TEXT NOT NULL, board_id TEXT NOT NULL, title TEXT NOT NULL,
+        color TEXT NOT NULL, sort_order INTEGER NOT NULL, wip_limit INTEGER, action_json TEXT,
+        PRIMARY KEY (board_id, id)
+      );
+      INSERT INTO store_meta (key, value) VALUES ('active_board_id', 'b1'), ('schema_version', '2');
+      INSERT INTO boards (id, name, created_at, updated_at) VALUES ('b1', 'Legacy', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      INSERT INTO columns (id, board_id, title, color, sort_order) VALUES
+        ('backlog', 'b1', 'Backlog', 'slate', 0),
+        ('develop', 'b1', 'Develop', 'teal', 1),
+        ('uat', 'b1', 'UAT', 'violet', 2),
+        ('complete', 'b1', 'Complete', 'emerald', 3);
+    `);
+    db.close();
+
+    const repo = new SqliteRepository(tempDir);
+    try {
+      const data = await repo.read();
+      const cols = data.boards[0]!.columns;
+      expect(cols.map((c) => c.role)).toEqual([
+        "backlog",
+        "active",
+        "review",
+        "done",
+      ]);
+    } finally {
+      repo.close();
+    }
+  });
+
+  it("persists explicit Column.role across write and read", async () => {
+    const repo = new SqliteRepository(tempDir);
+    try {
+      await repo.update((data) => {
+        data.boards[0]!.columns.push({
+          id: "security-gate",
+          title: "Security Gate",
+          role: "review",
+          color: "amber",
+          order: data.boards[0]!.columns.length,
+          wipLimit: null,
+          action: null,
+        });
+      });
+    } finally {
+      repo.close();
+    }
+
+    const repo2 = new SqliteRepository(tempDir);
+    try {
+      const reloaded = await repo2.read();
+      const gate = reloaded.boards[0]!.columns.find(
+        (c) => c.id === "security-gate",
+      );
+      expect(gate?.role).toBe("review");
+    } finally {
+      repo2.close();
+    }
+  });
 });

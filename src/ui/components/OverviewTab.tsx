@@ -2,12 +2,7 @@ import {
   getActiveBlockedRuns,
   getActiveBlockedTasks,
 } from "../../shared/notifications.js";
-import type {
-  ActivityEvent,
-  AgentRun,
-  Board,
-  TaskStatus,
-} from "../../shared/types.js";
+import type { ActivityEvent, AgentRun, Board } from "../../shared/types.js";
 import { formatRelativeTime } from "../theme.js";
 
 export interface OverviewTabProps {
@@ -18,18 +13,6 @@ export interface OverviewTabProps {
   onApproveRun?: (runId: string) => void;
   onFailRun?: (runId: string, reason?: string) => void;
 }
-
-const TASK_STATUS_ORDER: ReadonlyArray<{
-  status: TaskStatus;
-  label: string;
-  chipClass: string;
-}> = [
-  { status: "todo", label: "To do", chipClass: "chip-slate" },
-  { status: "preparing", label: "Preparing", chipClass: "chip-teal" },
-  { status: "in_progress", label: "In progress", chipClass: "chip-blue" },
-  { status: "review", label: "Review", chipClass: "chip-violet" },
-  { status: "done", label: "Done", chipClass: "chip-emerald" },
-];
 
 const ACTIVE_RUN_STATUSES: ReadonlyArray<AgentRun["status"]> = [
   "queued",
@@ -136,13 +119,6 @@ export function OverviewTab({
             className="kg-progress-bar"
             style={{ width: `${progressPct}%` }}
           />
-        </div>
-        <div className="kg-card-badges">
-          {TASK_STATUS_ORDER.map(({ status, label, chipClass }) => (
-            <span key={status} className={`chip ${chipClass}`}>
-              {label} {tasks.filter((c) => c.taskStatus === status).length}
-            </span>
-          ))}
         </div>
         <div className="kg-card-badges">
           <button type="button" className="kg-link-btn" onClick={onOpenBoard}>

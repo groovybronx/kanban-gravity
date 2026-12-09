@@ -66,9 +66,16 @@ export const ColumnActionSchema = z.discriminatedUnion("kind", [
 ]);
 export type ColumnAction = z.infer<typeof ColumnActionSchema>;
 
+export const ColumnRoleSchema = z.enum(["backlog", "active", "review", "done"]);
+export type ColumnRole = z.infer<typeof ColumnRoleSchema>;
+
+export const BoardPresetSchema = z.enum(["simple", "advanced"]);
+export type BoardPreset = z.infer<typeof BoardPresetSchema>;
+
 export const ColumnSchema = z.object({
   id: z.string().trim().min(1).max(64),
   title: z.string().trim().min(1).max(60),
+  role: ColumnRoleSchema.optional(),
   color: StageColorSchema,
   order: z.number().int().min(0),
   wipLimit: z.number().int().min(1).max(99).nullable().default(null),

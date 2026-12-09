@@ -8,8 +8,14 @@ import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
 import { KanbanStore } from "../src/server/store.js";
-import { advanceTaskStageInBoard } from "../src/server/services/taskStageTransition.js";
-import { inferTaskStatusFromColumnId } from "../src/shared/defaults.js";
+import {
+  advanceTaskStageInBoard,
+  advanceTaskToNextStageInBoard,
+} from "../src/server/services/taskStageTransition.js";
+import {
+  inferTaskStatusFromColumn,
+  inferTaskStatusFromColumnId,
+} from "../src/shared/defaults.js";
 
 describe("V1 Application Services", () => {
   let tempDir: string;
@@ -610,5 +616,189 @@ describe("V1 Application Services", () => {
     });
     expect(missingRes.moved).toBe(false);
     expect(missingRes.skippedReason).toBe("missing_column");
+  });
+
+  it("supports Simple (4-col) and Advanced (7-col) English board presets", async () => {
+    const advView = await store.createBoard({ name: "Advanced Board" });
+    expect(advView.board.columns.map((c) => c.title)).toEqual([
+      "Backlog",
+      "Plan",
+      "Develop",
+      "Test",
+      "UAT",
+      "Deploy",
+      "Complete",
+    ]);
+    expect(advView.board.columns.map((c) => c.role)).toEqual([
+      "backlog",
+      "active",
+      "active",
+      "review",
+      "review",
+      "review",
+      "done",
+    ]);
+
+    const simpleView = await store.createBoard({
+      name: "Simple Board",
+      preset: "simple",
+    });
+    expect(simpleView.board.columns.map((c) => c.title)).toEqual([
+      "Backlog",
+      "In Progress",
+      "Review",
+      "Done",
+    ]);
+    expect(simpleView.board.columns.map((c) => c.role)).toEqual([
+      "backlog",
+      "active",
+      "review",
+      "done",
+    ]);
+  });
+
+  it("uses explicit Column.role in inferTaskStatusFromColumn and advanceTaskStageInBoard", async () => {
+    const data = await store.read();
+    const board = data.boards[0]!;
+    board.columns = [
+      {
+        id: "col-0",
+        title: "Intake",
+        role: "backlog",
+        color: "slate",
+        order: 0,
+        wipLimit: null,
+        action: null,
+      },
+      {
+        id: "col-1",
+        title: "Coding",
+        role: "active",
+        color: "teal",
+        order: 1,
+        wipLimit: null,
+        action: null,
+      },
+      {
+        id: "col-2",
+        title: "QA Gate",
+        role: "review",
+        color: "amber",
+        order: 2,
+        wipLimit: null,
+        action: null,
+      },
+      {
+        id: "col-3",
+        title: "Shipped",
+        role: "done",
+        color: "emerald",
+        order: 3,
+        wipLimit: null,
+        action: null,
+      },
+    ];
+    expect(inferTaskStatusFromColumn(board.columns[0]!)).toBe("todo");
+    expect(inferTaskStatusFromColumn(board.columns[1]!)).toBe("in_progress");
+    expect(inferTaskStatusFromColumn(board.columns[2]!)).toBe("review");
+    expect(inferTaskStatusFromColumn(board.columns[3]!)).toBe("done");
+
+    const now = new Date().toISOString();
+    const card = board.cards[0]!;
+    card.columnId = "col-0";
+    card.taskStatus = "todo";
+
+    const res = advanceTaskStageInBoard(board, card, "develop", {
+      actor: "agent",
+      now,
+    });
+    expect(res.moved).toBe(true);
+    expect(res.toColumnId).toBe("col-1");
+
+    // Step-by-step helper refuses to enter done unless allowDone is true
+    card.columnId = "col-2";
+    const blockedDone = advanceTaskToNextStageInBoard(board, card, {
+      actor: "agent",
+      now,
+      allowDone: false,
+    });
+    expect(blockedDone.moved).toBe(false);
+    expect(blockedDone.skippedReason).toBe("opted_out");
+  });
+
+  it("advances tasks sequentially along column.order on AgentService.approveRun", async () => {
+    const { card: task } = await cards.createCard({
+      title: "Sequential progression task",
+      columnId: "develop",
+    });
+
+    // Develop -> Test on completeRunWithTransition(awaiting_review)
+    const run1 = await agents.startRun({ taskId: task.id });
+    const completed1 = await agents.completeRunWithTransition({
+      runId: run1.id,
+      status: "awaiting_review",
+      summary: "Implemented",
+    });
+    expect(completed1.stageTransition.toColumnId).toBe("test");
+
+    // Human approves -> Test -> UAT
+    await agents.approveRun(undefined, run1.id);
+    expect((await cards.getCard(undefined, task.id)).card.columnId).toBe("uat");
+
+    // Human approves next run -> UAT -> Deploy
+    const run2 = await agents.startRun({ taskId: task.id });
+    await agents.completeRun({
+      runId: run2.id,
+      status: "awaiting_review",
+      summary: "UAT verified",
+      autoAdvance: false,
+    });
+    await agents.approveRun(undefined, run2.id);
+    expect((await cards.getCard(undefined, task.id)).card.columnId).toBe(
+      "deploy",
+    );
+
+    // Human approves final run -> Deploy -> Complete (done)
+    const run3 = await agents.startRun({ taskId: task.id });
+    await agents.completeRun({
+      runId: run3.id,
+      status: "awaiting_review",
+      summary: "Release ready",
+      autoAdvance: false,
+    });
+    await agents.approveRun(undefined, run3.id);
+    const { card: finalCard } = await cards.getCard(undefined, task.id);
+    expect(finalCard.columnId).toBe("complete");
+    expect(finalCard.taskStatus).toBe("done");
+
+    // Simple board: In Progress -> Review -> Done
+    const simpleBoard = await store.createBoard({
+      name: "Simple Flow",
+      preset: "simple",
+    });
+    const { card: simpleTask } = await cards.createCard({
+      boardId: simpleBoard.board.id,
+      title: "Simple task",
+      columnId: "in_progress",
+    });
+    const sRun = await agents.startRun({
+      boardId: simpleBoard.board.id,
+      taskId: simpleTask.id,
+    });
+    const sCompleted = await agents.completeRunWithTransition({
+      boardId: simpleBoard.board.id,
+      runId: sRun.id,
+      status: "awaiting_review",
+      summary: "Done coding",
+    });
+    expect(sCompleted.stageTransition.toColumnId).toBe("review");
+
+    await agents.approveRun(simpleBoard.board.id, sRun.id);
+    const { card: simpleDone } = await cards.getCard(
+      simpleBoard.board.id,
+      simpleTask.id,
+    );
+    expect(simpleDone.columnId).toBe("done");
+    expect(simpleDone.taskStatus).toBe("done");
   });
 });

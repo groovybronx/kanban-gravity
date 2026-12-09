@@ -1,17 +1,148 @@
 import type {
   Board,
+  BoardPreset,
   Card,
   CardType,
   Column,
+  ColumnRole,
   KanbanStoreData,
   TaskStatus,
 } from "./types.js";
 
-export function createDefaultColumns(): Column[] {
+function normalizeRoleToken(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+}
+
+/**
+ * Infer a semantic ColumnRole from an existing column's id/title when an
+ * explicit `role` is not yet set (backward compatibility for legacy boards).
+ */
+export function inferColumnRole(
+  column: Pick<Column, "id" | "title"> & { role?: ColumnRole },
+): ColumnRole {
+  if (column.role) {
+    return column.role;
+  }
+  const tokens = [
+    normalizeRoleToken(column.id),
+    normalizeRoleToken(column.title),
+  ];
+  for (const token of tokens) {
+    if (
+      token === "complete" ||
+      token === "done" ||
+      token === "finished" ||
+      token === "closed"
+    ) {
+      return "done";
+    }
+    if (
+      token === "uat" ||
+      token === "test" ||
+      token === "testing" ||
+      token === "qa" ||
+      token === "deploy" ||
+      token === "review" ||
+      token === "verify" ||
+      token === "verification" ||
+      token === "code-review"
+    ) {
+      return "review";
+    }
+    if (
+      token === "backlog" ||
+      token === "inbox" ||
+      token === "todo" ||
+      token === "to-do" ||
+      token === "icebox"
+    ) {
+      return "backlog";
+    }
+    if (
+      token === "plan" ||
+      token === "preparing" ||
+      token === "develop" ||
+      token === "in-progress" ||
+      token === "doing" ||
+      token === "dev" ||
+      token === "development" ||
+      token === "implement" ||
+      token === "implementation"
+    ) {
+      return "active";
+    }
+  }
+  return "active";
+}
+
+export function createSimpleColumns(): Column[] {
   return [
     {
       id: "backlog",
       title: "Backlog",
+      role: "backlog",
+      color: "slate",
+      order: 0,
+      wipLimit: null,
+      action: {
+        kind: "agent_prompt",
+        label: "Refine Task",
+        target: "current",
+        promptTemplate:
+          'Refine {{card.id}} — "{{card.title}}" (Run: {{runId}}).\n\nDescription:\n{{card.description}}\n\nCall `project_get_context` for {{card.id}}, clarify scope, acceptance criteria, and edge cases, then update the card via `kanban_update_card`.',
+      },
+    },
+    {
+      id: "in_progress",
+      title: "In Progress",
+      role: "active",
+      color: "teal",
+      order: 1,
+      wipLimit: 3,
+      action: {
+        kind: "agent_prompt",
+        label: "Implement",
+        target: "current",
+        promptTemplate:
+          'Implement {{card.id}} — "{{card.title}}" (Run: {{runId}}).\n\nRequirements:\n{{card.description}}\n\nNotes & linked files:\n{{card.notes}}\n{{card.linkedFiles}}\n\nCall `agent_start_run`, implement cleanly with tests, and finish with `agent_complete_run` (`status: "awaiting_review"`) so the card moves to Review.',
+      },
+    },
+    {
+      id: "review",
+      title: "Review",
+      role: "review",
+      color: "amber",
+      order: 2,
+      wipLimit: 3,
+      action: {
+        kind: "agent_prompt",
+        label: "Verify & Review",
+        target: "current",
+        promptTemplate:
+          'Verify and review {{card.id}} — "{{card.title}}" in {{board.workspacePath}} (Run: {{runId}}). Run typechecks/tests, verify acceptance criteria, and await human approval to move to Done.',
+      },
+    },
+    {
+      id: "done",
+      title: "Done",
+      role: "done",
+      color: "emerald",
+      order: 3,
+      wipLimit: null,
+      action: null,
+    },
+  ];
+}
+
+export function createAdvancedColumns(): Column[] {
+  return [
+    {
+      id: "backlog",
+      title: "Backlog",
+      role: "backlog",
       color: "slate",
       order: 0,
       wipLimit: null,
@@ -26,6 +157,7 @@ export function createDefaultColumns(): Column[] {
     {
       id: "plan",
       title: "Plan",
+      role: "active",
       color: "blue",
       order: 1,
       wipLimit: 3,
@@ -40,6 +172,7 @@ export function createDefaultColumns(): Column[] {
     {
       id: "develop",
       title: "Develop",
+      role: "active",
       color: "teal",
       order: 2,
       wipLimit: 2,
@@ -54,6 +187,7 @@ export function createDefaultColumns(): Column[] {
     {
       id: "test",
       title: "Test",
+      role: "review",
       color: "amber",
       order: 3,
       wipLimit: 3,
@@ -68,6 +202,7 @@ export function createDefaultColumns(): Column[] {
     {
       id: "uat",
       title: "UAT",
+      role: "review",
       color: "violet",
       order: 4,
       wipLimit: 2,
@@ -82,6 +217,7 @@ export function createDefaultColumns(): Column[] {
     {
       id: "deploy",
       title: "Deploy",
+      role: "review",
       color: "cyan",
       order: 5,
       wipLimit: 2,
@@ -96,6 +232,7 @@ export function createDefaultColumns(): Column[] {
     {
       id: "complete",
       title: "Complete",
+      role: "done",
       color: "emerald",
       order: 6,
       wipLimit: null,
@@ -108,6 +245,16 @@ export function createDefaultColumns(): Column[] {
       },
     },
   ];
+}
+
+export function createPresetColumns(
+  preset: BoardPreset = "advanced",
+): Column[] {
+  return preset === "simple" ? createSimpleColumns() : createAdvancedColumns();
+}
+
+export function createDefaultColumns(): Column[] {
+  return createPresetColumns("advanced");
 }
 
 export function deriveKeyPrefix(boardName: string): string {
@@ -129,26 +276,34 @@ export function deriveKeyPrefix(boardName: string): string {
     .slice(0, 4);
 }
 
-export function inferTaskStatusFromColumnId(columnId: string): TaskStatus {
-  const normalized = columnId.trim().toLowerCase();
-  if (normalized === "complete" || normalized === "done") {
+export function inferTaskStatusFromColumn(
+  column: Pick<Column, "id" | "title"> & { role?: ColumnRole },
+): TaskStatus {
+  const role = inferColumnRole(column);
+  if (role === "done") {
     return "done";
   }
-  if (
-    normalized === "uat" ||
-    normalized === "test" ||
-    normalized === "deploy" ||
-    normalized === "review"
-  ) {
+  if (role === "review") {
     return "review";
   }
-  if (normalized === "develop" || normalized === "in_progress") {
-    return "in_progress";
+  if (role === "backlog") {
+    return "todo";
   }
-  if (normalized === "plan" || normalized === "preparing") {
+  const idToken = normalizeRoleToken(column.id);
+  const titleToken = normalizeRoleToken(column.title);
+  if (
+    idToken === "plan" ||
+    idToken === "preparing" ||
+    titleToken === "plan" ||
+    titleToken === "preparing"
+  ) {
     return "preparing";
   }
-  return "todo";
+  return "in_progress";
+}
+
+export function inferTaskStatusFromColumnId(columnId: string): TaskStatus {
+  return inferTaskStatusFromColumn({ id: columnId, title: columnId });
 }
 
 export function createDefaultCardFields(

@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createSeedStore } from "../../shared/defaults.js";
+import { createSeedStore, inferColumnRole } from "../../shared/defaults.js";
 import {
+  ColumnRoleSchema,
   KanbanStoreSchema,
   KnowledgeCategorySchema,
   type ActionRun,
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS columns (
   id TEXT NOT NULL,
   board_id TEXT NOT NULL,
   title TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'active',
   color TEXT NOT NULL,
   sort_order INTEGER NOT NULL,
   wip_limit INTEGER,
@@ -544,6 +546,29 @@ export class SqliteRepository implements StoreRepository {
         ) {
           db.exec("ALTER TABLE agent_runs ADD COLUMN git_commit_sha TEXT;");
         }
+        const colColumns = db
+          .prepare("PRAGMA table_info(columns)")
+          .all() as SqlRow[];
+        if (!colColumns.some((col) => asString(col["name"]) === "role")) {
+          db.exec(
+            "ALTER TABLE columns ADD COLUMN role TEXT NOT NULL DEFAULT 'active';",
+          );
+          const existingCols = db
+            .prepare("SELECT board_id, id, title FROM columns")
+            .all() as SqlRow[];
+          const updateRole = db.prepare(
+            "UPDATE columns SET role = ? WHERE board_id = ? AND id = ?",
+          );
+          for (const cRow of existingCols) {
+            const colId = asString(cRow["id"]);
+            const colTitle = asString(cRow["title"]);
+            updateRole.run(
+              inferColumnRole({ id: colId, title: colTitle }),
+              asString(cRow["board_id"]),
+              colId,
+            );
+          }
+        }
         db.exec("COMMIT;");
       } catch (migErr) {
         try {
@@ -634,18 +659,26 @@ export class SqliteRepository implements StoreRepository {
           "SELECT * FROM columns WHERE board_id = ? ORDER BY sort_order ASC",
         )
         .all(boardId) as SqlRow[];
-      const columns: Column[] = colRows.map((row) => ({
-        id: asString(row["id"]),
-        title: asString(row["title"]),
-        color: asString(row["color"]) as Column["color"],
-        order: asNumber(row["sort_order"]),
-        wipLimit: asNullableNumber(row["wip_limit"]),
-        action: parseJsonField<Column["action"]>(
-          row["action_json"],
-          null,
-          "columns.action_json",
-        ),
-      }));
+      const columns: Column[] = colRows.map((row) => {
+        const id = asString(row["id"]);
+        const title = asString(row["title"]);
+        const parsedRole = ColumnRoleSchema.safeParse(row["role"]);
+        return {
+          id,
+          title,
+          role: parsedRole.success
+            ? parsedRole.data
+            : inferColumnRole({ id, title }),
+          color: asString(row["color"]) as Column["color"],
+          order: asNumber(row["sort_order"]),
+          wipLimit: asNullableNumber(row["wip_limit"]),
+          action: parseJsonField<Column["action"]>(
+            row["action_json"],
+            null,
+            "columns.action_json",
+          ),
+        };
+      });
 
       const linkRows = db
         .prepare(
@@ -918,8 +951,8 @@ export class SqliteRepository implements StoreRepository {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertCol = db.prepare(
-      `INSERT INTO columns (id, board_id, title, color, sort_order, wip_limit, action_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO columns (id, board_id, title, role, color, sort_order, wip_limit, action_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertCard = db.prepare(
       `INSERT INTO cards (
@@ -980,6 +1013,7 @@ export class SqliteRepository implements StoreRepository {
           col.id,
           board.id,
           col.title,
+          inferColumnRole(col),
           col.color,
           col.order,
           col.wipLimit,

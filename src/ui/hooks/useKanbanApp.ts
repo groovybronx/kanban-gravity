@@ -643,6 +643,7 @@ export function useKanbanApp() {
       description?: string;
       workspacePath?: string | null;
       keyPrefix?: string;
+      preset?: "simple" | "advanced";
     }) => {
       const res = await callTool("kanban_create_board", input);
       if (res) {

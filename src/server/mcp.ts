@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
+  BoardPresetSchema,
   CardPrioritySchema,
   CardTypeSchema,
   ChecklistItemSchema,
@@ -478,12 +479,14 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     "kanban_create_board",
     {
       title: "Create board",
-      description: "Create a new Kanban board with default 7 pipeline stages.",
+      description:
+        "Create a new Kanban board using the Simple (4 stages) or Advanced (7 stages, default) preset.",
       inputSchema: {
         name: z.string().min(1),
         description: z.string().optional(),
         workspacePath: z.string().nullable().optional(),
         keyPrefix: z.string().optional(),
+        preset: BoardPresetSchema.optional(),
       },
       _meta: {
         ui: { visibility: ["app"] },

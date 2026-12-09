@@ -1,5 +1,14 @@
-import { inferTaskStatusFromColumnId } from "../../shared/defaults.js";
-import type { Board, Card, Column, TaskStatus } from "../../shared/types.js";
+import {
+  inferColumnRole,
+  inferTaskStatusFromColumn,
+} from "../../shared/defaults.js";
+import type {
+  Board,
+  Card,
+  Column,
+  ColumnRole,
+  TaskStatus,
+} from "../../shared/types.js";
 import crypto from "node:crypto";
 
 export interface StageTransitionResult {
@@ -69,7 +78,7 @@ export function moveTaskCardInBoard(
   const moved = previousColumnId !== targetColumn.id;
   if (moved) {
     normalizeColumnCardOrders(board.cards, previousColumnId);
-    card.taskStatus = inferTaskStatusFromColumnId(targetColumn.id);
+    card.taskStatus = inferTaskStatusFromColumn(targetColumn);
     board.activityEvents.unshift({
       id: `evt-${crypto.randomBytes(6).toString("hex")}`,
       projectId: board.id,
@@ -131,6 +140,11 @@ const STAGE_COLUMN_ALIASES: Record<string, readonly string[]> = {
   ],
 };
 
+const STAGE_TARGET_ROLES: Record<string, ColumnRole> = {
+  develop: "active",
+  test: "review",
+};
+
 function normalizeColumnToken(value: string): string {
   return value
     .trim()
@@ -139,20 +153,13 @@ function normalizeColumnToken(value: string): string {
 }
 
 function isTerminalColumn(col: Column): boolean {
-  const idToken = normalizeColumnToken(col.id);
-  const titleToken = normalizeColumnToken(col.title);
-  return (
-    idToken === "complete" ||
-    idToken === "done" ||
-    titleToken === "complete" ||
-    titleToken === "done"
-  );
+  return inferColumnRole(col) === "done";
 }
 
 /**
  * Resolve a target column by exact `col.id` match first (preserving standard
- * 7-column boards), then by normalized `id`/`title` aliases on custom boards.
- * Never resolves to `complete`/`done`.
+ * 7-column boards), then by normalized `id`/`title` aliases, then by explicit
+ * `Column.role` on custom boards. Never resolves to `role === "done"`.
  */
 function resolveTargetColumn(
   columns: Column[],
@@ -172,17 +179,111 @@ function resolveTargetColumn(
     .sort((a, b) => a.order - b.order);
 
   if (aliases) {
-    return (
+    const byAlias =
       sorted.find((col) => aliases.includes(normalizeColumnToken(col.id))) ??
-      sorted.find((col) => aliases.includes(normalizeColumnToken(col.title)))
-    );
+      sorted.find((col) => aliases.includes(normalizeColumnToken(col.title)));
+    if (byAlias) {
+      return byAlias;
+    }
   }
 
-  return sorted.find(
+  const byToken = sorted.find(
     (col) =>
       normalizeColumnToken(col.id) === normalizedTarget ||
       normalizeColumnToken(col.title) === normalizedTarget,
   );
+  if (byToken) {
+    return byToken;
+  }
+
+  const targetRole = STAGE_TARGET_ROLES[normalizedTarget];
+  if (targetRole) {
+    return sorted.find(
+      (col) =>
+        inferColumnRole(col) === targetRole &&
+        (targetRole !== "active" ||
+          (normalizeColumnToken(col.id) !== "plan" &&
+            normalizeColumnToken(col.title) !== "plan")),
+    );
+  }
+
+  return undefined;
+}
+
+/**
+ * Return the immediate next column after `currentColumnId` sorted by `order`.
+ */
+export function getNextSequentialColumn(
+  columns: Column[],
+  currentColumnId: string,
+): Column | undefined {
+  const sorted = [...columns].sort((a, b) => a.order - b.order);
+  const currentIndex = sorted.findIndex((col) => col.id === currentColumnId);
+  if (currentIndex === -1 || currentIndex + 1 >= sorted.length) {
+    return undefined;
+  }
+  return sorted[currentIndex + 1];
+}
+
+/**
+ * Advance a task card by exactly one step along `column.order`.
+ * Never skips intermediate stages and never enters a `done` column unless
+ * `options.allowDone` is explicitly `true` (e.g. human approval).
+ */
+export function advanceTaskToNextStageInBoard(
+  board: Board,
+  card: Card,
+  options: {
+    actor: string;
+    now: string;
+    allowDone?: boolean;
+  },
+): StageTransitionResult {
+  if (card.blocked) {
+    return {
+      moved: false,
+      fromColumnId: card.columnId,
+      toColumnId: card.columnId,
+      taskStatus: card.taskStatus,
+      skippedReason: "task_blocked",
+    };
+  }
+
+  const nextColumn = getNextSequentialColumn(board.columns, card.columnId);
+  if (!nextColumn) {
+    return {
+      moved: false,
+      fromColumnId: card.columnId,
+      toColumnId: card.columnId,
+      taskStatus: card.taskStatus,
+      skippedReason: "missing_column",
+    };
+  }
+
+  if (isTerminalColumn(nextColumn) && !options.allowDone) {
+    return {
+      moved: false,
+      fromColumnId: card.columnId,
+      toColumnId: card.columnId,
+      toColumnTitle: nextColumn.title,
+      taskStatus: card.taskStatus,
+      skippedReason: "opted_out",
+    };
+  }
+
+  const res = moveTaskCardInBoard(board, card, nextColumn, {
+    actor: options.actor,
+    now: options.now,
+  });
+
+  return {
+    moved: res.moved,
+    fromColumnId: res.fromColumnId,
+    toColumnId: res.toColumnId,
+    toColumnTitle: nextColumn.title,
+    taskStatus: res.taskStatus,
+    wipWarning: res.wipWarning,
+  };
 }
 
 /**

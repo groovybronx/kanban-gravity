@@ -877,7 +877,7 @@ describe("Kanban Gravity V1 Acceptance Tests (A–I)", () => {
         arguments: { instructionId: insId, status: "acknowledged" },
       });
 
-      // 6. Approve run -> HITL invariant: card stays in Test/review (not done)
+      // 6. Approve run -> DDD-52 sequential progression: Test -> UAT (still review, not done)
       await client.callTool({
         name: "agent_approve_run",
         arguments: { runId: queuedRunId },
@@ -892,7 +892,7 @@ describe("Kanban Gravity V1 Acceptance Tests (A–I)", () => {
           card: { columnId: string; taskStatus: string; linkedFiles: string[] };
         }
       ).card;
-      expect(finalCard.columnId).toBe("test");
+      expect(finalCard.columnId).toBe("uat");
       expect(finalCard.taskStatus).toBe("review");
       expect(finalCard.linkedFiles).toContain("src/server/mcp.ts");
     } finally {
