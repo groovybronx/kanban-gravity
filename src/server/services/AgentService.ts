@@ -409,6 +409,18 @@ export class AgentService {
       }
 
       if (existingRun) {
+        if (alreadyActive) {
+          // Duplicate start of a running run: report reuse without overwriting
+          // the original caller's summary, session, conversation, or git metadata.
+          return {
+            run: existingRun,
+            stageTransition: noTransitionResult(
+              task,
+              "concurrent_active_run",
+            ),
+            alreadyActive,
+          };
+        }
         const wasQueued = existingRun.status === "queued";
         if (targetStatus === "running") {
           existingRun.status = "running";
