@@ -9,6 +9,7 @@ import {
   ColumnRoleSchema,
   KanbanStoreSchema,
   KnowledgeCategorySchema,
+  MAX_ACTIVITY_EVENTS,
   type ActionRun,
   type ActivityEvent,
   type AgentRun,
@@ -31,6 +32,12 @@ import type {
 } from "./StoreRepository.js";
 
 const CURRENT_SCHEMA_VERSION = 4;
+
+/**
+ * A `sending` instruction whose last attempt is newer than this lease may still be
+ * in flight in another live server process; startup recovery must not touch it.
+ */
+const SENDING_RECOVERY_LEASE_MS = 5 * 60 * 1000;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS store_meta (
@@ -588,8 +595,6 @@ export class SqliteRepository implements StoreRepository {
           }
           throw migErr;
         }
-      } else {
-        this.ensureActiveAgentRunUniqueIndex(db);
       }
 
       const metaRow = db
@@ -662,11 +667,18 @@ export class SqliteRepository implements StoreRepository {
    * - Flags active `queued`/`running` AgentRuns whose task card is missing or archived as `blocked`.
    */
   private recoverInterruptedOperations(db: DatabaseSync): void {
+    // Only recover sends whose lease has expired (or that never recorded an attempt).
+    // A fresh `sending` row may belong to a live server still awaiting the host reply.
+    const leaseCutoff = new Date(
+      Date.now() - SENDING_RECOVERY_LEASE_MS,
+    ).toISOString();
     const stuckSending = db
       .prepare(
-        "SELECT board_id, id, task_id, retry_count FROM pending_instructions WHERE status = 'sending'",
+        `SELECT board_id, id, task_id, retry_count FROM pending_instructions
+         WHERE status = 'sending'
+           AND (last_attempt_at IS NULL OR last_attempt_at < ?)`,
       )
-      .all() as SqlRow[];
+      .all(leaseCutoff) as SqlRow[];
     const orphanedRuns = db
       .prepare(
         `SELECT ar.board_id, ar.id, ar.task_id
@@ -691,10 +703,12 @@ export class SqliteRepository implements StoreRepository {
              error = COALESCE(error, 'Server restarted while instruction was in sending state.')
          WHERE board_id = ? AND id = ? AND status = 'sending'`,
       );
-      const insertEvent = db.prepare(
-        `INSERT INTO activity_events (id, board_id, card_id, event_type, actor, payload_json, created_at, seq)
-         VALUES (?, ?, ?, ?, 'system', ?, ?, COALESCE((SELECT MAX(seq) + 1 FROM activity_events WHERE board_id = ?), 0))`,
-      );
+      const recoveryEvents: Array<{
+        boardId: string;
+        cardId: string | null;
+        eventType: string;
+        payload: string;
+      }> = [];
 
       for (const row of stuckSending) {
         const boardId = asString(row["board_id"]);
@@ -702,19 +716,16 @@ export class SqliteRepository implements StoreRepository {
         const taskId = asNullableString(row["task_id"]);
         const res = markUnknown.run(boardId, insId);
         if (Number(res.changes ?? 0) > 0) {
-          insertEvent.run(
-            `evt-rec-${globalThis.crypto.randomUUID().slice(0, 12)}`,
+          recoveryEvents.push({
             boardId,
-            taskId,
-            "InstructionDeliveryUnknown",
-            JSON.stringify({
+            cardId: taskId,
+            eventType: "InstructionDeliveryUnknown",
+            payload: JSON.stringify({
               instructionId: insId,
               recoveredFrom: "sending",
               reason: "startup_recovery",
             }),
-            now,
-            boardId,
-          );
+          });
         }
       }
 
@@ -730,21 +741,53 @@ export class SqliteRepository implements StoreRepository {
         const taskId = asString(row["task_id"]);
         const res = blockOrphanRun.run(boardId, runId);
         if (Number(res.changes ?? 0) > 0) {
-          insertEvent.run(
-            `evt-rec-${globalThis.crypto.randomUUID().slice(0, 12)}`,
+          recoveryEvents.push({
             boardId,
-            taskId,
-            "AgentRunBlocked",
-            JSON.stringify({
+            cardId: taskId,
+            eventType: "AgentRunBlocked",
+            payload: JSON.stringify({
               runId,
               blockerReason:
                 "Task missing or archived during startup recovery.",
               reason: "startup_recovery",
             }),
-            now,
-            boardId,
-          );
+          });
         }
+      }
+
+      // Activity seq 0 is the newest event (history is read newest-first). Put recovery
+      // events ahead of existing history and trim to the shared cap so later board
+      // validation is not broken by a full history.
+      const shiftHistory = db.prepare(
+        "UPDATE activity_events SET seq = seq + ? WHERE board_id = ?",
+      );
+      const insertEvent = db.prepare(
+        `INSERT INTO activity_events (id, board_id, card_id, event_type, actor, payload_json, created_at, seq)
+         VALUES (?, ?, ?, ?, 'system', ?, ?, ?)`,
+      );
+      const trimHistory = db.prepare(
+        "DELETE FROM activity_events WHERE board_id = ? AND seq >= ?",
+      );
+      const eventsByBoard = new Map<string, typeof recoveryEvents>();
+      for (const evt of recoveryEvents) {
+        const list = eventsByBoard.get(evt.boardId) ?? [];
+        list.push(evt);
+        eventsByBoard.set(evt.boardId, list);
+      }
+      for (const [boardId, events] of eventsByBoard) {
+        shiftHistory.run(events.length, boardId);
+        events.forEach((evt, index) => {
+          insertEvent.run(
+            `evt-rec-${globalThis.crypto.randomUUID().slice(0, 12)}`,
+            boardId,
+            evt.cardId,
+            evt.eventType,
+            evt.payload,
+            now,
+            index,
+          );
+        });
+        trimHistory.run(boardId, MAX_ACTIVITY_EVENTS);
       }
 
       db.exec("COMMIT;");
@@ -864,8 +907,13 @@ export class SqliteRepository implements StoreRepository {
         const blockedCount = runs.filter(
           (r) => asString(r["status"]) === "blocked",
         ).length;
+        const runningCount = runs.filter(
+          (r) => asString(r["status"]) === "running",
+        ).length;
 
-        if (awaitingCount > 1 || blockedCount > 1) {
+        // Multiple live sessions cannot be ranked safely: we cannot know which one
+        // is authoritative or whether the others actually stopped. Abort instead.
+        if (awaitingCount > 1 || blockedCount > 1 || runningCount > 1) {
           console.error(
             JSON.stringify({
               event: "sqlite_migration_aborted_ambiguous_runs",
@@ -873,11 +921,13 @@ export class SqliteRepository implements StoreRepository {
               taskId,
               awaitingCount,
               blockedCount,
+              runningCount,
+              runIds: runs.map((r) => asString(r["id"])),
             }),
           );
           throw new KanbanStoreError(
             "INVALID_STATE",
-            `Cannot safely auto-resolve ${runs.length} conflicting active AgentRuns on task "${taskId}" (board "${boardId}"): ${awaitingCount} awaiting_review, ${blockedCount} blocked. Resolve them before migrating.`,
+            `Cannot safely auto-resolve ${runs.length} conflicting active AgentRuns on task "${taskId}" (board "${boardId}"): ${awaitingCount} awaiting_review, ${blockedCount} blocked, ${runningCount} running (run IDs: ${runs.map((r) => asString(r["id"])).join(", ")}). Resolve them before migrating.`,
           );
         }
 
@@ -1508,6 +1558,25 @@ export class SqliteRepository implements StoreRepository {
         act.exitCode,
         act.conversationId,
         act.executedAt,
+        seq,
+      );
+    });
+
+    board.activityEvents.forEach((evt, seq) => {
+      insertEvent.run(
+        evt.id,
+        board.id,
+        evt.cardId,
+        evt.eventType,
+        evt.actor,
+        JSON.stringify(evt.payload),
+        evt.createdAt,
+        seq,
+      );
+    });
+  }
+}
+utedAt,
         seq,
       );
     });
