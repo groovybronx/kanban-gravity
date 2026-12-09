@@ -1,3 +1,4 @@
+import { parseTagInput } from "../../../shared/defaults.js";
 import type {
   Board,
   Card,
@@ -142,10 +143,7 @@ export function buildPartialCardUpdate(
     hasField = true;
   }
   if (dirtyFields.has("tagsText")) {
-    payload.tags = draft.tagsText
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
+    payload.tags = parseTagInput(draft.tagsText);
     hasField = true;
   }
   if (dirtyFields.has("notes")) {
