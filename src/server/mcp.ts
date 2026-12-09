@@ -22,6 +22,14 @@ import {
   type KanbanViewPayload,
 } from "../shared/types.js";
 import { executeShellAction } from "./actionRunner.js";
+import {
+  formatCardDetailsText,
+  formatCardSearchText,
+  formatConversationText,
+  formatKnowledgeSearchText,
+  formatPendingInstructionsText,
+  formatProjectContextText,
+} from "./formatters.js";
 import { ActivityService } from "./services/ActivityService.js";
 import { AgentService } from "./services/AgentService.js";
 import { CardService } from "./services/CardService.js";
@@ -802,15 +810,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           taskId,
           tokenBudget ? { tokenBudget } : undefined,
         );
-        const summary = [
-          `Context for ${bundle.project.name} (${bundle.project.id})`,
-          bundle.activeTask
-            ? `Active task: ${bundle.activeTask.id} — ${bundle.activeTask.title}`
-            : "Active task: none",
-          `Approved decisions: ${bundle.approvedDecisions.length} | Pinned notes: ${bundle.pinnedNotes.length} | Linked cards: ${bundle.linkedCards.length}`,
-          `Recent messages: ${bundle.recentMessages.length} | Pending instructions: ${bundle.pendingInstructions.length}`,
-        ].join("\n");
-        return okJsonResult(summary, { ...bundle });
+        return okJsonResult(formatProjectContextText(bundle), { ...bundle });
       } catch (err) {
         return formatErrorResult(err);
       }
@@ -836,7 +836,8 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     async ({ boardId, cardId }) => {
       try {
         const { board, card } = await cardService.getCard(boardId, cardId);
-        return okJsonResult(`Card ${card.id} (${card.type}): ${card.title}`, {
+        const columnTitle = findColumnTitle(board, card.columnId);
+        return okJsonResult(formatCardDetailsText(card, columnTitle), {
           boardId: board.id,
           card,
         });
@@ -870,13 +871,10 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
     async (args) => {
       try {
         const cards = await cardService.searchCards(args);
-        const lines = cards.map(
-          (c) => `- [${c.type}] ${c.id}: ${c.title} (${c.priority})`,
-        );
-        return okJsonResult(
-          `Found ${cards.length} card(s).${lines.length > 0 ? "\n" + lines.join("\n") : ""}`,
-          { count: cards.length, cards },
-        );
+        return okJsonResult(formatCardSearchText(cards), {
+          count: cards.length,
+          cards,
+        });
       } catch (err) {
         return formatErrorResult(err);
       }
@@ -1041,7 +1039,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           cardId,
           conversationId,
         });
-        return okJsonResult(`Retrieved ${messages.length} message(s).`, {
+        return okJsonResult(formatConversationText(messages), {
           count: messages.length,
           messages,
         });
@@ -1103,10 +1101,10 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
           boardId,
           includeDelivered,
         );
-        return okJsonResult(
-          `Found ${instructions.length} pending instruction(s).`,
-          { count: instructions.length, instructions },
-        );
+        return okJsonResult(formatPendingInstructionsText(instructions), {
+          count: instructions.length,
+          instructions,
+        });
       } catch (err) {
         return formatErrorResult(err);
       }
@@ -1251,10 +1249,7 @@ export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {
             ...(limit !== undefined ? { limit } : {}),
           },
         );
-        return okJsonResult(
-          `Found ${result.decisions.length} decision(s), ${result.notes.length} note(s), ${result.cards.length} card(s), and ${result.messages.length} message(s).`,
-          { ...result },
-        );
+        return okJsonResult(formatKnowledgeSearchText(result), { ...result });
       } catch (err) {
         return formatErrorResult(err);
       }

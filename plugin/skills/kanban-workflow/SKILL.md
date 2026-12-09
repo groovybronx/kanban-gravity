@@ -49,6 +49,8 @@ Tasks (`type: "task"`) flow through the Board pipeline stages (e.g., `Backlog` -
   - `tags`: 1–4 short lowercase labels (e.g., `["mcp", "storage"]`).
   - `linkedFiles`: Project-relative paths to affected files (e.g., `["src/server/store.ts"]`).
   - `checklist`: Actionable sub-steps (`{ id, text, done }`).
+  - **Preserve Array Fields**: `kanban_update_card` replaces `checklist`, `linkedFiles`, and `tags` when provided. Always call `card_get` first to inspect existing items and omit any array field you do not intend to replace.
+- **Persisting Plans (`Draft Plan`)**: When drafting an implementation plan for a card, save it to `docs/plans/YYYY-MM-DD_NN-<card-slug>-plan.md` (or as a linked `note` card if no workspace is linked), append the path to `linkedFiles` without overwriting `checklist`, and log a summary via `conversation_add_message`.
 - **Moving Tasks**: Use `kanban_move_card({ boardId?, cardId, targetColumnId, targetOrder?, actor?: "agent" })` to advance a task between stages (automatically updates `taskStatus` to match the target stage). Pass `actor: "agent"` for agent-initiated moves.
   - **Never** move a task to `complete` (`done`) without explicit human confirmation.
 - **Stage Actions**: Columns may have user-configured `agent_prompt` or `shell_command` actions triggered from the UI. `shell_command` execution (`kanban_run_shell_action`) and column editing (`kanban_save_columns`) are UI-only.

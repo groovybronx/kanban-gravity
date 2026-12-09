@@ -724,4 +724,130 @@ describe("Kanban Gravity MCP Server", () => {
       gitCommits: [],
     });
   });
+
+  it("serializes full card, checklist, context, search, conversation, and instruction details in content[0].text", async () => {
+    const getText = (
+      result: Awaited<ReturnType<typeof client.callTool>>,
+    ): string => {
+      const content = result.content as Array<{ type: string; text?: string }>;
+      return content[0]?.text ?? "";
+    };
+
+    const created = await client.callTool({
+      name: "kanban_create_card",
+      arguments: {
+        type: "task",
+        title: "Verify MCP text visibility",
+        description: "Ensure checklist and notes appear in content[0].text.",
+        priority: "high",
+        tags: ["mcp", "visibility"],
+        notes: "Preserve structuredContent for the UI.",
+        linkedFiles: ["src/server/mcp.ts", "src/server/formatters.ts"],
+        checklist: [
+          { id: "c1", text: "Format card_get output", done: true },
+          { id: "c2", text: "Format project_get_context output", done: false },
+        ],
+      },
+    });
+    expect(created.isError).not.toBe(true);
+    const cardId = (
+      created.structuredContent as {
+        board: { cards: Array<{ id: string; title: string }> };
+      }
+    ).board.cards.find((c) => c.title === "Verify MCP text visibility")!.id;
+
+    await client.callTool({
+      name: "conversation_add_message",
+      arguments: {
+        cardId,
+        authorType: "agent",
+        content: "Started verifying text serialization.",
+      },
+    });
+    await client.callTool({
+      name: "instruction_queue",
+      arguments: {
+        taskId: cardId,
+        content: "Keep structuredContent intact.",
+      },
+    });
+    const decisionRes = await client.callTool({
+      name: "knowledge_propose_decision",
+      arguments: {
+        title: "Use Markdown sections in MCP text",
+        rationale: "Readable for models when structuredContent is hidden",
+        proposedBy: "agent",
+      },
+    });
+    const decisionId = (
+      decisionRes.structuredContent as { decision: { id: string } }
+    ).decision.id;
+    await client.callTool({
+      name: "knowledge_approve_decision",
+      arguments: { decisionId, approvedBy: "david" },
+    });
+
+    const cardText = getText(
+      await client.callTool({ name: "card_get", arguments: { cardId } }),
+    );
+    expect(cardText).toContain(
+      `Card ${cardId} (task): Verify MCP text visibility`,
+    );
+    expect(cardText).toContain("Priority: high");
+    expect(cardText).toContain("Tags: mcp, visibility");
+    expect(cardText).toContain(
+      "Ensure checklist and notes appear in content[0].text.",
+    );
+    expect(cardText).toContain("Preserve structuredContent for the UI.");
+    expect(cardText).toContain("- [x] Format card_get output (c1)");
+    expect(cardText).toContain("- [ ] Format project_get_context output (c2)");
+    expect(cardText).toContain("- src/server/mcp.ts");
+
+    const searchText = getText(
+      await client.callTool({
+        name: "card_search",
+        arguments: { query: "visibility" },
+      }),
+    );
+    expect(searchText).toContain(cardId);
+    expect(searchText).toContain("checklist 1/2");
+    expect(searchText).toContain("tags: mcp, visibility");
+
+    const contextText = getText(
+      await client.callTool({
+        name: "project_get_context",
+        arguments: { taskId: cardId },
+      }),
+    );
+    expect(contextText).toContain("## Active Task");
+    expect(contextText).toContain("- [x] Format card_get output (c1)");
+    expect(contextText).toContain("Use Markdown sections in MCP text");
+    expect(contextText).toContain("Started verifying text serialization.");
+    expect(contextText).toContain("Keep structuredContent intact.");
+
+    const convText = getText(
+      await client.callTool({
+        name: "conversation_get",
+        arguments: { cardId },
+      }),
+    );
+    expect(convText).toContain("Started verifying text serialization.");
+
+    const pendingText = getText(
+      await client.callTool({
+        name: "instruction_get_pending",
+        arguments: {},
+      }),
+    );
+    expect(pendingText).toContain("Keep structuredContent intact.");
+
+    const knowledgeText = getText(
+      await client.callTool({
+        name: "knowledge_search",
+        arguments: { query: "Markdown", includeMessages: true },
+      }),
+    );
+    expect(knowledgeText).toContain("## Decisions");
+    expect(knowledgeText).toContain("Use Markdown sections in MCP text");
+  });
 });

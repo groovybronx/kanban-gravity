@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createDefaultColumns } from "../src/shared/defaults.js";
 import { formatCardId, renderActionTemplate } from "../src/shared/template.js";
 
 describe("renderActionTemplate", () => {
@@ -45,5 +46,14 @@ describe("renderActionTemplate", () => {
   it("formats sequential card IDs cleanly", () => {
     expect(formatCardId("kbg", 1)).toBe("KBG-01");
     expect(formatCardId("mob", 14)).toBe("MOB-14");
+  });
+
+  it("includes plan persistence and checklist preservation in default Draft Plan template", () => {
+    const planColumn = createDefaultColumns().find((col) => col.id === "plan");
+    expect(planColumn?.action?.label).toBe("Draft Plan");
+    const template = planColumn?.action?.promptTemplate ?? "";
+    expect(template).toContain("docs/plans/");
+    expect(template).toContain("linkedFiles");
+    expect(template).toContain("omit `checklist`");
   });
 });
