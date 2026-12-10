@@ -15,8 +15,11 @@ Every tool accepts an optional `boardId` (omitting it targets `store_meta.active
 
 Choose the entry pattern that matches how the session started:
 
-- **UI-dispatched prompt** (card details and `(Run: run-...)` or `instruction_acknowledge(...)` already in prompt):
+- **UI-dispatched run prompt** (card details and `(Run: run-...)` already in prompt):
   - Call `agent_start_run({ taskId, runId, ... })` (pass `autoAdvance: false` for planning, refinement, or in-stage verification runs) in parallel with `project_get_context({ taskId, tokenBudget: 5000 })` when you need `approvedDecisions`, `pinnedNotes`, or `linkedCards`.
+- **UI-dispatched instruction prompt** (`[Kanban Gravity Instruction ...]` with `instruction_acknowledge(...)` marker, no `(Run: run-...)`):
+  - This marks instruction delivery, not a queued run. Do **not** call `agent_start_run` for it, and do not move the card.
+  - Handle the instruction using its supplied identifiers. Call `instruction_acknowledge({ instructionId, actor: "agent" })` once it is handled. Start a run only if the work independently warrants one, and then follow the Implementation workflow.
   - Do **not** redundantly call `instruction_get_pending` or `card_get` when `project_get_context` already returns `activeTask` and `pendingInstructions`.
 - **Chat-initiated session**:
   - Call `project_get_context({ tokenBudget: 5000 })` as the single primary entry call (returns `project`, `activeTask`, `approvedDecisions`, `pinnedNotes`, `activeAgentRuns`, `pendingInstructions`, `recentMessages`, `recentActivity`).
