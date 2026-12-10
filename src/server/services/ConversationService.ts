@@ -215,9 +215,70 @@ export class ConversationService {
   ): Promise<PendingInstruction[]> {
     const data = await this.repo.read();
     const board = this.repo.resolveBoard(data, boardId);
+    // Agent pickup: uncertain sends must not be handed to the model automatically.
     return board.pendingInstructions.filter((ins) =>
-      isPendingInstruction(ins, { includeDelivered, includeFailed: true }),
+      isPendingInstruction(ins, {
+        includeDelivered,
+        includeFailed: true,
+        includeSending: false,
+        includeDeliveryUnknown: false,
+      }),
     );
+  }
+
+  public async markSending(
+    boardId: string | undefined,
+    instructionId: string,
+    options: { allowResendUnknown?: boolean } = {},
+  ): Promise<PendingInstruction> {
+    return this.repo.update((data) => {
+      const board = this.repo.resolveBoard(data, boardId);
+      const ins = findInstructionOrThrow(board, instructionId, {
+        forbidAcknowledgedAction: "sent",
+      });
+      if (ins.status === "delivered") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Instruction "${instructionId}" is already delivered and cannot be resent.`,
+        );
+      }
+      if (ins.status === "sending") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Instruction "${instructionId}" is already in sending state.`,
+        );
+      }
+      if (ins.status === "delivery_unknown" && !options.allowResendUnknown) {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Instruction "${instructionId}" has uncertain delivery status (delivery_unknown). Explicit human resend confirmation is required.`,
+        );
+      }
+      const now = new Date().toISOString();
+      const previousStatus = ins.status;
+      ins.status = "sending";
+      ins.lastAttemptAt = now;
+      ins.nextRetryAt = null;
+      ins.error = null;
+      board.updatedAt = now;
+
+      this.activity.appendEvent(
+        board,
+        {
+          cardId: ins.taskId,
+          eventType: "InstructionSending",
+          actor: options.allowResendUnknown ? "user" : "bridge",
+          payload: {
+            instructionId: ins.id,
+            previousStatus,
+            ...(options.allowResendUnknown ? { explicitResend: true } : {}),
+          },
+        },
+        now,
+      );
+
+      return ins;
+    });
   }
 
   public async markDelivered(
@@ -244,6 +305,61 @@ export class ConversationService {
           eventType: "InstructionDelivered",
           actor: "bridge",
           payload: { instructionId: ins.id },
+        },
+        now,
+      );
+
+      return ins;
+    });
+  }
+
+  public async markDeliveryUnknown(
+    boardId: string | undefined,
+    instructionId: string,
+    error: string,
+  ): Promise<PendingInstruction> {
+    return this.repo.update((data) => {
+      const board = this.repo.resolveBoard(data, boardId);
+      const ins = findInstructionOrThrow(board, instructionId, {
+        forbidAcknowledgedAction: "marked delivery_unknown",
+      });
+      if (ins.status === "delivered") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Instruction "${instructionId}" is already delivered.`,
+        );
+      }
+      const now = new Date().toISOString();
+      const trimmedError = (
+        error.trim() || "Delivery outcome uncertain."
+      ).slice(0, 2000);
+      ins.status = "delivery_unknown";
+      ins.retryCount += 1;
+      ins.lastAttemptAt = now;
+      ins.nextRetryAt = null;
+      ins.error = trimmedError;
+      board.updatedAt = now;
+
+      console.warn(
+        JSON.stringify({
+          event: "instruction_delivery_unknown",
+          boardId: board.id,
+          instructionId: ins.id,
+          retryCount: ins.retryCount,
+        }),
+      );
+
+      this.activity.appendEvent(
+        board,
+        {
+          cardId: ins.taskId,
+          eventType: "InstructionDeliveryUnknown",
+          actor: "bridge",
+          payload: {
+            instructionId: ins.id,
+            retryCount: ins.retryCount,
+            error: trimmedError,
+          },
         },
         now,
       );
@@ -301,6 +417,12 @@ export class ConversationService {
       const ins = findInstructionOrThrow(board, instructionId, {
         forbidAcknowledgedAction: "marked failed",
       });
+      if (ins.status === "delivered") {
+        throw new KanbanStoreError(
+          "INVALID_STATE",
+          `Instruction "${instructionId}" is already delivered and cannot be marked failed.`,
+        );
+      }
       const now = new Date().toISOString();
       ins.status = "failed";
       ins.retryCount += 1;
@@ -311,6 +433,15 @@ export class ConversationService {
       );
       ins.error = (error.trim() || "Delivery failed").slice(0, 2000);
       board.updatedAt = now;
+
+      console.warn(
+        JSON.stringify({
+          event: "instruction_delivery_failed",
+          boardId: board.id,
+          instructionId: ins.id,
+          retryCount: ins.retryCount,
+        }),
+      );
 
       this.activity.appendEvent(
         board,

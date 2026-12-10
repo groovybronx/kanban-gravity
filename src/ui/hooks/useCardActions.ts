@@ -186,13 +186,27 @@ export function useCardActions(host: McpHostContext) {
             autoAdvance: false,
             summary: `${column.title}: ${column.action.label}`,
           });
-          const structuredRun = (
-            queuedRes?.structuredContent as
-              { run?: { id?: unknown } } | undefined
-          )?.run;
-          if (typeof structuredRun?.id === "string") {
-            queuedRunId = structuredRun.id;
+          const structured = queuedRes?.structuredContent as
+            | { run?: { id?: unknown }; alreadyActive?: boolean }
+            | undefined;
+          const structuredRun = structured?.run;
+          if (typeof structuredRun?.id !== "string") {
+            pushToast(
+              "Action not dispatched",
+              `Could not start a tracked run for "${card.id}"; the agent was not contacted.`,
+              "amber",
+            );
+            return;
           }
+          if (structured?.alreadyActive) {
+            pushToast(
+              "Action not dispatched",
+              `Task "${card.id}" already has active run ${structuredRun.id}; the agent was not contacted again.`,
+              "amber",
+            );
+            return;
+          }
+          queuedRunId = structuredRun.id;
         }
 
         const renderedPrompt = renderActionTemplate(

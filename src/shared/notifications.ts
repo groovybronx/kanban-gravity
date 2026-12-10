@@ -1,31 +1,44 @@
+import { AGENT_RUN_STATUS_SEMANTICS } from "./agentRunState.js";
 import type { AgentRun, Board, Card, PendingInstruction } from "./types.js";
 
-/** Return whether an agent run is still active (not approved or failed). */
+/** Return whether an agent run is still active (non-terminal). */
 export function isActiveAgentRun(
   run: Pick<AgentRun, "status">,
   options: { includeBlocked?: boolean } = {},
 ): boolean {
   const { includeBlocked = true } = options;
-  if (
-    run.status === "queued" ||
-    run.status === "running" ||
-    run.status === "awaiting_review"
-  ) {
-    return true;
+  if (!includeBlocked && run.status === "blocked") {
+    return false;
   }
-  return includeBlocked && run.status === "blocked";
+  return AGENT_RUN_STATUS_SEMANTICS[run.status].active;
 }
 
 /** Return whether an instruction is still pending delivery or acknowledgement. */
 export function isPendingInstruction(
   instruction: Pick<PendingInstruction, "status">,
-  options: { includeDelivered?: boolean; includeFailed?: boolean } = {},
+  options: {
+    includeDelivered?: boolean;
+    includeFailed?: boolean;
+    includeSending?: boolean;
+    includeDeliveryUnknown?: boolean;
+  } = {},
 ): boolean {
-  const { includeDelivered = true, includeFailed = true } = options;
+  const {
+    includeDelivered = true,
+    includeFailed = true,
+    includeSending = true,
+    includeDeliveryUnknown = true,
+  } = options;
   if (instruction.status === "queued") {
     return true;
   }
+  if (includeSending && instruction.status === "sending") {
+    return true;
+  }
   if (includeDelivered && instruction.status === "delivered") {
+    return true;
+  }
+  if (includeDeliveryUnknown && instruction.status === "delivery_unknown") {
     return true;
   }
   return includeFailed && instruction.status === "failed";

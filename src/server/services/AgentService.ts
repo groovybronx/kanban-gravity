@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
+import {
+  AGENT_RUN_CONCURRENCY_EXCLUSIVE_STATUSES,
+  type AgentRunTransitionActor,
+  validateAgentRunTransition,
+} from "../../shared/agentRunState.js";
 import { normalizeStringList } from "../../shared/defaults.js";
-import { isActiveTask } from "../../shared/notifications.js";
 import {
   MAX_AGENT_RUNS,
   MAX_RUN_BRANCH_LENGTH,
@@ -25,6 +29,27 @@ import {
   noTransitionResult,
   type StageTransitionResult,
 } from "./taskStageTransition.js";
+
+function assertAgentRunTransition(
+  run: Pick<AgentRun, "id" | "taskId" | "status">,
+  to: AgentRunStatus,
+  options: { actor?: AgentRunTransitionActor; reason?: string | null } = {},
+): void {
+  const result = validateAgentRunTransition(run.status, to, options);
+  if (!result.ok) {
+    console.error(
+      JSON.stringify({
+        event: "agent_run_transition_rejected",
+        runId: run.id,
+        taskId: run.taskId,
+        from: run.status,
+        to,
+        code: result.code,
+      }),
+    );
+    throw new KanbanStoreError(result.code, result.message);
+  }
+}
 
 export interface StartAgentRunInput {
   boardId?: string;
@@ -298,9 +323,11 @@ export class AgentService {
     }
   }
 
-  public async startRunWithTransition(
-    input: StartAgentRunInput,
-  ): Promise<{ run: AgentRun; stageTransition: StageTransitionResult }> {
+  public async startRunWithTransition(input: StartAgentRunInput): Promise<{
+    run: AgentRun;
+    stageTransition: StageTransitionResult;
+    alreadyActive?: boolean;
+  }> {
     const gitHead = await this.resolveGitHead(
       input.boardId,
       input.gitBranch,
@@ -332,8 +359,9 @@ export class AgentService {
             ? gitHead.gitCommitSha
             : null;
 
-      // Deduplicate: reuse/promote a matching runId or an existing queued/running run for this task.
+      // Deduplicate: reuse/promote a matching runId or any existing active run for this task.
       let existingRun: AgentRun | undefined;
+      let alreadyActive = false;
       if (input.runId) {
         const byId = findAgentRunOrThrow(board, input.runId);
         if (byId.taskId !== task.id) {
@@ -342,20 +370,57 @@ export class AgentService {
             `AgentRun "${byId.id}" belongs to task "${byId.taskId}", not "${task.id}".`,
           );
         }
-        if (byId.status !== "queued" && byId.status !== "running") {
-          throw new KanbanStoreError(
-            "INVALID_STATE",
-            `AgentRun "${byId.id}" cannot be started from status "${byId.status}".`,
-          );
-        }
+        assertAgentRunTransition(byId, targetStatus, { actor: "agent" });
         existingRun = byId;
+        alreadyActive = byId.status === "running";
       } else {
         existingRun = board.agentRuns.find(
-          (r) => r.taskId === task.id && r.status === "queued",
+          (r) =>
+            r.taskId === task.id &&
+            AGENT_RUN_CONCURRENCY_EXCLUSIVE_STATUSES.includes(r.status),
         );
+        if (existingRun) {
+          if (existingRun.status === "blocked") {
+            console.error(
+              JSON.stringify({
+                event: "agent_run_concurrency_conflict",
+                taskId: task.id,
+                existingRunId: existingRun.id,
+                existingStatus: existingRun.status,
+              }),
+            );
+            throw new KanbanStoreError(
+              "INVALID_STATE",
+              `Task "${task.id}" already has an active AgentRun "${existingRun.id}" in status "${existingRun.status}". Resolve or fail it before starting a new run.`,
+            );
+          }
+          alreadyActive = existingRun.status === "running";
+          if (alreadyActive) {
+            console.warn(
+              JSON.stringify({
+                event: "agent_run_deduplicated",
+                taskId: task.id,
+                existingRunId: existingRun.id,
+                status: existingRun.status,
+              }),
+            );
+          }
+        }
       }
 
       if (existingRun) {
+        if (alreadyActive) {
+          // Duplicate start of a running run: report reuse without overwriting
+          // the original caller's summary, session, conversation, or git metadata.
+          return {
+            run: existingRun,
+            stageTransition: noTransitionResult(
+              task,
+              "concurrent_active_run",
+            ),
+            alreadyActive,
+          };
+        }
         const wasQueued = existingRun.status === "queued";
         if (targetStatus === "running") {
           existingRun.status = "running";
@@ -399,7 +464,7 @@ export class AgentService {
           now,
         );
 
-        return { run: existingRun, stageTransition };
+        return { run: existingRun, stageTransition, alreadyActive };
       }
 
       const run: AgentRun = {
@@ -457,25 +522,19 @@ export class AgentService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const run = findAgentRunOrThrow(board, input.runId);
-      if (
-        run.status === "awaiting_review" ||
-        run.status === "approved" ||
-        run.status === "failed"
-      ) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `AgentRun "${run.id}" cannot be updated from status "${run.status}".`,
-        );
-      }
+      const taskCard = findActiveTaskOrThrow(
+        board,
+        run.taskId,
+        "Agent runs can only be updated for active (non-archived) task cards.",
+      );
+      const targetStatus = input.status ?? run.status;
+      assertAgentRunTransition(run, targetStatus, {
+        actor: "agent",
+        reason: input.error ?? run.error ?? input.summary ?? run.summary,
+      });
 
       const previousStatus = run.status;
       if (input.status !== undefined) {
-        if (input.status === "approved") {
-          throw new KanbanStoreError(
-            "FORBIDDEN_TRANSITION",
-            "Agent runs can only be approved via human review (agent_approve_run).",
-          );
-        }
         run.status = input.status;
       }
       if (input.summary !== undefined) {
@@ -495,7 +554,6 @@ export class AgentService {
         run.gitCommitSha = normalizeShaForRun(input.gitCommitSha);
       }
 
-      const taskCard = board.cards.find((c) => c.id === run.taskId);
       if (run.status === "blocked") {
         if (input.blockerReason !== undefined) {
           run.blockerReason = input.blockerReason?.trim() || null;
@@ -561,18 +619,16 @@ export class AgentService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, input.boardId);
       const run = findAgentRunOrThrow(board, input.runId);
+      const task = findActiveTaskOrThrow(
+        board,
+        run.taskId,
+        "Agent runs can only be completed for active (non-archived) task cards.",
+      );
       const targetStatus = input.status ?? "awaiting_review";
-      if (
-        run.status === "approved" ||
-        run.status === "failed" ||
-        (run.status === "blocked" && targetStatus !== "failed") ||
-        (run.status === "awaiting_review" && targetStatus !== "failed")
-      ) {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `AgentRun "${run.id}" cannot be completed from status "${run.status}".`,
-        );
-      }
+      assertAgentRunTransition(run, targetStatus, {
+        actor: "agent",
+        reason: input.error ?? run.error ?? input.summary,
+      });
 
       const now = new Date().toISOString();
       run.status = targetStatus;
@@ -605,17 +661,8 @@ export class AgentService {
         now,
       );
 
-      const task = board.cards.find((c) => c.id === run.taskId);
       let stageTransition: StageTransitionResult;
-      if (!task || !isActiveTask(task)) {
-        stageTransition = {
-          moved: false,
-          fromColumnId: task?.columnId ?? "",
-          toColumnId: task?.columnId ?? "",
-          taskStatus: task?.taskStatus ?? "todo",
-          skippedReason: "opted_out",
-        };
-      } else if (input.autoAdvance === false) {
+      if (input.autoAdvance === false) {
         stageTransition = {
           moved: false,
           fromColumnId: task.columnId,
@@ -664,12 +711,12 @@ export class AgentService {
     return this.repo.update((data) => {
       const board = this.repo.resolveBoard(data, boardId);
       const run = findAgentRunOrThrow(board, runId);
-      if (run.status !== "awaiting_review") {
-        throw new KanbanStoreError(
-          "INVALID_STATE",
-          `AgentRun "${runId}" cannot be approved from status "${run.status}".`,
-        );
-      }
+      const task = findActiveTaskOrThrow(
+        board,
+        run.taskId,
+        "Agent runs can only be approved for active (non-archived) task cards.",
+      );
+      assertAgentRunTransition(run, "approved", { actor: "user" });
 
       const now = new Date().toISOString();
       run.status = "approved";
@@ -677,15 +724,11 @@ export class AgentService {
         run.completedAt = now;
       }
 
-      const task = board.cards.find((c) => c.id === run.taskId);
-      let stageTransition: StageTransitionResult | undefined;
-      if (task && isActiveTask(task)) {
-        stageTransition = advanceTaskToNextStageInBoard(board, task, {
-          actor: "user",
-          now,
-          allowDone: true,
-        });
-      }
+      const stageTransition = advanceTaskToNextStageInBoard(board, task, {
+        actor: "user",
+        now,
+        allowDone: true,
+      });
 
       board.updatedAt = now;
       this.activity.appendEvent(
@@ -696,15 +739,11 @@ export class AgentService {
           actor: "user",
           payload: {
             runId: run.id,
-            ...(stageTransition
-              ? {
-                  moved: stageTransition.moved,
-                  fromColumnId: stageTransition.fromColumnId,
-                  toColumnId: stageTransition.toColumnId,
-                  ...(stageTransition.skippedReason
-                    ? { skippedReason: stageTransition.skippedReason }
-                    : {}),
-                }
+            moved: stageTransition.moved,
+            fromColumnId: stageTransition.fromColumnId,
+            toColumnId: stageTransition.toColumnId,
+            ...(stageTransition.skippedReason
+              ? { skippedReason: stageTransition.skippedReason }
               : {}),
           },
         },
@@ -739,7 +778,7 @@ export class AgentService {
         : board.agentRuns.find(
             (r) =>
               r.taskId === card.id &&
-              (r.status === "running" || r.status === "queued"),
+              AGENT_RUN_CONCURRENCY_EXCLUSIVE_STATUSES.includes(r.status),
           );
 
       if (!run) {
@@ -763,6 +802,7 @@ export class AgentService {
         board.agentRuns.unshift(run);
         pruneAgentRuns(board);
       } else {
+        assertAgentRunTransition(run, "blocked", { actor: "agent", reason });
         run.status = "blocked";
         run.blockerReason = reason;
         run.completedAt = now;

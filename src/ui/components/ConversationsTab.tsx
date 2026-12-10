@@ -154,7 +154,9 @@ export function ConversationsTab({
     const counts: Record<InstructionFilter, number> = {
       all: board.pendingInstructions.length,
       queued: 0,
+      sending: 0,
       delivered: 0,
+      delivery_unknown: 0,
       acknowledged: 0,
       failed: 0,
     };

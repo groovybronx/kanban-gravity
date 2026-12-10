@@ -37,7 +37,39 @@ if [ -z "${NODE_BIN}" ] && [ -d "${HOME}/.nvm/versions/node" ]; then
 fi
 
 if [ -z "${NODE_BIN}" ]; then
-  echo "[kanban-gravity] Node.js runtime not found in PATH or standard locations." >&2
+  echo "[kanban-gravity] Node.js runtime not found in PATH or standard locations. Install Node.js >= 22.13.0 (required for node:sqlite)." >&2
+  exit 1
+fi
+
+MIN_NODE_MAJOR=22
+MIN_NODE_MINOR=13
+MIN_NODE_PATCH=0
+MIN_NODE_VERSION="${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.${MIN_NODE_PATCH}"
+
+DETECTED_NODE_VERSION="$("${NODE_BIN}" -e 'process.stdout.write(process.versions.node || "")' 2>/dev/null || true)"
+if [ -z "${DETECTED_NODE_VERSION}" ]; then
+  echo "[kanban-gravity] Unable to determine Node.js version from '${NODE_BIN}'. Node.js >= ${MIN_NODE_VERSION} is required." >&2
+  exit 1
+fi
+
+IFS='.' read -r NODE_MAJOR NODE_MINOR NODE_PATCH_RAW <<< "${DETECTED_NODE_VERSION}"
+NODE_PATCH="${NODE_PATCH_RAW%%[^0-9]*}"
+NODE_MAJOR="${NODE_MAJOR:-0}"
+NODE_MINOR="${NODE_MINOR:-0}"
+NODE_PATCH="${NODE_PATCH:-0}"
+
+NODE_COMPATIBLE=0
+if [ "${NODE_MAJOR}" -gt "${MIN_NODE_MAJOR}" ]; then
+  NODE_COMPATIBLE=1
+elif [ "${NODE_MAJOR}" -eq "${MIN_NODE_MAJOR}" ] && [ "${NODE_MINOR}" -gt "${MIN_NODE_MINOR}" ]; then
+  NODE_COMPATIBLE=1
+elif [ "${NODE_MAJOR}" -eq "${MIN_NODE_MAJOR}" ] && [ "${NODE_MINOR}" -eq "${MIN_NODE_MINOR}" ] && [ "${NODE_PATCH}" -ge "${MIN_NODE_PATCH}" ]; then
+  NODE_COMPATIBLE=1
+fi
+
+if [ "${NODE_COMPATIBLE}" -ne 1 ]; then
+  echo "[kanban-gravity] Unsupported Node.js runtime: detected v${DETECTED_NODE_VERSION} at '${NODE_BIN}', but >= v${MIN_NODE_VERSION} is required (for built-in node:sqlite)." >&2
+  echo "[kanban-gravity] Fix: install or activate Node.js >= ${MIN_NODE_VERSION} (for example via nvm, fnm, volta, Homebrew, or https://nodejs.org/) and restart Antigravity." >&2
   exit 1
 fi
 

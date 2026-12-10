@@ -176,7 +176,9 @@ export const INSTRUCTION_BADGE: Record<
   { label: string; chipClass: string }
 > = {
   queued: { label: "Queued", chipClass: "chip-amber" },
+  sending: { label: "Sending…", chipClass: "chip-blue" },
   delivered: { label: "Delivered", chipClass: "chip-blue" },
+  delivery_unknown: { label: "Delivery uncertain", chipClass: "chip-amber" },
   acknowledged: { label: "Acknowledged", chipClass: "chip-emerald" },
   failed: { label: "Failed", chipClass: "chip-rose" },
 };

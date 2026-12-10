@@ -657,6 +657,12 @@ describe("GitService & Git persistence (DDD-10)", () => {
     expect(longRun.gitBranch).toBeNull();
     expect(longRun.gitCommitSha).toBe(thirdSha);
 
+    await agentService.completeRunWithTransition({
+      runId: longRun.id,
+      status: "failed",
+      summary: "Finish longRun before detached HEAD test",
+    });
+
     // Detached HEAD must store null branch on AgentRun
     await git(repoDir, ["checkout", "--detach", firstSha]);
     const { run: detachedRun } = await agentService.startRunWithTransition({

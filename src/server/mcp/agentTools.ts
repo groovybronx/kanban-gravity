@@ -42,17 +42,21 @@ export function registerAgentTools(
       },
     },
     withErrorHandling(async (args) => {
-      const { run, stageTransition } =
+      const { run, stageTransition, alreadyActive } =
         await agentService.startRunWithTransition(args);
       const suffix = formatStageTransitionNote(
         run.taskId,
         stageTransition,
         "develop",
       );
-      return okJsonResult(
-        `Started agent run ${run.id} for task ${run.taskId}.${suffix}`,
-        { run, stageTransition },
-      );
+      const message = alreadyActive
+        ? `Agent run ${run.id} is already active (${run.status}) for task ${run.taskId}; reused existing run.${suffix}`
+        : `Started agent run ${run.id} for task ${run.taskId}.${suffix}`;
+      return okJsonResult(message, {
+        run,
+        stageTransition,
+        ...(alreadyActive ? { alreadyActive: true } : {}),
+      });
     }),
   );
 
