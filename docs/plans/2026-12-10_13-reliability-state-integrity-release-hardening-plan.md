@@ -123,22 +123,22 @@ Baseline checks on `208874e`:
 
 ### Batch 7 — UI Reliability & Accessibility (P2)
 
-- [ ] **7.1 Harden `ModalShell.tsx`**:
+- [x] **7.1 Harden `ModalShell.tsx`**:
   - Add initial focus management on open, `Tab`/`Shift+Tab` focus trapping within the topmost dialog, focus restoration to the previously focused element on close, and body scroll locking while modals are open.
   - Ensure nested modals only allow interaction and `Escape` closing on the topmost modal.
-- [ ] **7.2 Harden `ConfirmButton.tsx` & mutation hooks**:
+- [x] **7.2 Harden `ConfirmButton.tsx` & mutation hooks**:
   - Track async `pending` state inside `ConfirmButton` so double-clicks are prevented, buttons are disabled while `onConfirm` runs, and errors keep/restore usable state instead of faking success.
   - Verify mutation hooks (`useMcpHost.ts`, `useBoardSync.ts`, `useCardActions.ts`) ignore stale board responses and surface errors clearly.
-- [ ] **7.3 Tests**:
+- [x] **7.3 Tests**:
   - Add UI tests covering `ModalShell` focus/Escape/nested behavior, `ConfirmButton` async double-click protection & error recovery, and stale-board mutation race protection.
-- [ ] **Batch 7 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- [x] **Batch 7 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
 
 ### Batch 8 — Documentation & Operational Consistency (P2)
 
-- [ ] **8.1 Update `README.md`, `docs/USER_GUIDE.md`, and `CHANGELOG.md`**:
+- [x] **8.1 Update `README.md`, `docs/USER_GUIDE.md`, and `CHANGELOG.md`**:
   - Document Node.js `>=22.13.0`, installation, startup error handling, `kanban.db` location, WAL mode, versioned migrations, backup/restore, JSON cold-start migration, crash recovery, `AgentRun` lifecycle & deduplication, `PendingInstruction` lifecycle including `delivery_unknown`, and pipeline role resolution.
   - Verify version consistency (`1.0.0`) across `package.json`, `plugin/plugin.json`, `README.md`, `CHANGELOG.md`, and `USER_GUIDE.md`.
-- [ ] **Batch 8 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- [x] **Batch 8 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
 
 ### Batch 9 — Integration Tests & Release Validation (P1)
 

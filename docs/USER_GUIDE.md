@@ -80,7 +80,8 @@ Persistent project and card-scoped communication paired with an asynchronous ins
 
 - **Project Thread & Card Threads:** Review and post messages at the project level or scoped to a specific card.
 - **Pending Instruction Queue:** When an agent is unavailable or in a conversation-less (`global`) view, instructions are persisted as **`Queued`**.
-  - Status lifecycle: `Queued` → `Delivered` → `Acknowledged` (or `Failed` with one-click **Retry**).
+  - Status lifecycle: `Queued` → `Sending` → `Delivered` → `Acknowledged` (or `Failed` with exponential backoff & one-click **Retry**).
+  - **Uncertain Delivery (`delivery_unknown`):** If the host send succeeds or times out but post-send persistence fails (or a server restart interrupts an in-flight `Sending` instruction), the instruction transitions to `delivery_unknown`. Kanban Gravity **never** auto-resends `delivery_unknown` instructions to avoid duplicate agent execution—explicit human **`Resend`** (`allowResendUnknown`) or **`Mark Acknowledged`** recovery is provided in the UI.
   - Queueing an instruction is strictly distinguished from agent acknowledgment and execution.
 
 ### 2.5 Secondary Views: Actions & Activity
@@ -159,11 +160,14 @@ Executes a local command in the board's `workspacePath` with a configurable time
 
 ---
 
-## 5. Storage & Automatic `v1 → v2` Migration
+## 5. SQLite Storage, Migrations, Backup & Crash Recovery
 
-- **Location:** `${PLUGIN_DATA}/boards.json` (defaults to `~/.gemini/config/plugins/kanban-gravity/data/boards.json` or `KANBAN_DATA_DIR`).
-- **Atomic Writes:** Updates write to a temporary file and rename atomically, cleaning up `.tmp` files on error.
-- **Automatic Migration:** When opening an existing `v1` store, Kanban Gravity automatically saves a backup at `boards.v1.bak.json` before upgrading to the `v2` schema—preserving all existing boards, columns, cards, and action runs.
+- **Database Location:** `${PLUGIN_DATA}/kanban.db` (defaults to `~/.gemini/config/plugins/kanban-gravity/data/kanban.db`, or overridden via `KANBAN_DATA_DIR`).
+- **WAL Mode & Integrity:** Runs on Node's built-in `node:sqlite` in `WAL` journal mode with `PRAGMA foreign_keys = ON`, `PRAGMA synchronous = NORMAL`, `PRAGMA busy_timeout = 5000`, and startup `PRAGMA quick_check`.
+- **Versioned Schema Migrations:** Schema upgrades are tracked via `store_meta.schema_version` (currently `5`) inside `BEGIN IMMEDIATE` transactions, including partial unique indexing (`idx_agent_runs_one_active_per_task`) and FTS5 index rebuilds (`fts_entries`).
+- **Cold-Start `boards.json` Migration:** If `kanban.db` is empty and a legacy `boards.json` (`v1` or `v2`) is present, Kanban Gravity migrates it once into SQLite and preserves `.bak` backups (`boards.v1.bak.json`, `boards.v2.bak.json`, `boards.json.migrated.bak`).
+- **Backup & Restore:** Because SQLite runs in WAL mode, stop the MCP server (or close Antigravity) before copying `kanban.db` (along with any `-wal`/`-shm` sidecars) to back up or restore your workspace data.
+- **Idempotent Startup Crash Recovery:** On startup, any `PendingInstruction` left in `sending` is transitioned to `delivery_unknown` (never silently re-sent), and any orphaned `AgentRun` left in `running` is recovered cleanly to `failed` with an audit activity event.
 
 ---
 
@@ -176,6 +180,11 @@ Kanban Gravity ships with the **`kanban-workflow`** skill (`plugin/skills/kanban
 3. Track execution cleanly via `agent_start_run` → `agent_update_run` → `agent_complete_run` (or `agent_report_blocker` if blocked).
 4. Propose durable architectural decisions via `knowledge_propose_decision` for your explicit review.
 5. Prefer `card_archive` over `kanban_delete_card` so no project knowledge is lost.
+
+### `AgentRun` Deduplication & Pipeline Role Resolution
+
+- **Single Active Run per Task:** Only one concurrency-exclusive active `AgentRun` (`queued`, `running`, `awaiting_review`, `blocked`) is allowed per `(board_id, task_id)` at both the service layer and SQLite unique index level. Re-starting an already `queued`/`running` run returns the existing active run idempotently; starting a new run while `awaiting_review` or `blocked` is rejected until reviewed or unblocked.
+- **Pipeline Role Resolution:** Automated stage progression resolves column roles (`backlog`, `planning`, `active`, `review`, `release`, `done`) using the explicit `Column.role` field first, falling back to column ID/title heuristics only when `role` is unset—preventing custom column IDs from misrouting tasks.
 
 ### MCP Tools Summary
 

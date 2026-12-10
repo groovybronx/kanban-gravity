@@ -25,14 +25,16 @@ Designed for human-in-the-loop software delivery, it unites project overview tel
   - `ContextBuilder` (`project_get_context`) bundles approved decisions, pinned notes, linked cards, and recent messages for agents.
 - **Conversations & Pending Instruction Queue**:
   - Project-wide and card-scoped message threads.
-  - Asynchronous `PendingInstruction` queue (`queued` → `delivered` → `acknowledged` / `failed` with exponential backoff & retry) when an agent is unavailable.
+  - Asynchronous `PendingInstruction` queue (`queued` → `sending` → `delivered` → `acknowledged`, plus `failed` with exponential backoff & retry and `delivery_unknown` when post-send persistence fails—requiring explicit human resend/ack recovery instead of blind auto-resend).
 - **Tracked Agent Execution (`AgentRun`)**:
-  - Structured lifecycle (`running` → `awaiting_review` → `approved` / `failed` / `blocked`) with explicit human review (`Approve` / `Request changes`) in `CardModal`.
+  - Structured, strictly validated lifecycle (`queued` → `running` → `awaiting_review` → `approved` / `failed` / `blocked`) with single-active-run-per-task deduplication, bidirectional `Card.blocked` sync, and explicit human review (`Approve` / `Request changes`) in `CardModal`.
+  - Pipeline progression resolves stage roles via explicit `Column.role` (`backlog`, `planning`, `active`, `review`, `release`, `done`) before falling back to column ID/title heuristics.
 - **Hybrid Stage-Linked Actions (Security-Hardened)**:
   - **Agent Prompt (`agent_prompt`)**: Renders `{{card.*}}` / `{{column.*}}` / `{{board.*}}` templates and dispatches to `current`, `new`, or `context_only` (with clipboard fallback in `global` view).
   - **Shell Command (`shell_command`)**: Executes inside `workspacePath` with filtered `process.env`, process-group timeout termination, and metadata passed strictly via `KANBAN_*` environment variables (no shell string interpolation).
-- **SQLite Persistence with FTS5 & Cold-Start Migration**:
-  - Backed exclusively by `node:sqlite` (`${PLUGIN_DATA}/kanban.db`) in WAL mode with FTS5 full-text search, board-scoped transactional writes, single-pass batch reads, and automatic cold-start migration from legacy `boards.json` (v1/v2) with rotated `.bak` backups.
+- **SQLite Persistence, Migrations & Crash Recovery**:
+  - Backed exclusively by `node:sqlite` (`${PLUGIN_DATA}/kanban.db`) in WAL mode with versioned schema migrations (`schema_version = 5`), `PRAGMA quick_check`, FTS5 full-text index consistency, startup crash recovery (for orphaned `running` runs and `sending` instructions), and automatic cold-start migration from legacy `boards.json` (v1/v2) with `.bak` backups.
+  - `plugin/bin/kanban-server` enforces **Node.js `>= 22.13.0`** at startup with clear diagnostic output if an older runtime is detected.
 
 ---
 
