@@ -1,6 +1,7 @@
 # Kanban Gravity — User Guide & Operating Manual (V2)
 
 **Version documented:** V2.0.0 (Operating Manual for Kanban Gravity v1.0.0)  
+**Last updated:** 2026-12-10  
 **Reference implementation:** repository commit `8b3da4596d0e89f968271a516f3efd89cf7ec2b3`  
 **Product:** Antigravity MCP App — Side Pane (`aux_pane`) and Full-page Sidebar (`global`)  
 **Runtime:** Node.js `>= 22.13.0` (`node:sqlite`), React 19 + Vite single-file UI, `@modelcontextprotocol/ext-apps`
