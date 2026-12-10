@@ -1,52 +1,75 @@
 ---
 name: kanban-workflow
 description: >-
-  Proactively use Kanban Gravity whenever starting work on a project, picking up
-  or implementing a task, checking pending instructions or project decisions,
-  linking Git branches/commits, or reporting progress. Provides the autonomous
-  execution loop for session start, AgentRun tracking, checklist/card updates,
-  and decision proposals.
+  Proactively use Kanban Gravity whenever orienting in a project, picking up or
+  implementing a task, capturing ideas or notes, checking pending instructions or
+  decisions, linking Git branches/commits, or reporting progress. Provides the
+  role-based operational runbook for efficient, live Kanban collaboration.
 ---
 
-# Kanban Gravity Autonomous Workflow
+# Kanban Gravity Operational Workflow
 
-Follow this deterministic loop whenever collaborating on a project tracked in Kanban Gravity. Every tool accepts an optional `boardId` (defaults to the active board).
+Every tool accepts an optional `boardId` (omitting it targets `store_meta.active_board_id`).
 
-## 1. Session Start (Always First)
+## 1. Context-Aware Entry (Optimized, Zero Redundancy)
 
-1. Call `project_get_context({ boardId?, taskId?, tokenBudget? })` to load approved decisions, pinned reference notes, active runs, and the target task.
-2. Call `instruction_get_pending({ boardId? })` to check queued or delivered user instructions.
-3. If the board has a `workspacePath`, call `git_get_status({ boardId? })` to inspect branch, dirty files, and recent commits (skip gracefully if Git is unavailable).
+Choose the entry pattern that matches how the session started:
 
-## 2. Task Pickup & 7-Stage Pipeline
+- **UI-dispatched prompt** (card details and `(Run: run-...)` or `instruction_acknowledge(...)` already in prompt):
+  - Call `agent_start_run({ taskId, runId, ... })` (pass `autoAdvance: false` for planning, refinement, or in-stage verification runs) in parallel with `project_get_context({ taskId, tokenBudget: 5000 })` when you need `approvedDecisions`, `pinnedNotes`, or `linkedCards`.
+  - Do **not** redundantly call `instruction_get_pending` or `card_get` when `project_get_context` already returns `activeTask` and `pendingInstructions`.
+- **Chat-initiated session**:
+  - Call `project_get_context({ tokenBudget: 5000 })` as the single primary entry call (returns `project`, `activeTask`, `approvedDecisions`, `pinnedNotes`, `activeAgentRuns`, `pendingInstructions`, `recentMessages`, `recentActivity`).
+  - Call `project_get_overview({ boardId? })` when you need the board's real column topology (`pipeline: [{ columnId, title, count }]`) or dashboard counts.
+  - Call `kanban_list_boards({})` only when disambiguating multiple boards or verifying `activeBoardId`.
+  - Call `git_get_status({ boardId?, commitLimit? })` when inspecting `board.workspacePath` Git state via MCP (skip gracefully if `available: false`).
 
-Tasks flow through 7 stages: `Backlog` -> `Plan` -> `Develop` -> `Test` -> `UAT` -> `Deploy` -> `Complete`.
+## 2. Role-Based Workflows (Custom-Column Safe)
 
-- **Ideas & Notes**: Exploratory concepts belong in `type: "idea"` (`card_convert` promotes ready ideas to tasks); durable specs belong in `type: "note"` (`pinned: true` surfaces them in `project_get_context`).
-- **Start Implementation (`agent_start_run`)**: Before editing code for a task, call `agent_start_run({ boardId?, taskId, runId?, summary?, gitBranch?, autoAdvance? })`.
-  - If the UI injected a `runId` in the prompt, pass it so the existing queued run is promoted rather than duplicated.
-  - Starting a run automatically advances `backlog`/`plan` tasks to `develop` (`taskStatus: "in_progress"`), unless `autoAdvance: false`.
-  - Use `git_link_card({ cardId, linkCurrentBranch: true, runId? })` when working on a feature branch.
+All automated transitions follow `Column.role` (`backlog | active | review | done`) and `column.order`, never hardcoded column names.
 
-## 3. Execution, Progress & Decisions
+### Ideation & Reference Notes
 
-- **Track Progress**: Call `agent_update_run({ runId, summary?, touchedFiles?, gitBranch?, gitCommitSha? })` at meaningful milestones.
-- **Update Cards Safely**: Before updating `linkedFiles` or `checklist` with `kanban_update_card`, call `card_get({ cardId })` so existing items are preserved. Omit `checklist`, `description`, or `notes` when you do not intend to replace them.
-- **Persist Plans**: When drafting a plan in `Plan`, save it to `docs/plans/YYYY-MM-DD_NN-<slug>-plan.md` (or a linked `note` if no workspace is linked), append the path to `linkedFiles`, and add a summary via `conversation_add_message`.
-- **Propose Decisions**: When making an architectural or design choice, call `knowledge_propose_decision({ title, description?, rationale?, category?, linkedCardIds? })`. Decisions always start as `proposed` and require human approval.
-- **Blockers**: If stuck on an external dependency or ambiguity, call `agent_report_blocker({ taskId, runId?, blockerReason })`.
+- Search first (`card_search`, `knowledge_search`). Capture exploratory concepts as `type: "idea"` (`inbox` -> `exploring` -> `planned`) and batch-promote ready ideas into linked tasks with `card_convert({ ideaId, tasks, actor: "agent" })`.
+- Store durable specs or non-decision references as `type: "note"` with `pinned: true` so they surface in `project_get_context`.
 
-## 4. Completion & Strict HITL Gate
+### Refinement & Planning on a Task
 
-- **Finish Run**: When implementation and checks pass, call `agent_complete_run({ runId, status: "awaiting_review", summary, result?, touchedFiles? })`. This syncs `touchedFiles` to `linkedFiles` and auto-advances `develop` -> `test`.
-- **Acknowledge Instructions**: Call `instruction_acknowledge({ instructionId, status: "acknowledged" })` for every pending instruction you handled.
-- **Human-in-the-Loop (HITL) Invariants**:
-  - **Never** move a task to `Complete` (`taskStatus: "done"`) without explicit user confirmation.
-  - **Never** auto-approve `Decision` records (`agent_approve_run` and `knowledge_approve_decision` are human actions).
+- Pass `autoAdvance: false` to both `agent_start_run` and `agent_complete_run` so the task stays in its current column until the plan is approved.
+- Persist plans to `docs/plans/YYYY-MM-DD_NN-<slug>-plan.md` (or a linked `note` via `card_link` if no workspace is linked), safely merge the path into `linkedFiles`, and post a concise summary via `conversation_add_message`.
 
-## 5. Token Budget & Anti-Duplication Rules
+### Implementation (`role: "active"` -> `role: "review"`)
 
-- Search with `card_search({ query?, type?, tags? })` before calling `kanban_create_card` to avoid duplicate cards.
-- Use `card_archive({ cardId })` instead of deleting so project history is preserved.
-- Keep `project_get_context` calls scoped (`taskId` + reasonable `tokenBudget`) and prefer `card_get` for single-card inspection.
-- Call `open_kanban({ boardId? })` only when the user asks to view the board or after major UI-visible changes.
+1. **Start**: Batch `agent_start_run({ taskId, runId?, summary? })` (auto-advances forward to the board's `role: "active"` execution column) with `git_link_card({ cardId, linkCurrentBranch: true, runId, actor: "agent" })` when on a feature branch.
+2. **Live milestones**: Keep the Side Pane informative at meaningful milestones with `agent_update_run({ runId, summary?, touchedFiles? })`, safe `checklist` updates (`kanban_update_card`), `knowledge_search` -> `knowledge_propose_decision` for durable architecture choices, or `agent_report_blocker` + `conversation_add_message` immediately when blocked.
+3. **Completion**: Once verification checks pass, batch in parallel:
+   - `git_link_card({ cardId, runId, commitShas, linkModifiedFiles: true, actor: "agent" })` when commits were created (populates Git-verified `card.gitCommits`).
+   - `agent_complete_run({ runId, status: "awaiting_review", summary, result?, touchedFiles? })` (captures Git HEAD, syncs `touchedFiles` -> `card.linkedFiles`, and auto-advances forward to `role: "review"`).
+   - `instruction_acknowledge({ instructionId, actor: "agent" })` for every handled instruction.
+
+### Review Stages (`role: "review"`) & Terminal Gate (`role: "done"`)
+
+- Execute tests, UAT, or release prep inside the board's custom `review` columns (`autoAdvance: false` if staying in stage, or inspect `pipeline` via `project_get_overview` before any user-authorized `kanban_move_card`).
+- Stop before any `role: "done"` column until explicit human confirmation.
+
+## 3. Critical-Path Tool Signatures
+
+| Tool                      | Required Args             | Key Optional Args & Notes                                                                                                                         |
+| :------------------------ | :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `project_get_context`     | —                         | `boardId`, `taskId`, `tokenBudget` (`int > 0`). Includes `pendingInstructions`.                                                                   |
+| `project_get_overview`    | —                         | `boardId`. Exposes real `pipeline: [{ columnId, title, count }]`.                                                                                 |
+| `agent_start_run`         | `taskId`                  | `boardId`, `runId`, `status` (`"queued" \| "running"`), `summary`, `autoAdvance`, `gitBranch`, `gitCommitSha`.                                    |
+| `agent_update_run`        | `runId`                   | `boardId`, `status` (`"queued" \| "running" \| "blocked"`), `summary`, `touchedFiles`, `blockerReason`, `error`.                                  |
+| `agent_complete_run`      | `runId`, `summary`        | `boardId`, `status` (`"awaiting_review" \| "failed"`), `result`, `error`, `touchedFiles`, `autoAdvance`.                                          |
+| `agent_report_blocker`    | `taskId`, `blockerReason` | `boardId`, `runId`, `summary`. Blocks both run and task card.                                                                                     |
+| `kanban_update_card`      | `cardId`                  | `boardId`, `title`, `description`, `priority`, `tags`, `linkedFiles`, `checklist`, `notes`, `blocked`, `restore`. Arrays replace existing values. |
+| `git_link_card`           | `cardId`                  | `boardId`, `runId`, `linkCurrentBranch`, `commitShas`, `linkModifiedFiles`, `files`, `actor`. Verifies `commitShas` via Git.                      |
+| `instruction_acknowledge` | `instructionId`           | `boardId`, `actor` (default `"agent"`). Idempotent.                                                                                               |
+
+## 4. Reference Documentation
+
+Load these references on demand when full contracts or edge-case rules are needed:
+
+- [references/mcp-tools.md](references/mcp-tools.md) — Complete contracts, Zod bounds, return payloads, and error codes for all 26 `["model", "app"]` tools + list of 16 `["app"]`-only tools.
+- [references/states-and-transitions.md](references/states-and-transitions.md) — `taskStageTransition.ts` custom-column resolution, all 3 state machines, concurrency, `project_get_context` packing, and Git verification rules.
+- [references/playbooks.md](references/playbooks.md) — Role-agnostic JSON playbooks for parallel batching, `autoAdvance: false` planning, custom review flows, and blocker recovery.
