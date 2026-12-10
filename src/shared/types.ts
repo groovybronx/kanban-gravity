@@ -459,3 +459,9 @@ export const ShellActionResultSchema = z.object({
   board: BoardSchema,
 });
 export type ShellActionResult = z.infer<typeof ShellActionResultSchema>;
+
+export const PickWorkspaceResultSchema = z.object({
+  path: z.string().nullable(),
+  cancelled: z.boolean(),
+});
+export type PickWorkspaceResult = z.infer<typeof PickWorkspaceResultSchema>;

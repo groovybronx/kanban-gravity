@@ -179,6 +179,11 @@ export interface BoardSettingsModalProps {
   errorMessage?: string | null;
   onClearError?: () => void;
   onClose: () => void;
+  onPickWorkspace?: () => Promise<{
+    path: string | null;
+    cancelled: boolean;
+    error?: string;
+  }>;
   onUpdateBoard: (input: {
     boardId: string;
     name?: string;
@@ -202,6 +207,7 @@ export function BoardSettingsModal({
   errorMessage,
   onClearError,
   onClose,
+  onPickWorkspace,
   onUpdateBoard,
   onCreateBoard,
   onDeleteBoard,
@@ -239,6 +245,7 @@ export function BoardSettingsModal({
           errorMessage={errorMessage}
           onClearError={onClearError}
           onClose={onClose}
+          onPickWorkspace={onPickWorkspace}
           onUpdateBoard={onUpdateBoard}
           onDeleteBoard={onDeleteBoard}
         />
@@ -247,6 +254,7 @@ export function BoardSettingsModal({
           errorMessage={errorMessage}
           onClearError={onClearError}
           onClose={onClose}
+          onPickWorkspace={onPickWorkspace}
           onCreateBoard={onCreateBoard}
         />
       )}
@@ -260,6 +268,7 @@ function EditBoardForm({
   errorMessage,
   onClearError,
   onClose,
+  onPickWorkspace,
   onUpdateBoard,
   onDeleteBoard,
 }: Pick<
@@ -269,6 +278,7 @@ function EditBoardForm({
   | "errorMessage"
   | "onClearError"
   | "onClose"
+  | "onPickWorkspace"
   | "onUpdateBoard"
   | "onDeleteBoard"
 >) {
@@ -320,6 +330,7 @@ function EditBoardForm({
           onWorkspacePathChange={setWorkspacePath}
           workspaceLabel="Linked workspace directory (required for Shell actions & relative file links)"
           workspacePlaceholder="/path/to/your/project"
+          onPickWorkspace={onPickWorkspace}
         />
       </div>
 
@@ -354,10 +365,15 @@ function CreateBoardForm({
   errorMessage,
   onClearError,
   onClose,
+  onPickWorkspace,
   onCreateBoard,
 }: Pick<
   BoardSettingsModalProps,
-  "errorMessage" | "onClearError" | "onClose" | "onCreateBoard"
+  | "errorMessage"
+  | "onClearError"
+  | "onClose"
+  | "onPickWorkspace"
+  | "onCreateBoard"
 >) {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -399,6 +415,7 @@ function CreateBoardForm({
           onWorkspacePathChange={setNewWorkspace}
           workspaceLabel="Workspace directory (optional)"
           workspacePlaceholder="/path/to/project"
+          onPickWorkspace={onPickWorkspace}
           afterPrefixSlot={
             <label className="kg-field">
               <span className="kg-label">Workflow preset</span>
@@ -452,6 +469,7 @@ interface BoardMetadataFieldsProps {
   onWorkspacePathChange: (value: string) => void;
   workspaceLabel: string;
   workspacePlaceholder?: string;
+  onPickWorkspace?: BoardSettingsModalProps["onPickWorkspace"];
   afterPrefixSlot?: ReactNode;
 }
 
@@ -473,8 +491,30 @@ function BoardMetadataFields({
   onWorkspacePathChange,
   workspaceLabel,
   workspacePlaceholder,
+  onPickWorkspace,
   afterPrefixSlot,
 }: BoardMetadataFieldsProps) {
+  const [isPicking, setIsPicking] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+
+  const handleBrowseWorkspace = async () => {
+    if (!onPickWorkspace || isPicking) return;
+    setIsPicking(true);
+    setPickerError(null);
+    try {
+      const result = await onPickWorkspace();
+      if (result.error) {
+        setPickerError(result.error);
+        return;
+      }
+      if (!result.cancelled && result.path) {
+        onWorkspacePathChange(result.path);
+      }
+    } finally {
+      setIsPicking(false);
+    }
+  };
+
   return (
     <>
       <div className="kg-grid-2">
@@ -515,15 +555,37 @@ function BoardMetadataFields({
         />
       </label>
 
-      <label className="kg-field">
-        <span className="kg-label">{workspaceLabel}</span>
-        <input
-          className="kg-input kg-input-mono"
-          placeholder={workspacePlaceholder}
-          value={workspacePath}
-          onChange={(e) => onWorkspacePathChange(e.target.value)}
-        />
-      </label>
+      <div className="kg-field">
+        <label className="kg-label" htmlFor="kg-board-workspace-input">
+          {workspaceLabel}
+        </label>
+        <div className="kg-workspace-input-row">
+          <input
+            id="kg-board-workspace-input"
+            className="kg-input kg-input-mono"
+            placeholder={workspacePlaceholder}
+            value={workspacePath}
+            onChange={(e) => {
+              setPickerError(null);
+              onWorkspacePathChange(e.target.value);
+            }}
+          />
+          {onPickWorkspace && (
+            <button
+              type="button"
+              className="kg-btn kg-btn-sm"
+              disabled={isPicking}
+              onClick={() => void handleBrowseWorkspace()}
+              title="Choose workspace folder"
+            >
+              {isPicking ? "Opening..." : "Browse..."}
+            </button>
+          )}
+        </div>
+        {pickerError && (
+          <div className="kg-field-hint kg-field-hint-warn">{pickerError}</div>
+        )}
+      </div>
     </>
   );
 }

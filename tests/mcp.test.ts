@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { APP_RESOURCE_URI, createKanbanMcpServer } from "../src/server/mcp.js";
+import { pickWorkspaceDirectory } from "../src/server/mcp/boardTools.js";
 import { SqliteRepository } from "../src/server/repositories/SqliteRepository.js";
 import { KanbanViewPayloadSchema } from "../src/shared/types.js";
 
@@ -925,5 +926,32 @@ describe("Kanban Gravity MCP Server", () => {
       (cancelledRes.structuredContent as { run: { status: string } }).run
         .status,
     ).toBe("failed");
+  });
+
+  it("registers kanban_pick_workspace and handles picker results cleanly", async () => {
+    const tools = await client.listTools();
+    expect(tools.tools.some((t) => t.name === "kanban_pick_workspace")).toBe(
+      true,
+    );
+
+    const selected = await pickWorkspaceDirectory(
+      async () => ({ stdout: "/Users/dev/my-project/\n" }),
+      "darwin",
+    );
+    expect(selected).toEqual({
+      path: "/Users/dev/my-project",
+      cancelled: false,
+    });
+
+    const cancelled = await pickWorkspaceDirectory(async () => {
+      const err = new Error("Command failed") as Error & { stderr: string };
+      err.stderr = "execution error: User canceled. (-128)";
+      throw err;
+    }, "darwin");
+    expect(cancelled).toEqual({ path: null, cancelled: true });
+
+    await expect(
+      pickWorkspaceDirectory(async () => ({ stdout: "" }), "linux"),
+    ).rejects.toThrow("only supported on macOS");
   });
 });

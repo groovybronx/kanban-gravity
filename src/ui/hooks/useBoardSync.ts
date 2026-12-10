@@ -2,6 +2,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { useCallback, useEffect, useRef } from "react";
 import {
   KanbanViewPayloadSchema,
+  PickWorkspaceResultSchema,
   type Column,
   type KanbanViewPayload,
 } from "../../shared/types.js";
@@ -265,6 +266,50 @@ export function useBoardSync(
     [runBoardMutation, view, pushToast],
   );
 
+  const pickWorkspace = useCallback(async (): Promise<{
+    path: string | null;
+    cancelled: boolean;
+    error?: string;
+  }> => {
+    if (!app) {
+      return {
+        path: null,
+        cancelled: false,
+        error: "MCP host is not connected.",
+      };
+    }
+    try {
+      const result = await app.callServerTool({
+        name: "kanban_pick_workspace",
+        arguments: {},
+      });
+      if (result.isError) {
+        const text =
+          result.content?.find((c) => c.type === "text")?.text ??
+          "Failed to open folder picker.";
+        return { path: null, cancelled: false, error: text };
+      }
+      const parsed = PickWorkspaceResultSchema.safeParse(
+        result.structuredContent,
+      );
+      if (!parsed.success) {
+        return {
+          path: null,
+          cancelled: false,
+          error: "Unexpected folder picker response.",
+        };
+      }
+      return parsed.data;
+    } catch (err) {
+      return {
+        path: null,
+        cancelled: false,
+        error:
+          err instanceof Error ? err.message : "Failed to open folder picker.",
+      };
+    }
+  }, [app]);
+
   return {
     refreshBoard,
     selectBoard,
@@ -272,5 +317,6 @@ export function useBoardSync(
     updateBoard,
     deleteBoard,
     saveColumns,
+    pickWorkspace,
   };
 }

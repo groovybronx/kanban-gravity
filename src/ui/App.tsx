@@ -555,6 +555,7 @@ export function App() {
               errorMessage={kanban.errorMessage}
               onClearError={kanban.clearError}
               onClose={() => setShowBoardModal(false)}
+              onPickWorkspace={kanban.pickWorkspace}
               onUpdateBoard={kanban.updateBoard}
               onCreateBoard={kanban.createBoard}
               onDeleteBoard={kanban.deleteBoard}

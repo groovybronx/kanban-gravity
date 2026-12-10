@@ -1,7 +1,13 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { BoardPresetSchema, ColumnSchema } from "../../shared/types.js";
+import {
+  BoardPresetSchema,
+  ColumnSchema,
+  type PickWorkspaceResult,
+} from "../../shared/types.js";
 import { formatBoardSummaryText } from "../formatters.js";
 import {
   okJsonResult,
@@ -220,4 +226,75 @@ export function registerBoardTools(
       return okJsonResult(summary, overview);
     }),
   );
+
+  registerAppTool(
+    server,
+    "kanban_pick_workspace",
+    {
+      title: "Pick workspace folder",
+      description:
+        "Open the native macOS folder picker and return the selected directory path.",
+      inputSchema: {},
+      _meta: {
+        ui: { visibility: ["app"] },
+      },
+    },
+    withErrorHandling(async () => {
+      const picked = await pickWorkspaceDirectory();
+      const text = picked.cancelled
+        ? "Folder selection cancelled."
+        : `Selected workspace: ${picked.path}`;
+      return okJsonResult(text, picked);
+    }),
+  );
+}
+
+const execFileAsync = promisify(execFile);
+
+export type FolderPickerRunner = () => Promise<{ stdout: string }>;
+
+export async function pickWorkspaceDirectory(
+  runner?: FolderPickerRunner,
+  platform: NodeJS.Platform = process.platform,
+): Promise<PickWorkspaceResult> {
+  if (platform !== "darwin") {
+    throw new Error(
+      `Native folder picker is only supported on macOS (current platform: ${platform}).`,
+    );
+  }
+
+  const runPicker: FolderPickerRunner =
+    runner ??
+    (() =>
+      execFileAsync(
+        "osascript",
+        [
+          "-e",
+          'POSIX path of (choose folder with prompt "Select workspace folder")',
+        ],
+        { timeout: 120_000 },
+      ));
+
+  try {
+    const { stdout } = await runPicker();
+    const trimmed = stdout.trim().replace(/\/+$/, "");
+    if (!trimmed) {
+      return { path: null, cancelled: true };
+    }
+    return { path: trimmed, cancelled: false };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const stderr =
+      typeof err === "object" && err !== null && "stderr" in err
+        ? String((err as { stderr?: unknown }).stderr ?? "")
+        : "";
+    if (
+      message.includes("User canceled") ||
+      stderr.includes("User canceled") ||
+      stderr.includes("(-128)")
+    ) {
+      return { path: null, cancelled: true };
+    }
+    throw err;
+  }
 }

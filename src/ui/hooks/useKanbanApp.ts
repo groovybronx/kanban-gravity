@@ -50,6 +50,7 @@ export function useKanbanApp() {
     updateBoard: board.updateBoard,
     deleteBoard: board.deleteBoard,
     saveColumns: board.saveColumns,
+    pickWorkspace: board.pickWorkspace,
     createCard: cards.createCard,
     updateCard: cards.updateCard,
     archiveCard: cards.archiveCard,

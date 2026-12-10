@@ -1658,3 +1658,24 @@ html[data-theme="light"] .kg-badge-amber {
   cursor: not-allowed;
   opacity: 0.4;
 }
+
+.kg-workspace-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kg-workspace-input-row .kg-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.kg-field-hint {
+  font-size: 11px;
+  color: var(--kg-text-muted);
+  margin-top: 4px;
+}
+
+.kg-field-hint-warn {
+  color: var(--kg-amber, #f59e0b);
+}
