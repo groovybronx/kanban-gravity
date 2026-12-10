@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef } from "react";
+import { X } from "lucide-react";
 
 export interface ModalShellProps {
   onClose: () => void;
@@ -214,7 +215,7 @@ export function ModalShell({
             onClick={onClose}
             aria-label={closeLabel}
           >
-            ✕
+            <X size={13} strokeWidth={1.75} className="kg-icon" />
           </button>
         </div>
         {children}

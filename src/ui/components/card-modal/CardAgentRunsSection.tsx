@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Board, Card } from "../../../shared/types.js";
 import type { RequestRunChangesInput } from "../../hooks/useKanbanApp.js";
 import { AGENT_RUN_BADGE, formatRelativeTime } from "../../theme.js";
+import { GitBranch } from "lucide-react";
 
 interface CardAgentRunsSectionProps {
   board: Board;
@@ -82,7 +83,12 @@ export function CardAgentRunsSection({
                     <span className="chip chip-mono chip-slate">{run.id}</span>
                     {run.gitBranch && (
                       <span className="chip chip-cyan chip-mono">
-                        🌿 {run.gitBranch}
+                        <GitBranch
+                          size={12}
+                          strokeWidth={1.75}
+                          className="kg-icon"
+                        />{" "}
+                        {run.gitBranch}
                       </span>
                     )}
                     {run.gitCommitSha && (

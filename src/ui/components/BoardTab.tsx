@@ -5,6 +5,7 @@ import type { Board, Card } from "../../shared/types.js";
 import type { TaskFilterState } from "../hooks/useTaskFilters.js";
 import { latestRunByTask, STAGE_COLORS } from "../theme.js";
 import { CardItem } from "./CardItem.js";
+import { Play, Terminal } from "lucide-react";
 import { TaskFilterBar } from "./TaskFilterBar.js";
 
 export { latestRunByTask };
@@ -144,13 +145,30 @@ export function BoardTab({
                 <div className="kg-lane-action">
                   <span
                     style={{
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      minWidth: 0,
                     }}
                   >
-                    {col.action.kind === "shell_command" ? "⌘" : "▶"}{" "}
-                    {col.action.label}
+                    {col.action.kind === "shell_command" ? (
+                      <Terminal
+                        size={12}
+                        strokeWidth={1.75}
+                        className="kg-icon"
+                      />
+                    ) : (
+                      <Play size={12} strokeWidth={1.75} className="kg-icon" />
+                    )}
+                    <span
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {col.action.label}
+                    </span>
                   </span>
                   <button
                     type="button"

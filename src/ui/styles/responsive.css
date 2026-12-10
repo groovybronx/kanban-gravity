@@ -1,0 +1,16 @@
+/* Responsive breakpoints */
+
+@media (max-width: 720px) {
+  .kg-conv-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .kg-grid-2 {
+    grid-template-columns: 1fr;
+  }
+  .kg-controls-row {
+    flex-wrap: wrap;
+  }
+}

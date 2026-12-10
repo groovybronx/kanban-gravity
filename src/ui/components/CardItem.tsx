@@ -6,6 +6,14 @@ import {
   PRIORITY_TOKENS,
   STAGE_COLORS,
 } from "../theme.js";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Ban,
+  Bot,
+  CheckSquare,
+  FileText,
+} from "lucide-react";
 import { StageActionButton } from "./StageActionButton.js";
 
 export interface CardItemProps {
@@ -68,7 +76,7 @@ export function CardItem({
               className="chip chip-amber"
               title={card.blockerReason ?? "Blocked"}
             >
-              ⛔ Blocked
+              <Ban size={12} strokeWidth={1.75} className="kg-icon" /> Blocked
             </span>
           )}
           {latestRun && (
@@ -76,7 +84,7 @@ export function CardItem({
               className={`chip ${AGENT_RUN_BADGE[latestRun.status].chipClass}`}
               title={latestRun.summary || latestRun.status}
             >
-              🤖{" "}
+              <Bot size={12} strokeWidth={1.75} className="kg-icon" />
               {AGENT_RUN_BADGE[latestRun.status].compactLabel ??
                 AGENT_RUN_BADGE[latestRun.status].label}
             </span>
@@ -91,7 +99,7 @@ export function CardItem({
             className="kg-btn kg-btn-sm kg-btn-icon"
             onClick={() => onMoveDirection(card.id, -1)}
           >
-            ←
+            <ArrowLeft size={12} strokeWidth={1.75} className="kg-icon" />
           </button>
           <button
             type="button"
@@ -100,7 +108,7 @@ export function CardItem({
             className="kg-btn kg-btn-sm kg-btn-icon"
             onClick={() => onMoveDirection(card.id, 1)}
           >
-            →
+            <ArrowRight size={12} strokeWidth={1.75} className="kg-icon" />
           </button>
         </div>
       </div>
@@ -116,12 +124,14 @@ export function CardItem({
         <div className="kg-card-badges">
           {totalChecks > 0 && (
             <span className="chip chip-slate chip-mono">
-              ☑ {doneChecks}/{totalChecks}
+              <CheckSquare size={12} strokeWidth={1.75} className="kg-icon" />{" "}
+              {doneChecks}/{totalChecks}
             </span>
           )}
           {card.linkedFiles.length > 0 && (
             <span className="chip chip-cyan chip-mono">
-              📄 {card.linkedFiles.length}
+              <FileText size={12} strokeWidth={1.75} className="kg-icon" />{" "}
+              {card.linkedFiles.length}
             </span>
           )}
           {card.tags.slice(0, 2).map((tag) => (

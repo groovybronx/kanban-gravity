@@ -28,11 +28,11 @@ export interface KanbanServerOptions {
 const KANBAN_MCP_INSTRUCTIONS = [
   "Kanban Gravity is the project's live companion for tasks, ideas, notes, decisions, and agent run tracking.",
   "Autonomous workflow:",
-  "1. Session start: call `project_get_context` (with `taskId` if known) and `instruction_get_pending` to load approved decisions, pinned notes, active runs, and queued user instructions.",
-  "2. Task pickup: before editing code for a task, call `agent_start_run` (passing `runId` if provided in the prompt; this auto-advances `backlog`/`plan` tasks to `develop`). Use `git_link_card` when working on a branch.",
-  "3. Progress & decisions: call `agent_update_run` as files change, `kanban_update_card` to tick checklist items (preserve existing items), and `knowledge_propose_decision` for architectural/design choices (always starts `proposed`; never auto-approve).",
-  "4. Completion & HITL: call `agent_complete_run` when implementation & checks finish (auto-advances `develop` -> `test`), and `instruction_acknowledge` for handled instructions. Never move a task to `complete`/`done` without explicit user confirmation.",
-  "5. Hygiene: search with `card_search` before creating cards, use `card_archive` instead of deleting, and use `agent_report_blocker` if blocked.",
+  "1. Session start: call `project_get_context` (with `taskId` and `tokenBudget` if known; includes approved decisions, pinned notes, active runs, and `pendingInstructions` scoped to `taskId`). Call `instruction_get_pending` if you also need pending instructions across other tasks, and `project_get_overview` for the board's real column IDs (`pipeline`).",
+  '2. Task pickup: before editing code for a task, call `agent_start_run` (pass `runId` if provided; auto-advances forward to the board\'s `role: "active"` execution column — pass `autoAdvance: false` for discovery, planning, or verification runs). Link branch/commits with `git_link_card`.',
+  "3. Progress & decisions: call `agent_update_run` at meaningful milestones, `kanban_update_card` safely (read and merge `checklist`/`linkedFiles`/`tags` to avoid overwriting), and `knowledge_propose_decision` for architectural/design choices (always starts `proposed`; never auto-approve).",
+  '4. Completion & HITL: call `agent_complete_run` when work & checks finish (defaults to `awaiting_review`, auto-advancing forward to `role: "review"`), and `instruction_acknowledge` for handled instructions. Never move a task into a `role: "done"` terminal column without explicit user confirmation.',
+  "5. Hygiene: search with `card_search` / `knowledge_search` before creating cards/decisions, use `card_archive` instead of deleting, and use `agent_report_blocker` if blocked.",
 ].join("\n");
 
 export function createKanbanMcpServer(options: KanbanServerOptions): McpServer {

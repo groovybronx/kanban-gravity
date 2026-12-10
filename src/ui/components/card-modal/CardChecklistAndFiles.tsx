@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Card, ChecklistItem } from "../../../shared/types.js";
 import type { UpdateCardInput } from "../../hooks/useKanbanApp.js";
+import { FileText, X } from "lucide-react";
 
 interface CardChecklistAndFilesProps {
   card: Card;
@@ -95,7 +96,7 @@ export function CardChecklistAndFiles({
               title="Remove item"
               onClick={() => void handleRemoveChecklist(item.id)}
             >
-              ✕
+              <X size={12} strokeWidth={1.75} className="kg-icon" />
             </button>
           </div>
         ))}
@@ -140,9 +141,13 @@ export function CardChecklistAndFiles({
                     font: "inherit",
                     cursor: "pointer",
                     padding: 0,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
                   }}
                 >
-                  📄 {filePath}
+                  <FileText size={12} strokeWidth={1.75} className="kg-icon" />{" "}
+                  {filePath}
                 </button>
                 <button
                   type="button"

@@ -1,0 +1,165 @@
+/* Base reset, theme tokens, shell, and glass surface */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --kg-bg: #0b0e14;
+  --kg-surface: rgba(16, 21, 31, 0.72);
+  --kg-surface-hover: rgba(21, 28, 42, 0.88);
+  --kg-surface-elevated: rgba(18, 24, 36, 0.96);
+  --kg-surface-input: rgba(12, 17, 26, 0.88);
+  --kg-border: rgba(148, 163, 184, 0.16);
+  --kg-border-strong: rgba(148, 163, 184, 0.3);
+  --kg-text-primary: var(--color-text-primary, #e6edf5);
+  --kg-text-secondary: var(--color-text-secondary, #93a4ba);
+  --kg-text-muted: var(--color-text-tertiary, #66758c);
+  --kg-select-bg: linear-gradient(
+    90deg,
+    rgba(20, 35, 52, 0.78),
+    rgba(16, 44, 48, 0.68)
+  );
+  --kg-select-border: rgba(45, 212, 191, 0.38);
+  --kg-callout-bg: linear-gradient(
+    135deg,
+    rgba(30, 58, 118, 0.28),
+    rgba(22, 48, 72, 0.22)
+  );
+  --kg-callout-border: rgba(96, 165, 250, 0.36);
+  --kg-telemetry-bg: linear-gradient(
+    135deg,
+    rgba(16, 28, 46, 0.76),
+    rgba(14, 42, 46, 0.52)
+  );
+  --kg-telemetry-border: rgba(45, 212, 191, 0.24);
+  --kg-pre-bg: rgba(9, 13, 21, 0.74);
+  --kg-font-sans: var(
+    --font-sans,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Inter",
+    "Segoe UI",
+    Roboto,
+    sans-serif
+  );
+  --kg-font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html[data-theme="light"] {
+  --kg-bg: var(--color-background-primary, #f4f7fb);
+  --kg-surface: rgba(255, 255, 255, 0.84);
+  --kg-surface-hover: rgba(255, 255, 255, 0.98);
+  --kg-surface-elevated: rgba(255, 255, 255, 0.98);
+  --kg-surface-input: rgba(248, 250, 252, 0.96);
+  --kg-border: rgba(15, 23, 42, 0.12);
+  --kg-border-strong: rgba(15, 23, 42, 0.24);
+  --kg-text-primary: var(--color-text-primary, #0f172a);
+  --kg-text-secondary: var(--color-text-secondary, #334155);
+  --kg-text-muted: var(--color-text-tertiary, #475569);
+  --kg-select-bg: linear-gradient(
+    90deg,
+    rgba(239, 246, 255, 0.95),
+    rgba(240, 253, 250, 0.95)
+  );
+  --kg-select-border: rgba(13, 148, 136, 0.42);
+  --kg-callout-bg: linear-gradient(
+    135deg,
+    rgba(219, 234, 254, 0.72),
+    rgba(204, 251, 241, 0.46)
+  );
+  --kg-callout-border: rgba(37, 99, 235, 0.34);
+  --kg-telemetry-bg: linear-gradient(
+    135deg,
+    rgba(239, 246, 255, 0.88),
+    rgba(240, 253, 250, 0.82)
+  );
+  --kg-telemetry-border: rgba(13, 148, 136, 0.28);
+  --kg-pre-bg: rgba(241, 245, 249, 0.94);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  width: 100%;
+  background: var(--kg-bg);
+  color: var(--kg-text-primary);
+  font-family: var(--kg-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.kg-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(
+      580px 360px at 94% 6%,
+      rgba(16, 185, 129, 0.16),
+      transparent 62%
+    ),
+    radial-gradient(
+      520px 320px at 6% 16%,
+      rgba(59, 130, 246, 0.14),
+      transparent 64%
+    ),
+    radial-gradient(
+      600px 420px at 90% 84%,
+      rgba(139, 92, 246, 0.16),
+      transparent 64%
+    ),
+    radial-gradient(
+      460px 300px at 12% 82%,
+      rgba(20, 184, 166, 0.1),
+      transparent 64%
+    ),
+    var(--kg-bg);
+}
+
+html[data-theme="light"] .kg-shell {
+  background:
+    radial-gradient(
+      580px 360px at 94% 6%,
+      rgba(16, 185, 129, 0.1),
+      transparent 62%
+    ),
+    radial-gradient(
+      520px 320px at 6% 16%,
+      rgba(59, 130, 246, 0.1),
+      transparent 64%
+    ),
+    radial-gradient(
+      600px 420px at 90% 84%,
+      rgba(139, 92, 246, 0.09),
+      transparent 64%
+    ),
+    var(--kg-bg);
+}
+
+.kg-glass {
+  background: var(--kg-surface);
+  border: 1px solid var(--kg-border);
+  border-radius: 10px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.kg-center-state {
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--kg-text-secondary);
+  font-size: 12px;
+}

@@ -5,6 +5,7 @@ import type { CreateCardInput } from "../hooks/useKanbanApp.js";
 import { PRIORITY_TOKENS } from "../theme.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { ErrorBanner } from "./ErrorBanner.js";
+import { CheckCircle2, Lightbulb, StickyNote } from "lucide-react";
 import { ModalShell } from "./ModalShell.js";
 
 export interface NewCardModalProps {
@@ -17,10 +18,26 @@ export interface NewCardModalProps {
   onCreateCard: (input: CreateCardInput) => Promise<unknown>;
 }
 
-const CARD_TYPE_OPTIONS: ReadonlyArray<{ type: CardType; label: string }> = [
-  { type: "idea", label: "💡 Idea" },
-  { type: "note", label: "📝 Note" },
-  { type: "task", label: "✅ Task" },
+const CARD_TYPE_OPTIONS: ReadonlyArray<{
+  type: CardType;
+  label: string;
+  icon: ReactNode;
+}> = [
+  {
+    type: "idea",
+    label: "Idea",
+    icon: <Lightbulb size={12} strokeWidth={1.75} className="kg-icon" />,
+  },
+  {
+    type: "note",
+    label: "Note",
+    icon: <StickyNote size={12} strokeWidth={1.75} className="kg-icon" />,
+  },
+  {
+    type: "task",
+    label: "Task",
+    icon: <CheckCircle2 size={12} strokeWidth={1.75} className="kg-icon" />,
+  },
 ];
 
 export function NewCardModal({
@@ -82,7 +99,8 @@ export function NewCardModal({
                 className={`kg-btn kg-btn-sm ${cardType === opt.type ? "kg-btn-primary" : ""}`}
                 onClick={() => setCardType(opt.type)}
               >
-                {opt.label}
+                {opt.icon}
+                <span>{opt.label}</span>
               </button>
             ))}
           </div>

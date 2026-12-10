@@ -24,7 +24,7 @@ export function registerAgentTools(
     {
       title: "Start agent run",
       description:
-        "Call when starting implementation on a task (pass runId if provided in the prompt) to track execution and auto-advance backlog/plan tasks to develop.",
+        "Call when starting work on a task (pass runId if provided in the prompt) to track execution and auto-advance forward to the board's active execution column (pass autoAdvance: false for planning or in-stage runs).",
       inputSchema: {
         boardId: z.string().optional(),
         taskId: z.string().min(1),
@@ -97,7 +97,7 @@ export function registerAgentTools(
     {
       title: "Complete agent run",
       description:
-        "Call when task work finishes (defaults to awaiting_review, auto-advancing develop -> test) or fails, with summary, result, and touchedFiles.",
+        "Call when task work finishes (defaults to awaiting_review, auto-advancing forward to the board's review column unless autoAdvance: false) or fails, with summary, result, and touchedFiles.",
       inputSchema: {
         boardId: z.string().optional(),
         runId: z.string().min(1),
