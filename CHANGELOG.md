@@ -2,7 +2,16 @@
 
 All notable changes to **Kanban Gravity** are documented in this file.
 
-## [Unreleased] — 2026-12-09
+## [Unreleased] — 2026-12-10
+
+### Added & Hardened (Reliability & Release Hardening — Plan 13)
+
+- **Node.js Runtime Compatibility**: Enforced `engines.node >= 22.13.0` in `package.json` and added pre-launch version checks with clear diagnostics in `plugin/bin/kanban-server`.
+- **AgentRun State Machine & Deduplication**: Centralized transition validation (`AGENT_RUN_TRANSITIONS`), enforced single active `AgentRun` per `(board_id, task_id)` at service and SQLite partial unique index (`schema_version = 4`) levels, and added structured observability logs.
+- **Instruction Delivery Lifecycle & Crash Recovery**: Added `sending` and `delivery_unknown` states for `PendingInstruction` with explicit human recovery (`Resend` / `Mark Acknowledged`) and idempotent startup crash recovery for interrupted `sending` instructions and orphaned `running` runs.
+- **Pipeline Role Resolution**: Prioritized explicit `Column.role` over ID/title heuristics in `taskStageTransition.ts`.
+- **SQLite FTS5 Consistency & Migration**: Excluded archived cards from `fts_entries`, added `rebuildFtsIndex()` and `schema_version = 5` FTS5 rebuild migration, and documented why `searchBoardKnowledge` remains the canonical board-scoped search engine.
+- **UI Reliability & Accessibility**: Hardened `ModalShell` (initial focus, `Tab`/`Shift+Tab` focus trap, focus restoration, topmost `Escape`, ref-counted body scroll lock), `ConfirmButton` (async double-click protection and error recovery), and `useMcpHost` (`runGuardedBoardMutation` stale-board response/error rejection).
 
 ### Changed
 

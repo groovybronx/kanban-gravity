@@ -73,6 +73,11 @@ export function scoreWeightedFields(
 
 /**
  * Shared local weighted search across board decisions, cards, notes, and messages.
+ *
+ * Retained as the canonical search engine for both `KnowledgeService.searchKnowledge` (server)
+ * and `GlobalSearchModal` (UI) instead of SQLite FTS5 because it runs identically in browser and
+ * Node contexts, supports partial-token substring matching (e.g. card keys like `KBG-12`),
+ * weighted field scoring, tag/category filtering, and decision approval-status filtering.
  */
 export function searchBoardKnowledge(
   board: Board,

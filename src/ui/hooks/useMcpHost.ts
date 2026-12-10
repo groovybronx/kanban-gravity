@@ -35,6 +35,101 @@ export interface BoardMutationOptions {
   successToast?: MutationSuccessToast;
 }
 
+export interface GuardedBoardMutationDeps {
+  callServerTool: (params: {
+    name: string;
+    arguments: Record<string, unknown>;
+  }) => Promise<CallToolResult>;
+  getActiveBoardId: () => string | undefined;
+  applyToolResult: (result: CallToolResult) => KanbanViewPayload | null;
+  setErrorMessage: (message: string) => void;
+  pushToast: (title: string, detail: string, tone?: StageColor) => void;
+}
+
+/**
+ * Execute a board mutation while discarding stale responses/errors if the user
+ * switched away from the mutation's target board while the request was in flight.
+ */
+export async function runGuardedBoardMutation(
+  name: string,
+  args: Record<string, unknown>,
+  options: BoardMutationOptions | undefined,
+  deps: GuardedBoardMutationDeps,
+): Promise<KanbanViewPayload | null> {
+  const currentBoardId = deps.getActiveBoardId();
+  const resolvedArgs =
+    options?.injectBoardId && args.boardId === undefined && currentBoardId
+      ? { boardId: currentBoardId, ...args }
+      : args;
+
+  const expectedBoardId =
+    options?.expectedBoardId ??
+    (name !== "kanban_get_board" && typeof resolvedArgs.boardId === "string"
+      ? resolvedArgs.boardId
+      : undefined);
+
+  const isStaleBoard = () =>
+    Boolean(expectedBoardId && deps.getActiveBoardId() !== expectedBoardId);
+
+  let result: CallToolResult;
+  try {
+    result = await deps.callServerTool({
+      name,
+      arguments: resolvedArgs,
+    });
+  } catch (err) {
+    if (isStaleBoard()) {
+      return null;
+    }
+    throw err;
+  }
+
+  if (isStaleBoard()) {
+    return null;
+  }
+
+  if (result.isError) {
+    const message = extractToolErrorMessage(result);
+    deps.setErrorMessage(message);
+    if (options?.errorToastTitle) {
+      deps.pushToast(options.errorToastTitle, message, "amber");
+    }
+    return null;
+  }
+
+  let nextView: KanbanViewPayload | null;
+  if (!options?.refreshAfter) {
+    nextView = deps.applyToolResult(result);
+  } else {
+    const targetBoardId = expectedBoardId ?? deps.getActiveBoardId();
+    let refreshResult: CallToolResult;
+    try {
+      refreshResult = await deps.callServerTool({
+        name: "kanban_get_board",
+        arguments: targetBoardId ? { boardId: targetBoardId } : {},
+      });
+    } catch (err) {
+      if (isStaleBoard()) {
+        return null;
+      }
+      throw err;
+    }
+    if (isStaleBoard()) {
+      return null;
+    }
+    nextView = deps.applyToolResult(refreshResult);
+  }
+
+  if (nextView && options?.successToast) {
+    deps.pushToast(
+      options.successToast.title,
+      options.successToast.detail,
+      options.successToast.tone ?? "teal",
+    );
+  }
+  return nextView;
+}
+
 export function useMcpHost() {
   const [view, setView] = useState<KanbanViewPayload | null>(null);
   const [hostContext, setHostContext] = useState<McpUiHostContext | undefined>(
@@ -277,58 +372,16 @@ export function useMcpHost() {
       args: Record<string, unknown>,
       options?: BoardMutationOptions,
     ): Promise<KanbanViewPayload | null> =>
-      runTrackedTool(options?.errorToastTitle, async (connectedApp) => {
-        const currentBoardId = activeBoardIdRef.current;
-        const resolvedArgs =
-          options?.injectBoardId && args.boardId === undefined && currentBoardId
-            ? { boardId: currentBoardId, ...args }
-            : args;
-
-        const result = await callToolChecked(
-          connectedApp,
-          name,
-          resolvedArgs,
-          options?.errorToastTitle,
-        );
-        if (!result) {
-          return null;
-        }
-        if (
-          options?.expectedBoardId &&
-          activeBoardIdRef.current !== options.expectedBoardId
-        ) {
-          return null;
-        }
-
-        let nextView: KanbanViewPayload | null;
-        if (!options?.refreshAfter) {
-          nextView = applyToolResult(result);
-        } else {
-          const targetBoardId =
-            options.expectedBoardId ?? activeBoardIdRef.current;
-          const refreshResult = await connectedApp.callServerTool({
-            name: "kanban_get_board",
-            arguments: targetBoardId ? { boardId: targetBoardId } : {},
-          });
-          if (
-            options.expectedBoardId &&
-            activeBoardIdRef.current !== options.expectedBoardId
-          ) {
-            return null;
-          }
-          nextView = applyToolResult(refreshResult);
-        }
-
-        if (nextView && options?.successToast) {
-          pushToast(
-            options.successToast.title,
-            options.successToast.detail,
-            options.successToast.tone ?? "teal",
-          );
-        }
-        return nextView;
-      }),
-    [runTrackedTool, callToolChecked, applyToolResult, pushToast],
+      runTrackedTool(options?.errorToastTitle, (connectedApp) =>
+        runGuardedBoardMutation(name, args, options, {
+          callServerTool: (params) => connectedApp.callServerTool(params),
+          getActiveBoardId: () => activeBoardIdRef.current,
+          applyToolResult,
+          setErrorMessage,
+          pushToast,
+        }),
+      ),
+    [runTrackedTool, applyToolResult, pushToast],
   );
 
   const renderedBoardId = view?.activeBoardId ?? null;

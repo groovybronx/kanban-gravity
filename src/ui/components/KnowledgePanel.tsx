@@ -435,7 +435,10 @@ export function KnowledgePanel({
                           label="Reject"
                           confirmLabel="Confirm reject"
                           disabled={isMutating}
-                          onConfirm={() => void onRejectDecision(decision.id)}
+                          onConfirm={async () => {
+                            const res = await onRejectDecision(decision.id);
+                            return res !== null && res !== false;
+                          }}
                         />
                       </>
                     )}

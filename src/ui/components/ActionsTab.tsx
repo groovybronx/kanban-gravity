@@ -174,7 +174,7 @@ export function ActionsTab({
     await onSaveColumns(next.map((c, idx) => ({ ...c, order: idx })));
   };
 
-  const handleDeleteColumn = async (colId: string) => {
+  const handleDeleteColumn = async (colId: string): Promise<boolean> => {
     const next = sortedColumns
       .filter((c) => c.id !== colId)
       .map((c, idx) => ({ ...c, order: idx }));
@@ -183,6 +183,7 @@ export function ActionsTab({
       setEditingId(null);
       setDraft(null);
     }
+    return Boolean(res);
   };
 
   const handleAddColumn = async (e: FormEvent) => {
@@ -516,7 +517,7 @@ export function ActionsTab({
                           ? "Move or delete all cards in this column before removing it"
                           : "Remove column"
                       }
-                      onConfirm={() => void handleDeleteColumn(col.id)}
+                      onConfirm={() => handleDeleteColumn(col.id)}
                     />
 
                     <button type="submit" className="kg-btn kg-btn-primary">

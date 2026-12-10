@@ -336,7 +336,10 @@ function EditBoardForm({
           }
           onConfirm={async () => {
             const res = await onDeleteBoard(board.id);
-            if (res) onClose();
+            if (res) {
+              onClose();
+            }
+            return Boolean(res);
           }}
         />
         <button type="submit" className="kg-btn kg-btn-primary">

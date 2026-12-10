@@ -31,7 +31,7 @@ import type {
   StoreRepository,
 } from "./StoreRepository.js";
 
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 5;
 
 /**
  * A `sending` instruction whose last attempt is newer than this lease may still be
@@ -461,6 +461,17 @@ export class SqliteRepository implements StoreRepository {
     return found;
   }
 
+  /**
+   * Board-scoped SQLite FTS5 full-text search across active cards, decisions, and messages.
+   *
+   * Architectural note: `KnowledgeService.searchKnowledge` and the UI `GlobalSearchModal`
+   * intentionally use the shared in-memory `searchBoardKnowledge` helper instead of `searchFts`
+   * because board-scoped knowledge search requires substring matching (e.g. partial card IDs),
+   * weighted field scoring, tag/category filtering, and decision approval-status filtering,
+   * all running identically on server and client in sub-millisecond time for project boards.
+   * `fts_entries` is kept strictly consistent with active board entities for direct SQLite
+   * full-text queries and future cross-board or large-archive search.
+   */
   public async searchFts(
     boardId: string | undefined,
     query: string,
@@ -472,17 +483,31 @@ export class SqliteRepository implements StoreRepository {
       if (!ftsQuery) {
         return [];
       }
+      const safeLimit = Number.isFinite(limit)
+        ? Math.max(1, Math.min(200, Math.floor(limit)))
+        : 50;
       const data = this.readStoreFromDb(db);
       const board = this.resolveBoard(data, boardId);
       const rows = db
         .prepare(
-          `SELECT entity_type, entity_id, board_id, title, snippet(fts_entries, 4, '[', ']', '...', 16) AS snippet
+          `SELECT fts_entries.entity_type, fts_entries.entity_id, fts_entries.board_id, fts_entries.title,
+                  snippet(fts_entries, 4, '[', ']', '...', 16) AS snippet
            FROM fts_entries
-           WHERE fts_entries MATCH ? AND board_id = ?
+           WHERE fts_entries MATCH ?
+             AND fts_entries.board_id = ?
+             AND (
+               fts_entries.entity_type != 'card'
+               OR EXISTS (
+                 SELECT 1 FROM cards c
+                 WHERE c.board_id = fts_entries.board_id
+                   AND c.id = fts_entries.entity_id
+                   AND c.archived_at IS NULL
+               )
+             )
            ORDER BY bm25(fts_entries)
            LIMIT ?`,
         )
-        .all(ftsQuery, board.id, limit) as SqlRow[];
+        .all(ftsQuery, board.id, safeLimit) as SqlRow[];
 
       return rows.map((row) => ({
         entityType: asString(row["entity_type"]) as
@@ -492,6 +517,28 @@ export class SqliteRepository implements StoreRepository {
         title: asString(row["title"]),
         snippet: asString(row["snippet"]),
       }));
+    });
+  }
+
+  /**
+   * Rebuild the entire `fts_entries` FTS5 index from current SQLite tables.
+   * Excludes archived cards (`archived_at IS NOT NULL`) so stale archived hits cannot appear.
+   */
+  public async rebuildFtsIndex(): Promise<void> {
+    return this.enqueue(async () => {
+      const db = await this.ensureReady();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        this.rebuildFtsIndexFromDb(db);
+        db.exec("COMMIT");
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback error if transaction was not active.
+        }
+        throw err;
+      }
     });
   }
 
@@ -570,16 +617,17 @@ export class SqliteRepository implements StoreRepository {
 
       db.exec(SCHEMA_SQL);
 
-      const versionRow = db
-        .prepare("SELECT value FROM store_meta WHERE key = 'schema_version'")
-        .get() as SqlRow | undefined;
-      const currentVersion = versionRow
-        ? Number.parseInt(asString(versionRow["value"], "0"), 10) || 0
-        : 0;
-
       if (dbExisted) {
         db.exec("BEGIN IMMEDIATE;");
         try {
+          const versionRow = db
+            .prepare(
+              "SELECT value FROM store_meta WHERE key = 'schema_version'",
+            )
+            .get() as SqlRow | undefined;
+          const currentVersion = versionRow
+            ? Number.parseInt(asString(versionRow["value"], "0"), 10) || 0
+            : 0;
           this.runSchemaMigrations(db, currentVersion);
           if (currentVersion < CURRENT_SCHEMA_VERSION) {
             db.prepare(
@@ -855,7 +903,67 @@ export class SqliteRepository implements StoreRepository {
     if (currentVersion < 4) {
       this.migrateSingleActiveAgentRunPerTask(db);
     }
+    if (currentVersion < 5) {
+      this.rebuildFtsIndexFromDb(db);
+    }
     this.ensureActiveAgentRunUniqueIndex(db);
+  }
+
+  private rebuildFtsIndexFromDb(db: DatabaseSync): void {
+    db.exec("DELETE FROM fts_entries;");
+    const insertFts = db.prepare(
+      `INSERT INTO fts_entries (entity_type, entity_id, board_id, title, body, tags)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+
+    const cardStmt = db.prepare(
+      `SELECT id, board_id, title, description, notes, exploration_notes, tags_json
+       FROM cards
+       WHERE archived_at IS NULL`,
+    );
+    for (const rawRow of cardStmt.iterate()) {
+      const row = rawRow as SqlRow;
+      const tags = parseJsonField<string[]>(
+        row["tags_json"],
+        [],
+        "cards.tags_json",
+      );
+      insertFts.run(
+        "card",
+        asString(row["id"]),
+        asString(row["board_id"]),
+        asString(row["title"]),
+        `${asString(row["description"])}\n${asString(row["notes"])}\n${asString(row["exploration_notes"])}`,
+        tags.join(" "),
+      );
+    }
+
+    db.exec(
+      `INSERT INTO fts_entries (entity_type, entity_id, board_id, title, body, tags)
+       SELECT 'message', id, board_id, conversation_id, content, ''
+       FROM messages`,
+    );
+
+    const decStmt = db.prepare(
+      `SELECT id, board_id, title, description, rationale, tags_json
+       FROM decisions`,
+    );
+    for (const rawRow of decStmt.iterate()) {
+      const row = rawRow as SqlRow;
+      const tags = parseJsonField<string[]>(
+        row["tags_json"],
+        [],
+        "decisions.tags_json",
+      );
+      insertFts.run(
+        "decision",
+        asString(row["id"]),
+        asString(row["board_id"]),
+        asString(row["title"]),
+        `${asString(row["description"])}\n${asString(row["rationale"])}`,
+        tags.join(" "),
+      );
+    }
   }
 
   private migrateSingleActiveAgentRunPerTask(db: DatabaseSync): void {
@@ -1442,14 +1550,16 @@ export class SqliteRepository implements StoreRepository {
         card.createdAt,
         card.updatedAt,
       );
-      insertFts.run(
-        "card",
-        card.id,
-        board.id,
-        card.title,
-        `${card.description}\n${card.notes}\n${card.explorationNotes}`,
-        card.tags.join(" "),
-      );
+      if (card.archivedAt === null) {
+        insertFts.run(
+          "card",
+          card.id,
+          board.id,
+          card.title,
+          `${card.description}\n${card.notes}\n${card.explorationNotes}`,
+          card.tags.join(" "),
+        );
+      }
     }
 
     for (const card of board.cards) {

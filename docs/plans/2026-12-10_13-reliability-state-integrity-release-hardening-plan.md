@@ -111,45 +111,45 @@ Baseline checks on `208874e`:
 
 ### Batch 6 — SQLite Search & Performance (P2)
 
-- [ ] **6.1 Decide and document FTS5 vs in-memory search**:
+- [x] **6.1 Decide and document FTS5 vs in-memory search**:
   - Evaluate `SqliteRepository.searchFts` vs `KnowledgeService` / `searchBoardKnowledge` (which handles tags, categories, project context, and decision approval filtering).
   - Either wire `searchFts` cleanly where appropriate without regressing tag/category/approval filtering, OR document why in-memory `searchBoardKnowledge` is retained for board-scoped knowledge and ensure `fts_entries` stays strictly consistent (or is cleanly scoped/rebuilt) on insert/update/delete/archive/restore/migration.
-- [ ] **6.2 Verify FTS5 consistency & SQLite performance bounds**:
+- [x] **6.2 Verify FTS5 consistency & SQLite performance bounds**:
   - Ensure deleted/archived/updated entities never return stale FTS5 hits, and verify `board_id` isolation (no cross-board leakage).
   - Add lightweight benchmark/timing assertions or measurements for read/write operations at realistic board sizes.
-- [ ] **6.3 Tests**:
+- [x] **6.3 Tests**:
   - Test FTS5 search for cards and decisions, updates to indexed content, deletions, board isolation, and index rebuild/migration.
-- [ ] **Batch 6 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- [x] **Batch 6 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
 
 ### Batch 7 — UI Reliability & Accessibility (P2)
 
-- [ ] **7.1 Harden `ModalShell.tsx`**:
+- [x] **7.1 Harden `ModalShell.tsx`**:
   - Add initial focus management on open, `Tab`/`Shift+Tab` focus trapping within the topmost dialog, focus restoration to the previously focused element on close, and body scroll locking while modals are open.
   - Ensure nested modals only allow interaction and `Escape` closing on the topmost modal.
-- [ ] **7.2 Harden `ConfirmButton.tsx` & mutation hooks**:
+- [x] **7.2 Harden `ConfirmButton.tsx` & mutation hooks**:
   - Track async `pending` state inside `ConfirmButton` so double-clicks are prevented, buttons are disabled while `onConfirm` runs, and errors keep/restore usable state instead of faking success.
   - Verify mutation hooks (`useMcpHost.ts`, `useBoardSync.ts`, `useCardActions.ts`) ignore stale board responses and surface errors clearly.
-- [ ] **7.3 Tests**:
+- [x] **7.3 Tests**:
   - Add UI tests covering `ModalShell` focus/Escape/nested behavior, `ConfirmButton` async double-click protection & error recovery, and stale-board mutation race protection.
-- [ ] **Batch 7 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- [x] **Batch 7 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
 
 ### Batch 8 — Documentation & Operational Consistency (P2)
 
-- [ ] **8.1 Update `README.md`, `docs/USER_GUIDE.md`, and `CHANGELOG.md`**:
+- [x] **8.1 Update `README.md`, `docs/USER_GUIDE.md`, and `CHANGELOG.md`**:
   - Document Node.js `>=22.13.0`, installation, startup error handling, `kanban.db` location, WAL mode, versioned migrations, backup/restore, JSON cold-start migration, crash recovery, `AgentRun` lifecycle & deduplication, `PendingInstruction` lifecycle including `delivery_unknown`, and pipeline role resolution.
   - Verify version consistency (`1.0.0`) across `package.json`, `plugin/plugin.json`, `README.md`, `CHANGELOG.md`, and `USER_GUIDE.md`.
-- [ ] **Batch 8 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- [x] **Batch 8 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
 
 ### Batch 9 — Integration Tests & Release Validation (P1)
 
-- [ ] **9.1 End-to-end integration test scenarios (A–F)**:
+- [x] **9.1 End-to-end integration test scenarios (A–F)**:
   - Scenario A: Full `AgentRun` lifecycle (create task -> start -> dedup -> complete -> `awaiting_review` -> reject agent approval -> human approve -> pipeline advance -> history).
   - Scenario B: Concurrent `AgentRun` start calls + server/repo reload persistence.
   - Scenario C: Instruction delivery lifecycle including `delivery_unknown` on post-send persistence failure and explicit human recovery.
   - Scenario D: Pipeline Simple, Advanced, and custom with conflicting IDs/explicit roles.
   - Scenario E: Full SQLite persistence across server restart (boards, cards, conversations, knowledge, runs, instructions).
   - Scenario F: UI modal keyboard navigation, `ConfirmButton` double-click prevention, and board-switch race handling.
-- [ ] **9.2 Final Acceptance & Release Validation** _(Addendum H)_:
+- [x] **9.2 Final Acceptance & Release Validation** _(Addendum H)_:
   - Verify all 8 final acceptance guarantees: (1) no unintended duplicate active `AgentRun`s, (2) no illegal `AgentRun` transitions, (3) no automatic resend of uncertain instructions, (4) no silent loss of instructions or historical records, (5) idempotent recovery after server restart, (6) safe SQLite migration with legacy data, (7) strict human approval boundaries, (8) consistent UI, MCP, service, and DB states.
   - Explicitly distinguish guarantees provided by Antigravity host APIs vs internal Kanban Gravity guarantees (never claim exactly-once delivery or confirmed agent receipt unless provided by the underlying protocol).
   - Run `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm run install:plugin` (verify clean package contents).
