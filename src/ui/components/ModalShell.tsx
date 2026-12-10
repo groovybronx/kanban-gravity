@@ -135,11 +135,20 @@ export function ModalShell({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useEffect(() => {
-    const previouslyFocused =
+  // Capture focus before React commits autoFocus on elements inside the modal.
+  const previouslyFocusedRef = useRef<HTMLElement | null | undefined>(
+    undefined,
+  );
+  if (previouslyFocusedRef.current === undefined) {
+    previouslyFocusedRef.current =
+      typeof document !== "undefined" &&
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+  }
+
+  useEffect(() => {
+    const previouslyFocused = previouslyFocusedRef.current ?? null;
     const releaseScrollLock = acquireBodyScrollLock(document);
 
     const backdrop = backdropRef.current;

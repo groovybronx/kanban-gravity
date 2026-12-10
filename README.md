@@ -28,7 +28,7 @@ Designed for human-in-the-loop software delivery, it unites project overview tel
   - Asynchronous `PendingInstruction` queue (`queued` → `sending` → `delivered` → `acknowledged`, plus `failed` with exponential backoff & retry and `delivery_unknown` when post-send persistence fails—requiring explicit human resend/ack recovery instead of blind auto-resend).
 - **Tracked Agent Execution (`AgentRun`)**:
   - Structured, strictly validated lifecycle (`queued` → `running` → `awaiting_review` → `approved` / `failed` / `blocked`) with single-active-run-per-task deduplication, bidirectional `Card.blocked` sync, and explicit human review (`Approve` / `Request changes`) in `CardModal`.
-  - Pipeline progression resolves stage roles via explicit `Column.role` (`backlog`, `planning`, `active`, `review`, `release`, `done`) before falling back to column ID/title heuristics.
+  - Pipeline progression resolves stage roles via explicit `Column.role` (`backlog`, `active`, `review`, `done`) before falling back to column ID/title heuristics.
 - **Hybrid Stage-Linked Actions (Security-Hardened)**:
   - **Agent Prompt (`agent_prompt`)**: Renders `{{card.*}}` / `{{column.*}}` / `{{board.*}}` templates and dispatches to `current`, `new`, or `context_only` (with clipboard fallback in `global` view).
   - **Shell Command (`shell_command`)**: Executes inside `workspacePath` with filtered `process.env`, process-group timeout termination, and metadata passed strictly via `KANBAN_*` environment variables (no shell string interpolation).

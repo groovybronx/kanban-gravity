@@ -12,6 +12,7 @@ import { BoardService } from "../src/server/services/BoardService.js";
 import { CardService } from "../src/server/services/CardService.js";
 import { ConversationService } from "../src/server/services/ConversationService.js";
 import { KnowledgeService } from "../src/server/services/KnowledgeService.js";
+import { advanceTaskStageInBoard } from "../src/server/services/taskStageTransition.js";
 import { KanbanViewPayloadSchema } from "../src/shared/types.js";
 import { executeConfirmAction } from "../src/ui/components/ConfirmButton.js";
 import { handleModalKeyDown } from "../src/ui/components/ModalShell.js";
@@ -119,6 +120,14 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
         afterCompleteView.board.cards.find((c) => c.id === task.id)?.columnId,
       ).toBe("test");
 
+      // Verify agent_approve_run is restricted to app visibility (not exposed to models)
+      const { tools } = await client.listTools();
+      const approveTool = tools.find((t) => t.name === "agent_approve_run");
+      expect(approveTool).toBeDefined();
+      const approveMeta = approveTool?._meta as
+        { ui?: { visibility?: string[] } } | undefined;
+      expect(approveMeta?.ui?.visibility).toEqual(["app"]);
+
       // Reject model self-approval via agent_update_run
       const selfApprove = await client.callTool({
         name: "agent_update_run",
@@ -129,7 +138,7 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
       // Human approval advances test -> uat and records approved status + history
       const approved = await client.callTool({
         name: "agent_approve_run",
-        arguments: { runId: run1.id, approvedBy: "human" },
+        arguments: { runId: run1.id },
       });
       expect(approved.isError).not.toBe(true);
 
@@ -177,9 +186,17 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
     expect(uniqueIds.size).toBe(1);
     repo1.close();
 
-    // Reload repository from disk
+    // Reload repository from disk and verify deduplication persists across restarts
     const repo2 = new SqliteRepository(tempDir);
+    const agents2 = new AgentService(repo2, new ActivityService());
     try {
+      const retried = await agents2.startRunWithTransition({
+        taskId: card.id,
+        summary: "Caller after restart",
+      });
+      expect(retried.run.id).toBe(results[0]?.run.id);
+      expect(retried.alreadyActive).toBe(true);
+
       const store = await repo2.read();
       const board = repo2.resolveBoard(store, undefined);
       const runs = board.agentRuns.filter((r) => r.taskId === card.id);
@@ -207,7 +224,19 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
       const sending = await convs.markSending(undefined, ins.id);
       expect(sending.status).toBe("sending");
 
-      // Simulate host send succeeded, then post-send persistence fails -> delivery_unknown
+      // Simulate host send succeeded, then post-send markDelivered persistence fails -> delivery_unknown
+      const origUpdate = repo.update.bind(repo);
+      const failOnceSpy = vi
+        .spyOn(repo, "update")
+        .mockImplementationOnce(async () => {
+          throw new Error("Simulated SQLite persistence failure after send");
+        })
+        .mockImplementation((fn) => origUpdate(fn));
+      await expect(convs.markDelivered(undefined, ins.id)).rejects.toThrow(
+        "Simulated SQLite persistence failure after send",
+      );
+      failOnceSpy.mockRestore();
+
       const unknown = await convs.markDeliveryUnknown(
         undefined,
         ins.id,
@@ -263,7 +292,66 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
       });
       expect(advanced.board.columns).toHaveLength(7);
 
-      // Custom board where column ID "review" has explicit role "backlog" and "stage-x" has role "review"
+      // 1) In-memory legacy board where untyped column ID "review" (no role) coexists with "stage-x" (role: "review")
+      const untypedAliasBoard = await boards.createBoard({
+        name: "Untyped Alias vs Explicit Role",
+        preset: "simple",
+      });
+      const legacyBoard = structuredClone(untypedAliasBoard.board);
+      legacyBoard.columns = [
+        {
+          id: "review",
+          title: "Review Alias",
+          color: "slate",
+          order: 0,
+          wipLimit: null,
+          action: null,
+        },
+        {
+          id: "build",
+          title: "Build",
+          role: "active",
+          color: "blue",
+          order: 1,
+          wipLimit: null,
+          action: null,
+        },
+        {
+          id: "stage-x",
+          title: "QA Gate",
+          role: "review",
+          color: "amber",
+          order: 2,
+          wipLimit: null,
+          action: null,
+        },
+        {
+          id: "shipped",
+          title: "Shipped",
+          role: "done",
+          color: "emerald",
+          order: 3,
+          wipLimit: null,
+          action: null,
+        },
+      ];
+      const { card: aliasCard } = await cards.createCard({
+        boardId: untypedAliasBoard.board.id,
+        type: "task",
+        title: "Explicit role beats untyped alias",
+      });
+      const legacyCard = { ...aliasCard, columnId: "build" };
+      legacyBoard.cards.push(legacyCard);
+      const aliasTransition = advanceTaskStageInBoard(
+        legacyBoard,
+        legacyCard,
+        "test",
+        { actor: "test-actor", now: new Date().toISOString() },
+      );
+      expect(aliasTransition.moved).toBe(true);
+      expect(aliasTransition.toColumnId).toBe("stage-x");
+
+      // 2) Custom board where column ID "review" has explicit role "backlog" and "stage-x" has role "review"
       const custom = await boards.createBoard({
         name: "Custom Conflicting IDs",
         preset: "simple",
@@ -417,9 +505,15 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
     }
   });
 
-  it("Scenario F: UI modal keyboard navigation, ConfirmButton double-click prevention, and board-switch race handling", async () => {
-    // 1. Modal keyboard navigation
-    const btn = {
+  it("Scenario F: UI modal keyboard navigation, ConfirmButton double-click/failure guards, and board-switch race handling", async () => {
+    // 1. Modal keyboard navigation (Escape + Tab / Shift+Tab focus trap)
+    const btn1 = {
+      tabIndex: 0,
+      focus: vi.fn(),
+      hasAttribute: () => false,
+      getAttribute: () => null,
+    } as unknown as HTMLElement & { focus: ReturnType<typeof vi.fn> };
+    const btn2 = {
       tabIndex: 0,
       focus: vi.fn(),
       hasAttribute: () => false,
@@ -428,17 +522,33 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
     const backdrop = {
       contains: () => true,
       querySelectorAll: () => ({
-        length: 1,
-        item: () => btn,
+        length: 2,
+        item: (i: number) => (i === 0 ? btn1 : btn2),
         [Symbol.iterator]: function* () {
-          yield btn;
+          yield btn1;
+          yield btn2;
         },
       }),
     } as unknown as HTMLElement;
     const doc = {
-      activeElement: btn,
+      activeElement: btn2,
       querySelectorAll: () => ({ length: 1, item: () => backdrop }),
     } as unknown as Document;
+
+    const tabPreventDefault = vi.fn();
+    expect(
+      handleModalKeyDown(
+        {
+          key: "Tab",
+          shiftKey: false,
+          isComposing: false,
+          preventDefault: tabPreventDefault,
+        },
+        { backdrop, modal: backdrop, onClose: vi.fn(), doc },
+      ),
+    ).toBe(true);
+    expect(tabPreventDefault).toHaveBeenCalledTimes(1);
+    expect(btn1.focus).toHaveBeenCalledTimes(1);
 
     const onClose = vi.fn();
     expect(
@@ -454,7 +564,7 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
     ).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // 2. ConfirmButton double-click prevention
+    // 2. ConfirmButton double-click prevention + failed-result retention
     let inFlight = false;
     let pending = false;
     let confirming = true;
@@ -486,33 +596,40 @@ describe("Batch 9 — End-to-End Integration Scenarios (A–F)", () => {
     expect(pending).toBe(false);
     expect(confirming).toBe(false);
 
-    // 3. Board-switch race handling
+    confirming = true;
+    expect(await executeConfirmAction(() => false, cb)).toBe(false);
+    expect(confirming).toBe(true);
+    expect(pending).toBe(false);
+
+    // 3. Board-switch race handling (including injectBoardId + stale rejection)
     let activeBoardId: string | undefined = "board-1";
     let committed = false;
-    let resolveMutation!: (res: {
-      content: { type: "text"; text: string }[];
-    }) => void;
+    let rejectMutation!: (err: Error) => void;
+    const setErrorMessage = vi.fn();
+    const pushToast = vi.fn();
     const race = runGuardedBoardMutation(
       "kanban_update_card",
-      { boardId: "board-1", cardId: "KBG-1", title: "Stale" },
-      undefined,
+      { cardId: "KBG-1", title: "Stale" },
+      { injectBoardId: true, errorToastTitle: "Update failed" },
       {
         callServerTool: () =>
-          new Promise((resolve) => {
-            resolveMutation = resolve;
+          new Promise((_, reject) => {
+            rejectMutation = reject;
           }),
         getActiveBoardId: () => activeBoardId,
         applyToolResult: () => {
           committed = true;
           return null;
         },
-        setErrorMessage: vi.fn(),
-        pushToast: vi.fn(),
+        setErrorMessage,
+        pushToast,
       },
     );
     activeBoardId = "board-2";
-    resolveMutation({ content: [{ type: "text", text: "ok" }] });
+    rejectMutation(new Error("Old board transport failure"));
     expect(await race).toBeNull();
     expect(committed).toBe(false);
+    expect(setErrorMessage).not.toHaveBeenCalled();
+    expect(pushToast).not.toHaveBeenCalled();
   });
 });

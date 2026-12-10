@@ -8,7 +8,7 @@ export interface ConfirmButtonProps {
   disabled?: boolean;
   title?: string;
   className?: string;
-  onConfirm: () => void | Promise<void>;
+  onConfirm: () => boolean | void | Promise<boolean | void>;
 }
 
 export interface ConfirmExecutionCallbacks {
@@ -25,7 +25,7 @@ export interface ConfirmExecutionCallbacks {
  * state recovery (closes confirmation only on success, restores usable buttons on error).
  */
 export async function executeConfirmAction(
-  onConfirm: () => void | Promise<void>,
+  onConfirm: () => boolean | void | Promise<boolean | void>,
   callbacks: ConfirmExecutionCallbacks,
 ): Promise<boolean> {
   if (callbacks.isDisabled() || callbacks.isInFlight()) {
@@ -35,7 +35,10 @@ export async function executeConfirmAction(
   callbacks.setInFlight(true);
   callbacks.setPending(true);
   try {
-    await onConfirm();
+    const result = await onConfirm();
+    if (result === false) {
+      return false;
+    }
     if (isMounted()) {
       callbacks.setConfirming(false);
     }

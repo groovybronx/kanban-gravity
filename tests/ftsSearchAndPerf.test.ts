@@ -130,11 +130,11 @@ describe("Batch 6 — SQLite FTS5 consistency, isolation, migration & performanc
       expect(hitsB.map((h) => h.entityId)).toEqual([cardB.id]);
       expect(hitsB.every((h) => h.boardId === boardBId)).toBe(true);
 
-      // Delete Board B -> its FTS entries must be purged
-      await repo.update((data) => {
-        data.boards = data.boards.filter((b) => b.id !== boardBId);
-        return { changed: true, value: undefined };
-      });
+      // Delete Board B via BoardService -> its FTS entries must be purged while Board A remains searchable
+      await boards.deleteBoard(boardBId);
+
+      const hitsAAfterDelete = await repo.searchFts(boardAId, "QuantumCache");
+      expect(hitsAAfterDelete.map((h) => h.entityId)).toEqual([cardA.id]);
 
       const db = new DatabaseSync(path.join(tempDir, "kanban.db"));
       try {
@@ -166,6 +166,39 @@ describe("Batch 6 — SQLite FTS5 consistency, isolation, migration & performanc
       description: "Should be purged on FTS rebuild/migration",
     });
     await cards.archiveCard(undefined, archivedCard.id, "user");
+    const now = new Date().toISOString();
+    let seededDecisionId = "";
+    let seededMessageId = "";
+    await repo.update((data) => {
+      const board = repo.resolveBoard(data, undefined);
+      const dec = DecisionSchema.parse({
+        id: "dec-rebuild-target",
+        projectId: board.id,
+        title: "DecisionRebuildTarget architecture choice",
+        description: "Decision should survive FTS rebuild",
+        rationale: "Verified across rebuilds",
+        category: "architecture",
+        status: "approved",
+        proposedBy: "agent",
+        approvedBy: "user",
+        tags: ["rebuild"],
+        createdAt: now,
+        updatedAt: now,
+      });
+      const msg = MessageSchema.parse({
+        id: "msg-rebuild-target",
+        projectId: board.id,
+        conversationId: "conv-rebuild",
+        authorType: "user",
+        content: "MessageRebuildTarget discussion point",
+        createdAt: now,
+      });
+      board.decisions.push(dec);
+      board.messages.push(msg);
+      seededDecisionId = dec.id;
+      seededMessageId = msg.id;
+      return { changed: true, value: undefined };
+    });
     repo.close();
 
     // Simulate a legacy v4 DB where fts_entries had a stale archived card row and missed the active one
@@ -209,7 +242,21 @@ describe("Batch 6 — SQLite FTS5 consistency, isolation, migration & performanc
       expect(activeHits).toHaveLength(1);
       expect(activeHits[0]?.entityId).toBe(activeCard.id);
 
-      // Corrupt fts_entries manually and verify explicit rebuildFtsIndex() repairs it
+      const decisionHits = await migratedRepo.searchFts(
+        undefined,
+        "DecisionRebuildTarget",
+      );
+      expect(decisionHits).toHaveLength(1);
+      expect(decisionHits[0]?.entityId).toBe(seededDecisionId);
+
+      const messageHits = await migratedRepo.searchFts(
+        undefined,
+        "MessageRebuildTarget",
+      );
+      expect(messageHits).toHaveLength(1);
+      expect(messageHits[0]?.entityId).toBe(seededMessageId);
+
+      // Corrupt fts_entries manually and verify explicit rebuildFtsIndex() repairs all entity types
       const db2 = new DatabaseSync(dbPath);
       try {
         db2.exec("DELETE FROM fts_entries;");
@@ -227,6 +274,14 @@ describe("Batch 6 — SQLite FTS5 consistency, isolation, migration & performanc
       );
       expect(repairedHits).toHaveLength(1);
       expect(repairedHits[0]?.entityId).toBe(activeCard.id);
+      expect(
+        (await migratedRepo.searchFts(undefined, "DecisionRebuildTarget"))[0]
+          ?.entityId,
+      ).toBe(seededDecisionId);
+      expect(
+        (await migratedRepo.searchFts(undefined, "MessageRebuildTarget"))[0]
+          ?.entityId,
+      ).toBe(seededMessageId);
     } finally {
       migratedRepo.close();
     }
@@ -237,58 +292,60 @@ describe("Batch 6 — SQLite FTS5 consistency, isolation, migration & performanc
     const now = new Date().toISOString();
 
     try {
+      // Warm up SQLite initialization and construct fixtures before timing persistence
+      const initialStore = await repo.read();
+      const initialBoard = repo.resolveBoard(initialStore, undefined);
+      const defaultColId = initialBoard.columns[0]!.id;
+      const cardsFixture = Array.from({ length: 150 }, (_, i) =>
+        ProjectCardSchema.parse({
+          id: `KBG-${100 + i}`,
+          type: i % 3 === 0 ? "note" : "task",
+          columnId: defaultColId,
+          order: i + 10,
+          title: `PerfCard ${i} authentication latency check`,
+          description: `Detailed benchmark payload for card ${i} covering sqlite wal and indexing.`,
+          priority: "medium",
+          tags: ["perf", i % 2 === 0 ? "backend" : "frontend"],
+          category: "architecture",
+          pinned: i === 0,
+          taskStatus: "todo",
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+      const decisionsFixture = Array.from({ length: 40 }, (_, i) =>
+        DecisionSchema.parse({
+          id: `dec-perf-${i}`,
+          projectId: initialBoard.id,
+          title: `PerfDecision ${i} SQLite WAL concurrency`,
+          description: `Decision ${i} rationale for benchmark.`,
+          rationale: "Predictable single-file persistence",
+          category: "architecture",
+          status: "approved",
+          proposedBy: "agent",
+          approvedBy: "user",
+          tags: ["sqlite", "perf"],
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+      const messagesFixture = Array.from({ length: 100 }, (_, i) =>
+        MessageSchema.parse({
+          id: `msg-perf-${i}`,
+          projectId: initialBoard.id,
+          conversationId: "conv-perf",
+          authorType: i % 2 === 0 ? "user" : "agent",
+          content: `Benchmark conversation message ${i} discussing authentication.`,
+          createdAt: now,
+        }),
+      );
+
       const writeStart = performance.now();
       await repo.update((data) => {
         const board = repo.resolveBoard(data, undefined);
-        for (let i = 0; i < 150; i += 1) {
-          board.cards.push(
-            ProjectCardSchema.parse({
-              id: `KBG-${100 + i}`,
-              type: i % 3 === 0 ? "note" : "task",
-              columnId: board.columns[0]!.id,
-              order: i + 10,
-              title: `PerfCard ${i} authentication latency check`,
-              description: `Detailed benchmark payload for card ${i} covering sqlite wal and indexing.`,
-              priority: "medium",
-              tags: ["perf", i % 2 === 0 ? "backend" : "frontend"],
-              category: "architecture",
-              pinned: i === 0,
-              taskStatus: "todo",
-              createdAt: now,
-              updatedAt: now,
-            }),
-          );
-        }
-        for (let i = 0; i < 40; i += 1) {
-          board.decisions.push(
-            DecisionSchema.parse({
-              id: `dec-perf-${i}`,
-              projectId: board.id,
-              title: `PerfDecision ${i} SQLite WAL concurrency`,
-              description: `Decision ${i} rationale for benchmark.`,
-              rationale: "Predictable single-file persistence",
-              category: "architecture",
-              status: "approved",
-              proposedBy: "agent",
-              approvedBy: "user",
-              tags: ["sqlite", "perf"],
-              createdAt: now,
-              updatedAt: now,
-            }),
-          );
-        }
-        for (let i = 0; i < 100; i += 1) {
-          board.messages.push(
-            MessageSchema.parse({
-              id: `msg-perf-${i}`,
-              projectId: board.id,
-              conversationId: "conv-perf",
-              authorType: i % 2 === 0 ? "user" : "agent",
-              content: `Benchmark conversation message ${i} discussing authentication.`,
-              createdAt: now,
-            }),
-          );
-        }
+        board.cards.push(...cardsFixture);
+        board.decisions.push(...decisionsFixture);
+        board.messages.push(...messagesFixture);
         return { changed: true, value: undefined };
       });
       const writeMs = performance.now() - writeStart;

@@ -71,10 +71,18 @@ export async function runGuardedBoardMutation(
   const isStaleBoard = () =>
     Boolean(expectedBoardId && deps.getActiveBoardId() !== expectedBoardId);
 
-  const result = await deps.callServerTool({
-    name,
-    arguments: resolvedArgs,
-  });
+  let result: CallToolResult;
+  try {
+    result = await deps.callServerTool({
+      name,
+      arguments: resolvedArgs,
+    });
+  } catch (err) {
+    if (isStaleBoard()) {
+      return null;
+    }
+    throw err;
+  }
 
   if (isStaleBoard()) {
     return null;
@@ -94,10 +102,18 @@ export async function runGuardedBoardMutation(
     nextView = deps.applyToolResult(result);
   } else {
     const targetBoardId = expectedBoardId ?? deps.getActiveBoardId();
-    const refreshResult = await deps.callServerTool({
-      name: "kanban_get_board",
-      arguments: targetBoardId ? { boardId: targetBoardId } : {},
-    });
+    let refreshResult: CallToolResult;
+    try {
+      refreshResult = await deps.callServerTool({
+        name: "kanban_get_board",
+        arguments: targetBoardId ? { boardId: targetBoardId } : {},
+      });
+    } catch (err) {
+      if (isStaleBoard()) {
+        return null;
+      }
+      throw err;
+    }
     if (isStaleBoard()) {
       return null;
     }

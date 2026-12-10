@@ -490,9 +490,20 @@ export class SqliteRepository implements StoreRepository {
       const board = this.resolveBoard(data, boardId);
       const rows = db
         .prepare(
-          `SELECT entity_type, entity_id, board_id, title, snippet(fts_entries, 4, '[', ']', '...', 16) AS snippet
+          `SELECT fts_entries.entity_type, fts_entries.entity_id, fts_entries.board_id, fts_entries.title,
+                  snippet(fts_entries, 4, '[', ']', '...', 16) AS snippet
            FROM fts_entries
-           WHERE fts_entries MATCH ? AND board_id = ?
+           WHERE fts_entries MATCH ?
+             AND fts_entries.board_id = ?
+             AND (
+               fts_entries.entity_type != 'card'
+               OR EXISTS (
+                 SELECT 1 FROM cards c
+                 WHERE c.board_id = fts_entries.board_id
+                   AND c.id = fts_entries.entity_id
+                   AND c.archived_at IS NULL
+               )
+             )
            ORDER BY bm25(fts_entries)
            LIMIT ?`,
         )
@@ -606,16 +617,17 @@ export class SqliteRepository implements StoreRepository {
 
       db.exec(SCHEMA_SQL);
 
-      const versionRow = db
-        .prepare("SELECT value FROM store_meta WHERE key = 'schema_version'")
-        .get() as SqlRow | undefined;
-      const currentVersion = versionRow
-        ? Number.parseInt(asString(versionRow["value"], "0"), 10) || 0
-        : 0;
-
       if (dbExisted) {
         db.exec("BEGIN IMMEDIATE;");
         try {
+          const versionRow = db
+            .prepare(
+              "SELECT value FROM store_meta WHERE key = 'schema_version'",
+            )
+            .get() as SqlRow | undefined;
+          const currentVersion = versionRow
+            ? Number.parseInt(asString(versionRow["value"], "0"), 10) || 0
+            : 0;
           this.runSchemaMigrations(db, currentVersion);
           if (currentVersion < CURRENT_SCHEMA_VERSION) {
             db.prepare(
@@ -904,14 +916,13 @@ export class SqliteRepository implements StoreRepository {
        VALUES (?, ?, ?, ?, ?, ?)`,
     );
 
-    const cardRows = db
-      .prepare(
-        `SELECT id, board_id, title, description, notes, exploration_notes, tags_json
-         FROM cards
-         WHERE archived_at IS NULL`,
-      )
-      .all() as SqlRow[];
-    for (const row of cardRows) {
+    const cardStmt = db.prepare(
+      `SELECT id, board_id, title, description, notes, exploration_notes, tags_json
+       FROM cards
+       WHERE archived_at IS NULL`,
+    );
+    for (const rawRow of cardStmt.iterate()) {
+      const row = rawRow as SqlRow;
       const tags = parseJsonField<string[]>(
         row["tags_json"],
         [],
@@ -927,34 +938,22 @@ export class SqliteRepository implements StoreRepository {
       );
     }
 
-    const msgRows = db
-      .prepare(
-        `SELECT id, board_id, conversation_id, content
-         FROM messages`,
-      )
-      .all() as SqlRow[];
-    for (const row of msgRows) {
-      insertFts.run(
-        "message",
-        asString(row["id"]),
-        asString(row["board_id"]),
-        asString(row["conversation_id"]),
-        asString(row["content"]),
-        "",
-      );
-    }
+    db.exec(
+      `INSERT INTO fts_entries (entity_type, entity_id, board_id, title, body, tags)
+       SELECT 'message', id, board_id, conversation_id, content, ''
+       FROM messages`,
+    );
 
-    const decRows = db
-      .prepare(
-        `SELECT id, board_id, title, description, rationale, tags_json
-         FROM decisions`,
-      )
-      .all() as SqlRow[];
-    for (const row of decRows) {
+    const decStmt = db.prepare(
+      `SELECT id, board_id, title, description, rationale, tags_json
+       FROM decisions`,
+    );
+    for (const rawRow of decStmt.iterate()) {
+      const row = rawRow as SqlRow;
       const tags = parseJsonField<string[]>(
         row["tags_json"],
         [],
-        "cards.tags_json",
+        "decisions.tags_json",
       );
       insertFts.run(
         "decision",

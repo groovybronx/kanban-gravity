@@ -253,7 +253,10 @@ export function CardModal({
             disabled={isMutating}
             onConfirm={async () => {
               const res = await onDeleteCard(card.id);
-              if (res) onClose();
+              if (res) {
+                onClose();
+              }
+              return Boolean(res);
             }}
           />
 

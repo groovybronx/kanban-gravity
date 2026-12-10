@@ -121,10 +121,37 @@ function isTerminalColumn(col: Column): boolean {
   return inferColumnRole(col) === "done";
 }
 
+function findColumnByIdAliasOrToken(
+  columns: Column[],
+  targetColumnId: string,
+  normalizedTarget: string,
+): Column | undefined {
+  const exact = columns.find((col) => col.id === targetColumnId);
+  if (exact) {
+    return exact;
+  }
+
+  const aliases = STAGE_COLUMN_ALIASES[normalizedTarget];
+  if (aliases) {
+    const byAlias =
+      columns.find((col) => aliases.includes(normalizeRoleToken(col.id))) ??
+      columns.find((col) => aliases.includes(normalizeRoleToken(col.title)));
+    if (byAlias) {
+      return byAlias;
+    }
+  }
+
+  return columns.find(
+    (col) =>
+      normalizeRoleToken(col.id) === normalizedTarget ||
+      normalizeRoleToken(col.title) === normalizedTarget,
+  );
+}
+
 /**
  * Resolve a target column while treating explicit `Column.role` as the source of truth:
- * a column whose explicit `role` contradicts `targetRole` is never selected by ID or alias.
- * Legacy columns without an explicit `role` fall back to exact ID, aliases, and inferred role.
+ * columns with `col.role === targetRole` always take precedence over untyped legacy columns,
+ * and a column whose explicit `role` contradicts `targetRole` is never selected.
  * Never resolves to `role === "done"`.
  */
 function resolveTargetColumn(
@@ -135,60 +162,38 @@ function resolveTargetColumn(
   const targetRole = STAGE_TARGET_ROLES[normalizedTarget];
   const sorted = sortColumns(columns.filter((col) => !isTerminalColumn(col)));
 
-  const isCompatibleWithTargetRole = (col: Column): boolean =>
-    !targetRole || !col.role || col.role === targetRole;
-
-  const exact = sorted.find(
-    (col) => col.id === targetColumnId && isCompatibleWithTargetRole(col),
-  );
-  if (exact) {
-    return exact;
-  }
-
-  const aliases = STAGE_COLUMN_ALIASES[normalizedTarget];
-  if (aliases) {
-    const compatible = sorted.filter(isCompatibleWithTargetRole);
-    const byAlias =
-      compatible.find((col) => aliases.includes(normalizeRoleToken(col.id))) ??
-      compatible.find((col) => aliases.includes(normalizeRoleToken(col.title)));
-    if (byAlias) {
-      return byAlias;
-    }
-  }
-
-  const byToken = sorted.find(
-    (col) =>
-      isCompatibleWithTargetRole(col) &&
-      (normalizeRoleToken(col.id) === normalizedTarget ||
-        normalizeRoleToken(col.title) === normalizedTarget),
-  );
-  if (byToken) {
-    return byToken;
-  }
-
   if (targetRole) {
-    const byExplicitRole = sorted.find(
-      (col) =>
-        col.role === targetRole &&
-        (targetRole !== "active" ||
-          (normalizeRoleToken(col.id) !== "plan" &&
-            normalizeRoleToken(col.title) !== "plan")),
-    );
-    if (byExplicitRole) {
-      return byExplicitRole;
+    const explicitMatches = sorted.filter((col) => col.role === targetRole);
+    if (explicitMatches.length > 0) {
+      return (
+        findColumnByIdAliasOrToken(
+          explicitMatches,
+          targetColumnId,
+          normalizedTarget,
+        ) ??
+        explicitMatches.find(
+          (col) =>
+            targetRole !== "active" ||
+            (normalizeRoleToken(col.id) !== "plan" &&
+              normalizeRoleToken(col.title) !== "plan"),
+        )
+      );
     }
 
-    return sorted.find(
-      (col) =>
-        !col.role &&
-        inferColumnRole(col) === targetRole &&
-        (targetRole !== "active" ||
-          (normalizeRoleToken(col.id) !== "plan" &&
-            normalizeRoleToken(col.title) !== "plan")),
+    const untyped = sorted.filter((col) => !col.role);
+    return (
+      findColumnByIdAliasOrToken(untyped, targetColumnId, normalizedTarget) ??
+      untyped.find(
+        (col) =>
+          inferColumnRole(col) === targetRole &&
+          (targetRole !== "active" ||
+            (normalizeRoleToken(col.id) !== "plan" &&
+              normalizeRoleToken(col.title) !== "plan")),
+      )
     );
   }
 
-  return undefined;
+  return findColumnByIdAliasOrToken(sorted, targetColumnId, normalizedTarget);
 }
 
 /**
