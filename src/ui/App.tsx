@@ -607,6 +607,7 @@ export function App() {
                   <button
                     type="button"
                     className="kg-btn kg-btn-sm kg-btn-icon"
+                    aria-label="Dismiss notification"
                     onClick={() => kanban.dismissToast(toast.id)}
                   >
                     <X size={12} strokeWidth={1.75} className="kg-icon" />

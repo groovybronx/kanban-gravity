@@ -21,8 +21,9 @@ Every column resolves to one of four semantic roles (`backlog | active | review 
 
 1. **`resolveTargetColumn` (`agent_start_run` -> `"active"`, `agent_complete_run` -> `"review"`):**
    - Excludes every terminal column (`inferColumnRole(col) === "done"`).
-   - Prioritizes columns with an explicit `col.role` matching the target role over untyped legacy columns.
-   - When targeting `active`, excludes planning/preparation columns (`plan`) if another `active` column exists.
+   - Prioritizes columns with an explicit `col.role` matching the target role over untyped legacy columns, then matches by ID/alias (`develop` / `test`) or falls back to the first matching column.
+   - When targeting `active`, any planning/preparation column (`id` or `title` normalizing to `plan`) is excluded from fallback selection—so a board whose only `active` column is `Plan` returns `missing_column` unless another `active` execution column exists.
+   - When a board has multiple `review` columns and none matches the `test` aliases, `resolveTargetColumn` picks the first `review` column by `order`; if the task is already in a later `review` column, `advanceTaskStageInBoard` returns `already_at_or_beyond_target` (use `project_get_overview` + `kanban_move_card` when moving across custom review columns).
 2. **Forward-only invariant (`advanceTaskStageInBoard`):**
    - Only moves a task if `targetColumn.order > currentColumn.order`; otherwise returns `moved: false, skippedReason: "already_at_or_beyond_target"`.
    - Never moves a blocked task (`skippedReason: "task_blocked"`).

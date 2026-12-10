@@ -145,12 +145,10 @@ export function BoardTab({
                 <div className="kg-lane-action">
                   <span
                     style={{
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
                       display: "inline-flex",
                       alignItems: "center",
                       gap: "4px",
+                      minWidth: 0,
                     }}
                   >
                     {col.action.kind === "shell_command" ? (
@@ -162,7 +160,15 @@ export function BoardTab({
                     ) : (
                       <Play size={12} strokeWidth={1.75} className="kg-icon" />
                     )}
-                    {col.action.label}
+                    <span
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {col.action.label}
+                    </span>
                   </span>
                   <button
                     type="button"

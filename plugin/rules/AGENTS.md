@@ -31,7 +31,7 @@
 
 ## 5. Human-in-the-Loop (HITL) & Visibility Boundaries
 
-- **Never** move a task into a terminal `role: "done"` column or set `taskStatus: "done"` without explicit user confirmation.
+- **Never** move a task into a terminal `role: "done"` column, create or convert tasks into a `role: "done"` column (check `pipeline` / `columnId` first if the board's default first column could be terminal), or set `taskStatus: "done"` without explicit user confirmation.
 - Decisions created via `knowledge_propose_decision` always start as `proposed` and require human approval; never treat `proposed`, `rejected`, or `superseded` decisions as approved project rules.
 - **Never** attempt to call the 16 `["app"]`-only UI-exclusive tools:
   - Board admin: `kanban_create_board`, `kanban_update_board`, `kanban_delete_board`, `kanban_save_columns`, `kanban_pick_workspace`

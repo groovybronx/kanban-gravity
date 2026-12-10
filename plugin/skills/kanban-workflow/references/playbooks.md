@@ -48,7 +48,8 @@ Role-agnostic JSON call patterns for efficient, live Kanban Gravity workflows.
    ```
 
    Update exploration notes as needed: `kanban_update_card({ cardId: "KBG-3", ideaStatus: "exploring", explorationNotes: "..." })`.
-3. Once ready, batch-convert into linked tasks (omitted `columnId` places tasks in the board's first column):
+
+3. Once ready, verify the target column is not `role: "done"` (inspect `pipeline` via `project_get_overview` if needed; pass `columnId` explicitly if the first column could be terminal), then batch-convert into linked tasks:
 
    ```json
    {
@@ -105,7 +106,7 @@ Use `autoAdvance: false` whenever a run is meant to refine scope or draft a plan
 
 ## Playbook 4: Implementation Run (`role: "active"` -> `role: "review"`)
 
-1. **Start (parallel):** Start/promote the run (auto-advances forward to the board's `role: "active"` execution column) and link the current branch:
+1. **Start:** Start/promote the run (auto-advances forward to the board's `role: "active"` execution column), verify `alreadyActive` is not `true` before proceeding, and link the current branch:
 
    ```json
    {
@@ -133,7 +134,7 @@ Use `autoAdvance: false` whenever a run is meant to refine scope or draft a plan
 2. **Live milestones:**
    - Update run progress at meaningful milestones: `agent_update_run({ runId: "run-5678", summary: "Core PKCE helper done", touchedFiles: ["src/auth/pkce.ts"] })`.
    - Propose durable choices after checking `knowledge_search`: `knowledge_propose_decision({ title: "...", category: "architecture", rationale: "..." })`.
-3. **Complete (parallel):** Once tests/typechecks pass, link verified commit SHAs, complete the run (auto-advances forward to `role: "review"`), and acknowledge handled instructions:
+3. **Complete (sequence Git link before run completion):** Once tests/typechecks pass, first link verified commit SHAs so `gitCommitSha` and `card.gitCommits` are not overwritten by `agent_complete_run`:
 
    ```json
    {
@@ -148,6 +149,8 @@ Use `autoAdvance: false` whenever a run is meant to refine scope or draft a plan
      }
    }
    ```
+
+   Then complete the run (auto-advances forward to `role: "review"`) and acknowledge handled instructions in parallel:
 
    ```json
    {

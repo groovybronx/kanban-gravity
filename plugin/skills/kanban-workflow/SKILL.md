@@ -15,9 +15,10 @@ Every tool accepts an optional `boardId` (omitting it targets `store_meta.active
 
 Choose the entry pattern that matches how the session started:
 
-- **UI-dispatched prompt** (card details and `(Run: run-...)` or `instruction_acknowledge(...)` already in prompt):
-  - Call `agent_start_run({ taskId, runId, ... })` (pass `autoAdvance: false` for planning, refinement, or in-stage verification runs) in parallel with `project_get_context({ taskId, tokenBudget: 5000 })` when you need `approvedDecisions`, `pinnedNotes`, or `linkedCards`.
-  - Do **not** redundantly call `instruction_get_pending` or `card_get` when `project_get_context` already returns `activeTask` and `pendingInstructions`.
+- **UI-dispatched prompt**:
+  - **Stage action with `(Run: run-...)`**: Pass the dispatched `boardId` (if present in the prompt) and `runId` to `agent_start_run({ boardId?, taskId, runId, ... })` (use `autoAdvance: false` for planning, refinement, or in-stage verification runs) in parallel with `project_get_context({ boardId?, taskId, tokenBudget: 5000 })` when you need `approvedDecisions`, `pinnedNotes`, or `linkedCards`. Check `alreadyActive` before proceeding so you never duplicate work on an already-running task.
+  - **Delivered instruction with `instruction_acknowledge(...)` (no `runId`)**: Read the instruction and inspect context (`project_get_context({ boardId?, taskId?, tokenBudget: 5000 })`) first. Only call `agent_start_run` if the instruction actually asks you to implement or execute a tracked task; for clarifications or note updates, handle them directly and call `instruction_acknowledge({ boardId?, instructionId, actor: "agent" })`.
+  - When `taskId` is passed to `project_get_context`, `pendingInstructions` is filtered to that task (plus board-wide instructions); call `instruction_get_pending({ boardId? })` only if you also need pending instructions for other tasks.
 - **Chat-initiated session**:
   - Call `project_get_context({ tokenBudget: 5000 })` as the single primary entry call (returns `project`, `activeTask`, `approvedDecisions`, `pinnedNotes`, `activeAgentRuns`, `pendingInstructions`, `recentMessages`, `recentActivity`).
   - Call `project_get_overview({ boardId? })` when you need the board's real column topology (`pipeline: [{ columnId, title, count }]`) or dashboard counts.
@@ -31,7 +32,7 @@ All automated transitions follow `Column.role` (`backlog | active | review | don
 ### Ideation & Reference Notes
 
 - Search first (`card_search`, `knowledge_search`). Capture exploratory concepts as `type: "idea"` (`inbox` -> `exploring` -> `planned`) and batch-promote ready ideas into linked tasks with `card_convert({ ideaId, tasks, actor: "agent" })`.
-- Store durable specs or non-decision references as `type: "note"` with `pinned: true` so they surface in `project_get_context`.
+- Store durable specs or non-decision references as `type: "note"` with `kanban_create_card` followed by `kanban_update_card({ cardId, pinned: true })` (`kanban_create_card` does not accept `pinned` directly) so they surface in `project_get_context`.
 
 ### Refinement & Planning on a Task
 
@@ -40,16 +41,16 @@ All automated transitions follow `Column.role` (`backlog | active | review | don
 
 ### Implementation (`role: "active"` -> `role: "review"`)
 
-1. **Start**: Batch `agent_start_run({ taskId, runId?, summary? })` (auto-advances forward to the board's `role: "active"` execution column) with `git_link_card({ cardId, linkCurrentBranch: true, runId, actor: "agent" })` when on a feature branch.
+1. **Start**: Call `agent_start_run({ boardId?, taskId, runId?, summary? })` (auto-advances forward to the board's `role: "active"` execution column). Check `alreadyActive` in the response—if `true` when picking up from chat, inspect the existing active run before editing so two sessions do not duplicate work. When on a feature branch, link it with `git_link_card({ boardId?, cardId, linkCurrentBranch: true, runId, actor: "agent" })`.
 2. **Live milestones**: Keep the Side Pane informative at meaningful milestones with `agent_update_run({ runId, summary?, touchedFiles? })`, safe `checklist` updates (`kanban_update_card`), `knowledge_search` -> `knowledge_propose_decision` for durable architecture choices, or `agent_report_blocker` + `conversation_add_message` immediately when blocked.
-3. **Completion**: Once verification checks pass, batch in parallel:
-   - `git_link_card({ cardId, runId, commitShas, linkModifiedFiles: true, actor: "agent" })` when commits were created (populates Git-verified `card.gitCommits`).
-   - `agent_complete_run({ runId, status: "awaiting_review", summary, result?, touchedFiles? })` (captures Git HEAD, syncs `touchedFiles` -> `card.linkedFiles`, and auto-advances forward to `role: "review"`).
-   - `instruction_acknowledge({ instructionId, actor: "agent" })` for every handled instruction.
+3. **Completion (sequence Git linking before completion)**: Once verification checks pass:
+   - First, if commits were created, call `git_link_card({ boardId?, cardId, runId, commitShas, linkModifiedFiles: true, actor: "agent" })` so Git-verified `card.gitCommits` and `gitCommitSha` are recorded before run completion (do **not** run it in parallel with `agent_complete_run`, which could overwrite `touchedFiles` or `gitCommitSha`).
+   - Then, batch `agent_complete_run({ boardId?, runId, status: "awaiting_review", summary, result?, touchedFiles? })` (captures Git HEAD if not already set, syncs `touchedFiles` -> `card.linkedFiles`, and auto-advances forward to `role: "review"`) with `instruction_acknowledge({ boardId?, instructionId, actor: "agent" })` for every handled instruction.
 
 ### Review Stages (`role: "review"`) & Terminal Gate (`role: "done"`)
 
 - Execute tests, UAT, or release prep inside the board's custom `review` columns (`autoAdvance: false` if staying in stage, or inspect `pipeline` via `project_get_overview` before any user-authorized `kanban_move_card`).
+- **Caution on UI approval:** The UI's **Approve** button (`agent_approve_run`) always advances an unblocked task by one column (`+1`, including into `role: "done"`). Warn the user before they approve a run if the next column is terminal and the task is not ready to close.
 - Stop before any `role: "done"` column until explicit human confirmation.
 
 ## 3. Critical-Path Tool Signatures
