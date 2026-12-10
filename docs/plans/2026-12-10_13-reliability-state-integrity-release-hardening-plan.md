@@ -142,14 +142,14 @@ Baseline checks on `208874e`:
 
 ### Batch 9 — Integration Tests & Release Validation (P1)
 
-- [ ] **9.1 End-to-end integration test scenarios (A–F)**:
+- [x] **9.1 End-to-end integration test scenarios (A–F)**:
   - Scenario A: Full `AgentRun` lifecycle (create task -> start -> dedup -> complete -> `awaiting_review` -> reject agent approval -> human approve -> pipeline advance -> history).
   - Scenario B: Concurrent `AgentRun` start calls + server/repo reload persistence.
   - Scenario C: Instruction delivery lifecycle including `delivery_unknown` on post-send persistence failure and explicit human recovery.
   - Scenario D: Pipeline Simple, Advanced, and custom with conflicting IDs/explicit roles.
   - Scenario E: Full SQLite persistence across server restart (boards, cards, conversations, knowledge, runs, instructions).
   - Scenario F: UI modal keyboard navigation, `ConfirmButton` double-click prevention, and board-switch race handling.
-- [ ] **9.2 Final Acceptance & Release Validation** _(Addendum H)_:
+- [x] **9.2 Final Acceptance & Release Validation** _(Addendum H)_:
   - Verify all 8 final acceptance guarantees: (1) no unintended duplicate active `AgentRun`s, (2) no illegal `AgentRun` transitions, (3) no automatic resend of uncertain instructions, (4) no silent loss of instructions or historical records, (5) idempotent recovery after server restart, (6) safe SQLite migration with legacy data, (7) strict human approval boundaries, (8) consistent UI, MCP, service, and DB states.
   - Explicitly distinguish guarantees provided by Antigravity host APIs vs internal Kanban Gravity guarantees (never claim exactly-once delivery or confirmed agent receipt unless provided by the underlying protocol).
   - Run `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm run install:plugin` (verify clean package contents).
