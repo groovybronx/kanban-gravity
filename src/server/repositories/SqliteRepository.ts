@@ -618,7 +618,11 @@ export class SqliteRepository implements StoreRepository {
             const initialData = jsonSeed ?? createSeedStore();
             this.writeStoreToDb(db, initialData);
             migratedFromJson = jsonSeed !== null;
+            if (migratedFromJson) {
+              this.migrateSingleActiveAgentRunPerTask(db);
+            }
           }
+          this.ensureActiveAgentRunUniqueIndex(db);
           db.exec("COMMIT");
         } catch (err) {
           try {
@@ -631,6 +635,8 @@ export class SqliteRepository implements StoreRepository {
         if (migratedFromJson) {
           await markJsonMigratedToSqlite(this.dataDir);
         }
+      } else {
+        this.ensureActiveAgentRunUniqueIndex(db);
       }
 
       this.recoverInterruptedOperations(db);
@@ -1558,25 +1564,6 @@ export class SqliteRepository implements StoreRepository {
         act.exitCode,
         act.conversationId,
         act.executedAt,
-        seq,
-      );
-    });
-
-    board.activityEvents.forEach((evt, seq) => {
-      insertEvent.run(
-        evt.id,
-        board.id,
-        evt.cardId,
-        evt.eventType,
-        evt.actor,
-        JSON.stringify(evt.payload),
-        evt.createdAt,
-        seq,
-      );
-    });
-  }
-}
-utedAt,
         seq,
       );
     });

@@ -140,13 +140,19 @@ describe("Batch 4 — Instruction delivery lifecycle & crash recovery", () => {
     });
     repo.close();
 
-    // Simulate task archival directly in SQLite while run is still running
+    // Simulate task archival and an expired sending lease directly in SQLite
     const db = new DatabaseSync(path.join(dir, "kanban.db"));
     try {
       db.prepare("UPDATE cards SET archived_at = ? WHERE id = ?").run(
         new Date().toISOString(),
         task.id,
       );
+      const expiredAttemptAt = new Date(
+        Date.now() - 6 * 60 * 1000,
+      ).toISOString();
+      db.prepare(
+        "UPDATE pending_instructions SET last_attempt_at = ? WHERE id = ?",
+      ).run(expiredAttemptAt, ins.id);
     } finally {
       db.close();
     }
