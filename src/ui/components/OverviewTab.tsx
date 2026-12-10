@@ -5,6 +5,7 @@ import {
 } from "../../shared/notifications.js";
 import type { ActivityEvent, AgentRun, Board } from "../../shared/types.js";
 import { AGENT_RUN_BADGE, formatRelativeTime } from "../theme.js";
+import { Pin } from "lucide-react";
 
 export interface OverviewTabProps {
   board: Board;
@@ -262,8 +263,21 @@ export function OverviewTab({
                     onClick={() => onSelectCard(note.id)}
                   >
                     <span className="chip chip-cyan chip-mono">{note.id}</span>
-                    <span>
-                      {note.pinned ? "📌 " : ""}
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      {note.pinned && (
+                        <Pin
+                          size={12}
+                          strokeWidth={1.75}
+                          className="kg-icon"
+                          fill="currentColor"
+                        />
+                      )}
                       {note.title}
                     </span>
                     <span className="kg-muted">

@@ -7,6 +7,7 @@ import type {
   UpdateCardInput,
 } from "../hooks/useKanbanApp.js";
 import { formatRelativeTime, PRIORITY_TOKENS } from "../theme.js";
+import { Lightbulb, Pin, Star, StickyNote } from "lucide-react";
 import { KnowledgePanel } from "./KnowledgePanel.js";
 
 type LibraryView = "inbox" | "all" | "idea" | "note" | "knowledge";
@@ -264,7 +265,25 @@ export function IdeasNotesTab({
                           {card.id}
                         </span>
                         <span className="chip chip-slate">
-                          {isIdea ? `💡 ${card.ideaStatus}` : "📝 note"}
+                          {isIdea ? (
+                            <>
+                              <Lightbulb
+                                size={12}
+                                strokeWidth={1.75}
+                                className="kg-icon"
+                              />{" "}
+                              {card.ideaStatus}
+                            </>
+                          ) : (
+                            <>
+                              <StickyNote
+                                size={12}
+                                strokeWidth={1.75}
+                                className="kg-icon"
+                              />{" "}
+                              note
+                            </>
+                          )}
                         </span>
                       </div>
                       <div
@@ -284,7 +303,12 @@ export function IdeasNotesTab({
                             })
                           }
                         >
-                          {card.pinned ? "📌" : "📍"}
+                          <Pin
+                            size={12}
+                            strokeWidth={1.75}
+                            className="kg-icon"
+                            fill={card.pinned ? "currentColor" : "none"}
+                          />
                         </button>
                         <button
                           type="button"
@@ -299,7 +323,12 @@ export function IdeasNotesTab({
                             })
                           }
                         >
-                          {card.favorite ? "★" : "☆"}
+                          <Star
+                            size={12}
+                            strokeWidth={1.75}
+                            className="kg-icon"
+                            fill={card.favorite ? "currentColor" : "none"}
+                          />
                         </button>
                       </div>
                     </div>

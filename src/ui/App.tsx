@@ -13,6 +13,7 @@ import { CardModal } from "./components/CardModal.js";
 import { ConversationsTab } from "./components/ConversationsTab.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
 import { GlobalSearchModal } from "./components/GlobalSearchModal.js";
+import { Clock, Play, RefreshCw, Search, Settings, X } from "lucide-react";
 import { IdeasNotesTab } from "./components/IdeasNotesTab.js";
 import { OverviewTab } from "./components/OverviewTab.js";
 import { PipelineTab } from "./components/PipelineTab.js";
@@ -159,7 +160,7 @@ export function App() {
                 <p className="kg-subtitle">
                   {board.workspacePath
                     ? `Workspace · ${board.workspacePath}`
-                    : "No workspace linked · click ⚙ to set workspacePath"}
+                    : "No workspace linked · click settings to set workspacePath"}
                 </p>
               </div>
 
@@ -170,7 +171,7 @@ export function App() {
                   title="Search project (Cmd/Ctrl+K)"
                   onClick={() => setShowGlobalSearch(true)}
                 >
-                  🔍
+                  <Search size={15} strokeWidth={1.75} className="kg-icon" />
                 </button>
                 <button
                   type="button"
@@ -193,7 +194,7 @@ export function App() {
                   aria-pressed={activeTab === "actions"}
                   onClick={() => setNavTarget({ tab: "actions" })}
                 >
-                  ▶
+                  <Play size={14} strokeWidth={1.75} className="kg-icon" />
                 </button>
                 <button
                   type="button"
@@ -204,7 +205,7 @@ export function App() {
                     setNavTarget({ tab: "activity", source: "events" })
                   }
                 >
-                  🕓
+                  <Clock size={15} strokeWidth={1.75} className="kg-icon" />
                 </button>
                 <button
                   type="button"
@@ -212,7 +213,7 @@ export function App() {
                   title="Board settings & create board"
                   onClick={() => setShowBoardModal(true)}
                 >
-                  ⚙
+                  <Settings size={15} strokeWidth={1.75} className="kg-icon" />
                 </button>
                 <button
                   type="button"
@@ -220,7 +221,7 @@ export function App() {
                   title="Refresh board"
                   onClick={() => void kanban.refreshBoard()}
                 >
-                  ↻
+                  <RefreshCw size={14} strokeWidth={1.75} className="kg-icon" />
                 </button>
               </div>
             </div>
@@ -608,7 +609,7 @@ export function App() {
                     className="kg-btn kg-btn-sm kg-btn-icon"
                     onClick={() => kanban.dismissToast(toast.id)}
                   >
-                    ✕
+                    <X size={12} strokeWidth={1.75} className="kg-icon" />
                   </button>
                 </div>
                 <p className="kg-toast-detail">{toast.detail}</p>

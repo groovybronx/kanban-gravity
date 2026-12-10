@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Card, GitWorkspaceStatus } from "../../../shared/types.js";
 import type { LinkGitToCardInput } from "../../hooks/useKanbanApp.js";
 import { formatRelativeTime } from "../../theme.js";
+import { GitBranch } from "lucide-react";
 
 interface CardGitSectionProps {
   card: Card;
@@ -51,7 +52,8 @@ export function CardGitSection({
                     })
                   }
                 >
-                  🌿 Link {gitStatus.branch}
+                  <GitBranch size={12} strokeWidth={1.75} className="kg-icon" />{" "}
+                  Link {gitStatus.branch}
                 </button>
               )}
             {gitStatus.modifiedFiles.some(
@@ -84,7 +86,8 @@ export function CardGitSection({
       {card.gitBranch ? (
         <div className="kg-card-badges">
           <span className="chip chip-cyan chip-mono">
-            🌿 {card.gitBranch}
+            <GitBranch size={12} strokeWidth={1.75} className="kg-icon" />{" "}
+            {card.gitBranch}
             {onLinkGit && (
               <button
                 type="button"

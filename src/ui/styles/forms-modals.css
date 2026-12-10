@@ -1,0 +1,178 @@
+/* Form fields, checklists, modals, chip removal, and workspace picker */
+
+.kg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kg-label {
+  font-size: 12px;
+  color: var(--kg-text-secondary);
+  font-weight: 500;
+}
+
+.kg-input,
+.kg-textarea,
+.kg-form-select {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--kg-border-strong);
+  background: var(--kg-surface-input);
+  color: var(--kg-text-primary);
+  font-family: var(--kg-font-sans);
+  font-size: 12px;
+  padding: 7px 10px;
+}
+
+.kg-form-select.kg-btn-sm {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  line-height: 1.2;
+}
+
+.kg-input-mono {
+  font-family: var(--kg-font-mono);
+}
+
+.kg-input:focus,
+.kg-textarea:focus,
+.kg-form-select:focus {
+  outline: none;
+  border-color: rgba(96, 165, 250, 0.68);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.16);
+}
+
+.kg-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kg-checklist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--kg-surface-input);
+  border: 1px solid var(--kg-border);
+  font-size: 12px;
+}
+
+.kg-checklist-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  cursor: pointer;
+}
+
+.kg-checklist-done {
+  text-decoration: line-through;
+  color: var(--kg-text-muted);
+}
+
+.kg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(5, 8, 14, 0.72);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.kg-modal {
+  width: 100%;
+  max-width: 540px;
+  max-height: 90vh;
+  background: var(--kg-surface-elevated);
+  border: 1px solid var(--kg-border-strong);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kg-modal-header {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--kg-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kg-modal-body {
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kg-modal-footer {
+  padding: 11px 14px;
+  border-top: 1px solid var(--kg-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.kg-modal > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+}
+
+.kg-chip-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+
+.kg-chip-remove:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.kg-chip-remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.kg-workspace-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kg-workspace-input-row .kg-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.kg-field-hint {
+  font-size: 11px;
+  color: var(--kg-text-muted);
+  margin-top: 4px;
+}
+
+.kg-field-hint-warn {
+  color: var(--kg-amber, #f59e0b);
+}
