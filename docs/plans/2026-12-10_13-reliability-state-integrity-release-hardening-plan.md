@@ -111,15 +111,15 @@ Baseline checks on `208874e`:
 
 ### Batch 6 — SQLite Search & Performance (P2)
 
-- [ ] **6.1 Decide and document FTS5 vs in-memory search**:
+- [x] **6.1 Decide and document FTS5 vs in-memory search**:
   - Evaluate `SqliteRepository.searchFts` vs `KnowledgeService` / `searchBoardKnowledge` (which handles tags, categories, project context, and decision approval filtering).
   - Either wire `searchFts` cleanly where appropriate without regressing tag/category/approval filtering, OR document why in-memory `searchBoardKnowledge` is retained for board-scoped knowledge and ensure `fts_entries` stays strictly consistent (or is cleanly scoped/rebuilt) on insert/update/delete/archive/restore/migration.
-- [ ] **6.2 Verify FTS5 consistency & SQLite performance bounds**:
+- [x] **6.2 Verify FTS5 consistency & SQLite performance bounds**:
   - Ensure deleted/archived/updated entities never return stale FTS5 hits, and verify `board_id` isolation (no cross-board leakage).
   - Add lightweight benchmark/timing assertions or measurements for read/write operations at realistic board sizes.
-- [ ] **6.3 Tests**:
+- [x] **6.3 Tests**:
   - Test FTS5 search for cards and decisions, updates to indexed content, deletions, board isolation, and index rebuild/migration.
-- [ ] **Batch 6 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- [x] **Batch 6 Verification**: `pnpm typecheck`, `pnpm test`, `pnpm build`.
 
 ### Batch 7 — UI Reliability & Accessibility (P2)
 
